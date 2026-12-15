@@ -17,7 +17,7 @@ import type {
 } from "./types.ts";
 import { MetricsStore, ObservabilityService, diagnose } from "../../observability/src/index.ts";
 import { StrategyRegistry } from "../../strategies/src/index.ts";
-import { SchedulerService } from "../../scheduler/src/index.ts";
+import { SchedulerService, enforceGuarantee } from "../../scheduler/src/index.ts";
 import { LocalLearner } from "../../intelligence/src/index.ts";
 import { TerrainService } from "../../terrain/src/index.ts";
 import { builtinTerrainStrategies } from "../../terrain/src/strategies.ts";
@@ -28,8 +28,10 @@ import { WorldService, parseWorld } from "../../world/src/index.ts";
 import { ResidencyCache } from "../../assets/src/index.ts";
 import { RecoveryService } from "../../recovery/src/index.ts";
 import { ShaderLibrary } from "../../renderer/src/index.ts";
+import { LightingService } from "../../lighting/src/index.ts";
+import { AnimationService } from "../../animation/src/index.ts";
+import { NavigationService } from "../../navigation/src/index.ts";
 import { EffectBudgetService } from "../../entities/src/index.ts";
-import { enforceGuarantee } from "../../scheduler/src/index.ts";
 import { detectHardwareClass, exportProfile, importProfile } from "../../intelligence/src/profile.ts";
 import type { HardwareProfile } from "../../intelligence/src/profile.ts";
 
@@ -54,6 +56,9 @@ export class OriginEngine {
   private recovery: RecoveryService;
   private shaders: ShaderLibrary;
   private effects: EffectBudgetService;
+  private lighting: LightingService;
+  private animation: AnimationService;
+  private navigation: NavigationService;
   private hardwareClass: string;
   private context: EngineContext;
   private frame = 0;
@@ -86,6 +91,9 @@ export class OriginEngine {
     this.recovery = new RecoveryService();
     this.shaders = new ShaderLibrary();
     this.effects = new EffectBudgetService();
+    this.lighting = new LightingService();
+    this.animation = new AnimationService();
+    this.navigation = new NavigationService();
     this.hardwareClass = detectHardwareClass();
     const byId = new Map<string, EngineService>();
     this.services = [
@@ -102,6 +110,9 @@ export class OriginEngine {
       this.world,
       this.shaders,
       this.effects,
+      this.lighting,
+      this.animation,
+      this.navigation,
       ...extras,
     ];
     for (const service of this.services) byId.set(service.id, service);

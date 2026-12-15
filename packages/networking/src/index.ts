@@ -41,6 +41,30 @@ export function reconcile(
   return { ...state, inputSeq: seq };
 }
 
+export function selectInterest<T extends { x: number; z: number }>(
+  origin: { x: number; z: number },
+  entities: readonly T[],
+  radius: number,
+): T[] {
+  return entities.filter((entity) => Math.hypot(entity.x - origin.x, entity.z - origin.z) <= radius);
+}
+
+export function filterInputs(inputs: readonly MoveInput[], loss: number, random: () => number): MoveInput[] {
+  return inputs.filter(() => random() >= loss);
+}
+
+export interface Progression {
+  quests: Record<string, "open" | "done">;
+}
+
+export function commitQuest(progression: Progression, id: string): Progression {
+  return { quests: { ...progression.quests, [id]: "done" } };
+}
+
+export function onDisconnect(committed: Progression): Progression {
+  return { quests: { ...committed.quests } };
+}
+
 export function interpolate(a: NetSnapshot, b: NetSnapshot, alpha: number): { x: number; z: number } {
   const t = Math.max(0, Math.min(1, alpha));
   return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };

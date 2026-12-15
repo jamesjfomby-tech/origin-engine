@@ -21,7 +21,7 @@ await engine.loadWorld("./world.json");
 engine.start();
 ```
 
-This repository is version **0.2.0**. It is the foundation program plus the standout contracts: shader warmup, a hard streaming cap, combat-effect budgets, frame capture and replay, sealed hardware profiles, and marketplace refusal. It is not a claim that all 32 slices are done. See [docs/SLICE_STATUS.md](docs/SLICE_STATUS.md).
+This repository is version **0.3.0**. Slices 01–28 and 31 have working code and tests in this repo. Slice 07 does not bundle NASA 3D Tiles. Slices 00, 29, and 30 do not claim an OrigOath checkout or a physical device lab. See [docs/SLICE_STATUS.md](docs/SLICE_STATUS.md).
 
 ## Requirements
 

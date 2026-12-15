@@ -30,6 +30,17 @@ export class ShaderLibrary implements EngineService {
     this.known.add(id);
   }
 
+  discover(materials: readonly { shader: string }[]): string[] {
+    const found: string[] = [];
+    for (const material of materials) {
+      if (!this.known.has(material.shader)) {
+        this.known.add(material.shader);
+        found.push(material.shader);
+      }
+    }
+    return found;
+  }
+
   warm(ids: readonly string[]): void {
     for (const id of ids) {
       if (!this.known.has(id)) throw new Error(`Unknown shader variant: ${id}`);

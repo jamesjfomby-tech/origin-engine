@@ -13,6 +13,39 @@ function hash(n: number): number {
   return x - Math.floor(x);
 }
 
+/** Instance buffer: x, y, z, scale, wind phase. Suitable for a GPU instanced draw. */
+export function packInstances(instances: readonly GrassInstance[]): Float32Array {
+  const out = new Float32Array(instances.length * 5);
+  for (let i = 0; i < instances.length; i++) {
+    const blade = instances[i]!;
+    out[i * 5] = blade.x;
+    out[i * 5 + 1] = blade.y;
+    out[i * 5 + 2] = blade.z;
+    out[i * 5 + 3] = blade.scale;
+    out[i * 5 + 4] = hash(blade.x * 12.1 + blade.z) * Math.PI * 2;
+  }
+  return out;
+}
+
+export function windOffset(phase: number, time: number): number {
+  return Math.sin(time * 1.7 + phase) * 0.15;
+}
+
+export function splitImpostors(
+  instances: readonly GrassInstance[],
+  originX: number,
+  originZ: number,
+  range: number,
+): { clusters: GrassInstance[]; impostors: GrassInstance[] } {
+  const clusters: GrassInstance[] = [];
+  const impostors: GrassInstance[] = [];
+  for (const blade of instances) {
+    if (Math.hypot(blade.x - originX, blade.z - originZ) > range) impostors.push(blade);
+    else clusters.push(blade);
+  }
+  return { clusters, impostors };
+}
+
 export class VegetationService implements EngineService {
   readonly id = "vegetation";
   readonly dependencies = ["materials"] as const;
@@ -58,6 +91,10 @@ export class VegetationService implements EngineService {
       }
     }
     this.instances = next;
+  }
+
+  pack(): Float32Array {
+    return packInstances(this.instances);
   }
 
   update(frame: FrameContext): void {

@@ -67,3 +67,30 @@ export class AccessibilityService implements EngineService {
     this.bag.status = "disposed";
   }
 }
+
+export function stepCamera(
+  state: { yaw: number; pitch: number },
+  input: { yaw: number; pitch: number },
+  dt: number,
+  motionScale: number,
+): { yaw: number; pitch: number } {
+  const pitch = state.pitch + input.pitch * motionScale * dt;
+  return {
+    yaw: state.yaw + input.yaw * motionScale * dt,
+    pitch: Math.max(-0.8, Math.min(0.8, pitch)),
+  };
+}
+
+export function steer(settings: AccessSettings, keys: ReadonlySet<string>): number {
+  if (settings.oneHanded) {
+    if (keys.has("KeyA")) return 1;
+    if (keys.has("KeyW")) return -1;
+    return 0;
+  }
+  return (keys.has(settings.left) ? 1 : 0) - (keys.has(settings.right) ? 1 : 0);
+}
+
+export function combatCue(reducedMotion: boolean, hostile: boolean): "none" | "banner" | "motion" {
+  if (!hostile) return "none";
+  return reducedMotion ? "banner" : "motion";
+}

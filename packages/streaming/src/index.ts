@@ -49,6 +49,27 @@ export function planStream(
   return { keep: requests, cancelled };
 }
 
+/** Split a cell into the next detail level. The coarse horizon is never removed by refine. */
+export function refineTile(request: StreamRequest): StreamRequest[] {
+  if (request.id === COARSE || request.level >= 2) return [request];
+  const span = 8 / (request.level + 1);
+  return [0, 1, 2, 3].map((index) => ({
+    id: `${request.id}/c${index}`,
+    x: request.x + (index % 2 === 0 ? -span : span),
+    z: request.z + (index > 1 ? span : -span),
+    level: request.level + 1,
+    essential: false,
+    priority: request.priority - 10,
+  }));
+}
+
+export function tilesRuntime(): { bundled: false; reason: string } {
+  return {
+    bundled: false,
+    reason: "NASA 3D Tiles is not bundled. Hierarchical refine keeps the coarse horizon while detail loads.",
+  };
+}
+
 export class StreamingService implements EngineService {
   readonly id = "streaming";
   readonly dependencies = ["terrain"] as const;
