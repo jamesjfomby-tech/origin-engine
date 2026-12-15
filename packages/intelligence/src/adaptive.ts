@@ -32,6 +32,23 @@ export interface Choice {
   explored: boolean;
 }
 
+/** Everything the learner knows, as plain JSON. Saved between sessions so learning never starts over. */
+export interface AdaptiveState {
+  format: "origin.adaptive";
+  version: 1;
+  features: number;
+  savedAt: number;
+  models: { workload: string; strategyId: string; w: number[]; P: number[][]; n: number; noise: number }[];
+  banned: Record<string, string[]>;
+  pins: Record<string, string>;
+}
+
+export interface RestoreResult {
+  applied: boolean;
+  reason: string;
+  models: number;
+}
+
 export interface AdaptiveOptions {
   /** Number of load features the game supplies (a constant term is added). */
   features: number;
@@ -91,6 +108,10 @@ class RLS {
     // Slow noise estimate, so a sudden shift shows up as surprise rather than as noise.
     this.noise = this.n < 3 ? Math.max(0.01, err * err) : 0.97 * this.noise + 0.03 * Math.min(err * err, 4 * this.noise + 0.01);
     return err;
+  }
+  /** Widen uncertainty proportionally (used when restoring old knowledge). */
+  age(factor: number): void {
+    for (let i = 0; i < this.d; i++) for (let j = 0; j < this.d; j++) this.P[i]![j] = this.P[i]![j]! * factor;
   }
   reopen(scale: number): void {
     for (let i = 0; i < this.d; i++) this.P[i]![i] = this.P[i]![i]! + scale;
@@ -220,5 +241,72 @@ export class AdaptiveLearner {
     this.models.clear();
     this.banned.clear();
     this.events.length = 0;
+  }
+
+  /** Plain-JSON copy of everything learned. Safe to store, sign and restore later. */
+  snapshot(): AdaptiveState {
+    const models: AdaptiveState["models"] = [];
+    for (const [key, m] of this.models) {
+      if (m.n === 0) continue;
+      const split = key.indexOf("|");
+      models.push({
+        workload: key.slice(0, split),
+        strategyId: key.slice(split + 1),
+        w: [...m.w],
+        P: m.P.map((row) => [...row]),
+        n: m.n,
+        noise: m.noise,
+      });
+    }
+    const banned: Record<string, string[]> = {};
+    for (const [w, set] of this.banned) banned[w] = [...set].sort();
+    return {
+      format: "origin.adaptive",
+      version: 1,
+      features: this.options.features,
+      savedAt: Date.now(),
+      models,
+      banned,
+      pins: Object.fromEntries(this.pins),
+    };
+  }
+
+  /**
+   * Warm start from a saved state. The learner uses what it knew immediately (no
+   * re-measuring from zero), but its certainty is widened by `ageFactor`, so a few fresh
+   * samples can correct it, and drift detection still catches a device or game that changed.
+   * Invalid or mismatched state is refused and the learner stays as it was.
+   */
+  restore(state: AdaptiveState, ageFactor = 2): RestoreResult {
+    const bad = (reason: string): RestoreResult => ({ applied: false, reason, models: 0 });
+    if (!state || state.format !== "origin.adaptive" || state.version !== 1) return bad("Unknown learner state format.");
+    if (state.features !== this.options.features) {
+      return bad(`State has ${state.features} features; this learner uses ${this.options.features}.`);
+    }
+    const d = this.options.features + 1;
+    const finite = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+    for (const m of state.models ?? []) {
+      const shapeOk =
+        Array.isArray(m.w) && m.w.length === d && m.w.every(finite) &&
+        Array.isArray(m.P) && m.P.length === d && m.P.every((row) => Array.isArray(row) && row.length === d && row.every(finite)) &&
+        finite(m.n) && m.n >= 0 && finite(m.noise) && m.noise >= 0 &&
+        typeof m.workload === "string" && typeof m.strategyId === "string";
+      if (!shapeOk) return bad("Learner state is malformed.");
+    }
+    this.models.clear();
+    for (const m of state.models) {
+      const model = new RLS(d, this.options.forgetting);
+      model.w = [...m.w];
+      model.P = m.P.map((row) => [...row]);
+      model.n = m.n;
+      model.noise = m.noise;
+      model.age(ageFactor);
+      this.models.set(`${m.workload}|${m.strategyId}`, model);
+    }
+    this.banned.clear();
+    for (const [w, ids] of Object.entries(state.banned ?? {})) this.banned.set(w, new Set(ids));
+    this.pins.clear();
+    for (const [w, id] of Object.entries(state.pins ?? {})) this.pins.set(w, id);
+    return { applied: true, reason: `Restored ${state.models.length} learned models.`, models: state.models.length };
   }
 }

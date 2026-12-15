@@ -1240,6 +1240,13 @@ Adaptive cost prediction (slice 34; packages/intelligence/src/adaptive.ts)
 * Quality failures disqualify a strategy for that workload; pins always win; a choice predicted past the frame limit is refused when it is worse than the current one. Deterministic for a given sample sequence; reset() forgets.
 * Evidence: on a varying-load benchmark it averages 4.28 ms against 5.09 ms for the best static choice and 5.90 ms for the averaging LocalLearner.
 
+Learner memory (slices 22 and 44 groundwork; packages/intelligence/src/memory.ts)
+* AdaptiveLearner.snapshot() and restore() save and reload everything learned: prediction models, quality bans and pins.
+* LearnerMemory signs the state with the device's Ed25519 key and stores it per device class in any key/value store (localStorage, IndexedDB, a file). zoneWorkload(zone, workload) keeps each world zone's learning separate.
+* Warm start: a restored learner chooses correctly at once instead of re-measuring from zero. Restored certainty is widened so fresh samples correct it, and drift detection still catches a changed device. In the benchmark, a restored learner facing a device that had become three times slower for one strategy switched after a single sample.
+* A missing, corrupted, tampered, foreign-signed or mismatched save is refused with a reason, and play starts fresh. Memory can never break the game. A full save is about half a kilobyte.
+* The showcase remembers between visits: the device key lives in IndexedDB and the signed learner state in localStorage.
+
 Security (slice 24 and 28 update; packages/intelligence/src/signing.ts)
 * Ed25519 signatures through WebCrypto for collective policies and hardware profiles. A forged, altered or wrong-key policy or profile is refused.
 * The FNV seal remains only as a corruption checksum and is documented as such.
@@ -1251,7 +1258,7 @@ Browser kit and showcase (slice 35; tools/build-browser, examples/showcase)
 * npm run build:browser produces dist/origin-engine.browser.js (no bundler, no install) and dist/showcase.html.
 * The showcase runs the typical streaming pattern and Origin Engine side by side on one camera path with one shared per-frame budget. Ground coverage is measured from rendered pixels against rays that must hit land; grass fill after a stop is timed; the adaptive learner chooses grass drawing live and can be shown adapting to a simulated slower device.
 
-Test suite: 56 tests, all passing (11 new). Benchmark baselines (RebuildingGrass, ChunkStreamer) are kept for comparison only.
+Test suite: 60 tests, all passing (15 new). Benchmark baselines (RebuildingGrass, ChunkStreamer) are kept for comparison only.
 
 23.3 Remaining work against the original slices
 
@@ -1342,7 +1349,7 @@ Acceptance: entering a declared heavy area produces no frames over 50 ms from pr
 24.4 Player, device and zone memory with power and thermal awareness (slice 44)
 * Learned profiles are stored per device and per world zone ("this city is heavy on this laptop"), so the engine adjusts before arrival rather than after a drop.
 * Power and thermal state shape the target: on battery the engine prefers efficiency; on a warm phone it holds a sustainable rate (for example 30 FPS steady) rather than reaching 60 and then throttling.
-* Profiles are local by default, signed (signing.ts), versioned and bounded in size. Cross-device sync is opt-in and carries only performance profiles, never personal data. A player can reset learning at any time.
+* Profiles are local by default, signed (signing.ts), versioned and bounded in size. Delivered groundwork: LearnerMemory in memory.ts saves and warm-starts the adaptive learner per device class and per zone; this slice adds power and thermal awareness, arrival-time adjustment and opt-in sync. Cross-device sync is opt-in and carries only performance profiles, never personal data. A player can reset learning at any time.
 Acceptance: on a second visit to a measured zone, the frame-time P99 on arrival is no worse than the settled P99 of the first visit; on mobile reference devices a 30-minute session holds its target without thermal collapse.
 
 24.5 One-slider preference learning and plain-language explanations (slice 45)

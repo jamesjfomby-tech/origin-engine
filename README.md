@@ -56,6 +56,7 @@ npm run example
 - **Resident grass** (`packages/vegetation/src/field.ts`). World-anchored cells, nearest-first fill, no queue restarts. Grass is already there when the player stops.
 - **Horizon ladder** (`packages/terrain/src/horizon.ts`). Nested clipmap grids with the coarsest level built first and never removed. No level is dropped before its replacement is complete, so the distance is never blank.
 - **Adaptive learner** (`packages/intelligence/src/adaptive.ts`). Predicts each strategy's cost from what is on screen, re-explores when the device drifts, and keeps quality, pin and frame-limit rules.
+- **Learner memory** (`packages/intelligence/src/memory.ts`). What the engine learns is signed and saved per device and per zone, and restored on the next launch, so it never starts from the beginning. Bad or tampered saves are refused and play starts fresh.
 - **Real signatures** (`packages/intelligence/src/signing.ts`). Ed25519 for collective policies and hardware profiles.
 - **Browser kit and showcase.** `npm run build:browser` writes `dist/origin-engine.browser.js` (no bundler, no install) and `dist/showcase.html`, a side-by-side benchmark against the usual streaming pattern under the same per-frame budget.
 

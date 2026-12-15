@@ -26,7 +26,7 @@ A slice is verified when this repository contains a working implementation and a
 | 19 | Frame pacing | Verified. Heat can raise pacing. Coverage does not drop. |
 | 20 | Multiplayer | Verified headless: prediction, reconciliation, interest, loss, and committed progression across disconnect. No socket server. |
 | 21 | Fault recovery | Verified. |
-| 22 | Local learning | Verified. |
+| 22 | Local learning | Verified. The adaptive learner now saves and warm-starts from signed per-device, per-zone memory (memory.ts), so learning never starts from the beginning. |
 | 23 | Global optimization | Verified. A local win past the frame limit is refused. |
 | 24 | Collective learning | Verified as an opt-in signed policy. Ed25519 signatures (signing.ts) for policies and hardware profiles; the FNV seal remains as a corruption checksum only. No network call. Off by default. |
 | 25 | Visual QA | Verified. Coverage routes and image delta catch a known hole. |

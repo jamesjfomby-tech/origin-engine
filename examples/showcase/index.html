@@ -93,6 +93,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
     <h2>Adaptive learner · grass drawing</h2>
     <div id="strats"></div>
     <div id="ev"></div>
+    <div id="mem" class="lbl"></div>
   </div>
 </div>
 
@@ -112,7 +113,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
   <ul>
     <li><b>Ground drawn</b> is measured from rendered pixels: any ray that must hit land but finds sky counts as a hole.</li>
     <li><b>Grass filled</b> is the share of nearby grass cells that are on screen. When the camera stops, a stopwatch times how long each side needs to fill in.</li>
-    <li>The learner predicts grass cost from what's on screen and keeps the cheaper draw strategy that passes its quality audit. Try "Simulate slower device".</li>
+    <li>The learner predicts grass cost from what's on screen and keeps the cheaper draw strategy that passes its quality audit. Try "Simulate slower device". What it learns is signed and remembered on this device, so your next visit starts where this one left off.</li>
   </ul>
   <button class="go" id="start" type="button">Start the tour</button>
   <div id="note">Loading the 3D renderer…</div>
@@ -274,6 +275,32 @@ const disq={'grass.cull-near':audit.ok?null:audit.defects[0]};
 const allowed=STRATS.filter(s=>!disq[s]);
 let current='grass.full',lastChoice={reason:'Measuring each strategy.'},win={ms:0,n:0},feat=[0,0];
 
+// ---------- memory: learning carries over between visits ----------
+// The device's signing keys live in IndexedDB; the signed learner state lives in localStorage.
+// Any failure (private mode, blocked storage) just means this visit starts fresh.
+let memory=null,memNote='';
+const ls={getItem:k=>{try{return localStorage.getItem(k)}catch{return null}},setItem:(k,v)=>{try{localStorage.setItem(k,v)}catch{}},removeItem:k=>{try{localStorage.removeItem(k)}catch{}}};
+function idb(){return new Promise((res,rej)=>{const r=indexedDB.open('origin-engine',1);r.onupgradeneeded=()=>r.result.createObjectStore('keys');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+async function deviceKeys(){
+  try{const db=await idb();
+    const get=()=>new Promise((res,rej)=>{const q=db.transaction('keys').objectStore('keys').get('device');q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)});
+    let k=await get();if(k)return k;
+    k=await K.generateSigningKeys();
+    await new Promise((res,rej)=>{const t=db.transaction('keys','readwrite');t.objectStore('keys').put(k,'device');t.oncomplete=res;t.onerror=()=>rej(t.error)});
+    return k;
+  }catch{return null}
+}
+const DEVICE=K.detectHardwareClass();
+async function remember(){
+  const keys=await deviceKeys();
+  if(!keys){memNote='Memory unavailable in this browser. Learning starts fresh each visit.';return}
+  memory=new K.LearnerMemory(ls,keys);
+  const r=await memory.load(learner,DEVICE);
+  memNote=r.applied?`Remembered ${r.models} learned models from your last visit on this ${DEVICE}. No re-measuring.`:r.reason;
+}
+async function saveMemory(){if(memory)try{await memory.save(learner,DEVICE)}catch{}}
+setInterval(saveMemory,15000);addEventListener('pagehide',saveMemory);
+
 // ---------- pixel-measured ground coverage ----------
 let rt,rtW=120,rtH=68,pix,expect=[],maskMat=new THREE.MeshBasicMaterial({color:'#fff'});
 function sizeRT(aspect){rtW=120;rtH=Math.max(30,Math.round(120/aspect));rt&&rt.dispose();rt=new THREE.WebGLRenderTarget(rtW,rtH);pix=new Uint8Array(rtW*rtH*4)}
@@ -382,12 +409,14 @@ function hud(){
     const p=learner.predict('scene',id,feat);
     return `<div class="s"><code>${id}</code><span>${p.samples>=3?p.ms.toFixed(2)+' ms predicted':'measuring'} <span class="chip ${id===current?'win':''}">${id===current?'chosen':p.samples+' samples'}</span></span></div>`}).join('');
   const ev=learner.events.filter(e=>e.kind==='drift').slice(-1)[0];
+  $('mem').textContent=memNote;
   $('ev').textContent=(ev?`Drift on ${ev.strategyId}: ${ev.detail} `:'')+(disq['grass.cull-near']?'cull-near failed the route audit ('+disq['grass.cull-near']+'). ':'')+lastChoice.reason;
 }
 function stamp(text,color){const s=$('stamp');s.textContent=text;s.style.color=color;s.style.opacity=1;clearTimeout(stamp.t);stamp.t=setTimeout(()=>s.style.opacity=0,1800)}
 
-$('start').onclick=()=>{
+$('start').onclick=async()=>{
   $('intro').style.display='none';
+  await remember();
   tour.x=0;tour.z=0;
   L=makeSide('typical',0,0);R=makeSide('origin',0,0);
   layout();syncGround(L);syncGround(R);
