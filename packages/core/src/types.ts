@@ -99,6 +99,13 @@ export interface ExecutionStrategy<Input, Output> {
   dispose(): void;
 }
 
+export interface PipelineStage {
+  id: "context" | "qualify" | "predict" | "optimize" | "integrity" | "execute";
+  title: string;
+  detail: string;
+  status: "pass" | "reject";
+}
+
 export interface StrategyDecision {
   subsystem: string;
   chosenId: string;
@@ -108,6 +115,9 @@ export interface StrategyDecision {
   disqualified: { id: string; reasons: string[] }[];
   score: number;
   frame: number;
+  /** retain = qualified strategy kept. reject = requested strategy failed the contract and was not applied. */
+  outcome: "retain" | "reject";
+  pipeline: PipelineStage[];
 }
 
 export interface SlowFrameTrace {

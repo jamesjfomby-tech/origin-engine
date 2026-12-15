@@ -108,8 +108,17 @@ test("illegal terrain strategy is disqualified and a qualified one is selected",
   for (let i = 0; i < 12; i++) engine.step(1 / 60);
   const decision = engine.snapshot().decisions.at(-1)!;
   assert.notEqual(decision.chosenId, "terrain.holes");
+  assert.equal(decision.outcome, "retain");
+  assert.equal(decision.pipeline.length, 6);
+  assert.equal(decision.pipeline.find((stage) => stage.id === "integrity")?.status, "pass");
   assert.ok(decision.disqualified.some((item) => item.id === "terrain.holes"));
   assert.equal(engine.snapshot().coverage, 1);
+  engine.pinStrategy("terrain", "terrain.holes");
+  const refused = engine.snapshot().decisions.at(-1)!;
+  assert.equal(refused.outcome, "reject");
+  assert.notEqual(refused.chosenId, "terrain.holes");
+  assert.equal(engine.snapshot().coverage, 1);
+  assert.ok(refused.explanation.includes("Visual quality contract failed"));
   engine.pinStrategy("terrain", "terrain.tiles");
   assert.equal(engine.snapshot().strategies.terrain, "terrain.tiles");
   assert.equal(engine.snapshot().decisions.at(-1)?.explanation.includes("Pinned"), true);

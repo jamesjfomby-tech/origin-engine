@@ -8,7 +8,7 @@ A slice is verified only when this repository contains a working implementation 
 | 01 | Core orchestration | Verified. Dependency order, cancellation, controlled init recovery. |
 | 02 | Instrumentation | Verified. Method timings and slow-frame traces. |
 | 03 | Bottleneck diagnosis | Verified. CPU, GPU, memory, network, queue, uncertain. |
-| 04 | Strategy registry | Verified. Contracts, disqualification, pins. |
+| 04 | Strategy registry | Verified. Contracts, disqualification, pins, and the six-stage decision pipeline (context, qualify, predict, optimize, integrity, execute) with retain or reject. |
 | 05 | Dynamic scheduling | Verified. Essential work is not starved. |
 | 06 | Continuous terrain | Verified. Shared height field, recentered mesh, coverage stays 1. |
 | 07 | Predictive streaming | Partial. Directional requests, coarse horizon, cancellation. No NASA 3D Tiles runtime. |

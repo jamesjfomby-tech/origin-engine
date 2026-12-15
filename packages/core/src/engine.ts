@@ -254,7 +254,8 @@ export class OriginEngine {
       }
     }
     const decision = this.strategies.select("terrain", this.executionContext(), { probe: true });
-    this.terrain.setStrategy(decision.chosenId);
+    decision.frame = this.frame;
+    if (decision.chosenId !== "none") this.terrain.setStrategy(decision.chosenId);
     if (this.config.optimization === "static" && !this.userPin) this.lockedStatic = decision.chosenId;
     this.events.emit("strategy:selected", decision);
   }

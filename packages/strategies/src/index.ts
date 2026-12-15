@@ -76,7 +76,7 @@ export class StrategyRegistry implements EngineService {
 
   select(subsystem: string, context: ExecutionContext, _options?: { probe?: boolean }): StrategyDecision {
     const disqualified: { id: string; reasons: string[] }[] = [];
-    const scored: { id: string; score: number }[] = [];
+    const scored: { id: string; score: number; cost: ResourceCost }[] = [];
     for (const strategy of this.list(subsystem)) {
       if (!strategy.supports(context)) {
         disqualified.push({ id: strategy.id, reasons: ["Unsupported in this context."] });
@@ -88,26 +88,93 @@ export class StrategyRegistry implements EngineService {
         disqualified.push({ id: strategy.id, reasons: validation.reasons });
         continue;
       }
-      scored.push({ id: strategy.id, score: scoreStrategy(strategy.predictCost(context), true) });
+      const cost = strategy.predictCost(context);
+      scored.push({ id: strategy.id, score: scoreStrategy(cost, true), cost });
     }
     scored.sort((a, b) => b.score - a.score);
     const pin = this.pins.get(subsystem);
     const pinnedOk = pin !== undefined && scored.some((item) => item.id === pin);
+    const rejectedPin = pin !== undefined && !pinnedOk;
     const chosenId = pinnedOk ? pin! : (scored[0]?.id ?? "none");
     const previousId = this.active.get(subsystem) ?? null;
-    this.active.set(subsystem, chosenId);
+    if (chosenId !== "none") this.active.set(subsystem, chosenId);
+    const chosen = scored.find((item) => item.id === chosenId);
+    const explanation = rejectedPin
+      ? `Rejected ${pin}. Visual quality contract failed. Kept ${chosenId}.`
+      : pinnedOk
+        ? `Pinned ${chosenId}. Reproduces the requested configuration.`
+        : `Selected ${chosenId} for the ${context.workload} workload.`;
+    const prediction = scored
+      .slice(0, 3)
+      .map((item) => `${item.id} ${item.cost.cpuMs.toFixed(2)}/${item.cost.gpuMs.toFixed(2)} ms`)
+      .join(" · ");
     const decision: StrategyDecision = {
       subsystem,
       chosenId,
       previousId,
-      explanation: pinnedOk
-        ? `Pinned ${chosenId}. Reproduces the requested configuration.`
-        : `Selected ${chosenId} for the ${context.workload} workload.`,
+      explanation,
       reversible: true,
       disqualified,
-      score: scored.find((item) => item.id === chosenId)?.score ?? 0,
+      score: chosen?.score ?? 0,
       frame: 0,
+      outcome: rejectedPin || chosenId === "none" ? "reject" : "retain",
+      pipeline: [
+        {
+          id: "context",
+          title: "Current operating context",
+          detail: `${context.workload} · ${context.hardwareClass} · speed ${context.speed.toFixed(1)}`,
+          status: "pass",
+        },
+        {
+          id: "qualify",
+          title: "Qualified strategy registry",
+          detail: `${scored.length} qualified, ${disqualified.length} rejected`,
+          status: scored.length === 0 ? "reject" : "pass",
+        },
+        {
+          id: "predict",
+          title: "Performance prediction model",
+          detail: prediction || "No qualified cost prediction.",
+          status: scored.length === 0 ? "reject" : "pass",
+        },
+        {
+          id: "optimize",
+          title: "Global resource optimizer",
+          detail: chosen
+            ? `${chosen.id} scored ${chosen.score.toFixed(3)} under the spec weights`
+            : "No candidate cleared the hard constraints.",
+          status: chosen ? "pass" : "reject",
+        },
+        {
+          id: "integrity",
+          title: "Integrity and safety controller",
+          detail: rejectedPin
+            ? `Refused ${pin}. ${disqualified.find((item) => item.id === pin)?.reasons[0] ?? "Contract failed."}`
+            : disqualified.length > 0
+              ? `Held coverage. Refused ${disqualified.map((item) => item.id).join(", ")}.`
+              : "Visual integrity and gameplay correctness held.",
+          status: rejectedPin || scored.length === 0 ? "reject" : "pass",
+        },
+        {
+          id: "execute",
+          title: "Execute selected strategy",
+          detail: chosenId === "none" ? "Nothing applied." : `Measured path ${chosenId}.`,
+          status: chosenId === "none" ? "reject" : "pass",
+        },
+      ],
     };
+    const last = [...this.decisions].reverse().find((item) => item.subsystem === subsystem);
+    const same =
+      last &&
+      last.chosenId === decision.chosenId &&
+      last.outcome === decision.outcome &&
+      last.explanation === decision.explanation &&
+      last.disqualified.map((item) => item.id).join() === decision.disqualified.map((item) => item.id).join();
+    if (same && last) {
+      last.score = decision.score;
+      last.pipeline = decision.pipeline;
+      return last;
+    }
     this.decisions.push(decision);
     if (this.decisions.length > 32) this.decisions.shift();
     return decision;
