@@ -21,6 +21,13 @@ export interface GrassCell {
   count: number;
   /** Increments every time the field's resident set changes; renderers can diff on it. */
   born: number;
+  /**
+   * Optional per-blade instance transforms (16 floats each, column-major), filled by a
+   * worker so the renderer does not build them on the main thread. See bladeMatrices().
+   */
+  matrices?: Float32Array;
+  /** Optional per-blade linear RGB tint (3 floats each). See bladeTints(). */
+  tints?: Float32Array;
 }
 
 export interface GrassFieldOptions {
@@ -59,6 +66,72 @@ function hash3(x: number, z: number, i: number, seed: number): number {
 
 const now = () => (globalThis.performance ? performance.now() : Date.now());
 
+/**
+ * Blades of one world cell. Depends only on the cell's coordinates, size, seed and blade
+ * count, so the main thread and a worker produce identical cells.
+ */
+export function generateGrassBlades(
+  cx: number,
+  cz: number,
+  cellSize: number,
+  bladesPerCell: number,
+  seed: number,
+  height: (x: number, z: number) => number,
+  density: (x: number, z: number) => number,
+): { blades: Float32Array; count: number } {
+  const s = cellSize;
+  const out = new Float32Array(bladesPerCell * 5);
+  let count = 0;
+  for (let i = 0; i < bladesPerCell; i++) {
+    const x = (cx + hash3(cx, cz, i * 3, seed)) * s;
+    const z = (cz + hash3(cx, cz, i * 3 + 1, seed)) * s;
+    const r = hash3(cx, cz, i * 3 + 2, seed);
+    if (r > density(x, z)) continue;
+    const o = count * 5;
+    out[o] = x;
+    out[o + 1] = height(x, z);
+    out[o + 2] = z;
+    out[o + 3] = 0.6 + r * 0.8;
+    out[o + 4] = r * Math.PI * 2;
+    count++;
+  }
+  return { blades: out.slice(0, count * 5), count };
+}
+
+/** Per-blade tint chosen from a small palette by blade phase (linear RGB triples). */
+export function bladeTints(blades: Float32Array, count: number, palette: readonly (readonly number[])[], out = new Float32Array(count * 3)): Float32Array {
+  const n = palette.length;
+  for (let i = 0; i < count; i++) {
+    const t = palette[Math.min(n - 1, ((blades[i * 5 + 4]! * n) / (Math.PI * 2)) | 0)]!;
+    out[i * 3] = t[0]!;
+    out[i * 3 + 1] = t[1]!;
+    out[i * 3 + 2] = t[2]!;
+  }
+  return out;
+}
+
+/**
+ * Instance transforms for packed blades: rotation by phase about Y, width and height from
+ * scale, translation to the blade root. 16 floats per blade, column-major (three.js order).
+ */
+export function bladeMatrices(blades: Float32Array, count: number, out = new Float32Array(count * 16)): Float32Array {
+  for (let i = 0; i < count; i++) {
+    const b = i * 5;
+    const sc = blades[b + 3]!;
+    const ph = blades[b + 4]!;
+    const cs = Math.cos(ph);
+    const sn = Math.sin(ph);
+    const w = 0.13 * sc;
+    const h = 0.55 * sc + 0.25;
+    const o = i * 16;
+    out[o] = cs * w; out[o + 1] = 0; out[o + 2] = -sn * w; out[o + 3] = 0;
+    out[o + 4] = 0; out[o + 5] = h; out[o + 6] = 0; out[o + 7] = 0;
+    out[o + 8] = sn * w; out[o + 9] = 0; out[o + 10] = cs * w; out[o + 11] = 0;
+    out[o + 12] = blades[b]!; out[o + 13] = blades[b + 1]! - 0.05; out[o + 14] = blades[b + 2]!; out[o + 15] = 1;
+  }
+  return out;
+}
+
 export class GrassField {
   readonly cellSize: number;
   radius: number;
@@ -93,23 +166,8 @@ export class GrassField {
 
   /** Deterministic: depends only on the cell's world coordinates, seed and blade count. */
   generateCell(cx: number, cz: number): GrassCell {
-    const s = this.cellSize;
-    const out = new Float32Array(this.bladesPerCell * 5);
-    let count = 0;
-    for (let i = 0; i < this.bladesPerCell; i++) {
-      const x = (cx + hash3(cx, cz, i * 3, this.seed)) * s;
-      const z = (cz + hash3(cx, cz, i * 3 + 1, this.seed)) * s;
-      const r = hash3(cx, cz, i * 3 + 2, this.seed);
-      if (r > this.density(x, z)) continue;
-      const o = count * 5;
-      out[o] = x;
-      out[o + 1] = this.height(x, z);
-      out[o + 2] = z;
-      out[o + 3] = 0.6 + r * 0.8;
-      out[o + 4] = r * Math.PI * 2;
-      count++;
-    }
-    return { key: GrassField.key(cx, cz), cx, cz, blades: out.subarray(0, count * 5), count, born: ++this.born };
+    const { blades, count } = generateGrassBlades(cx, cz, this.cellSize, this.bladesPerCell, this.seed, this.height, this.density);
+    return { key: GrassField.key(cx, cz), cx, cz, blades, count, born: ++this.born };
   }
 
   private wantedAround(x: number, z: number, radius: number): { key: string; cx: number; cz: number; d2: number }[] {

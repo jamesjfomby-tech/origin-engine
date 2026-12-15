@@ -14,11 +14,11 @@ A slice is verified when this repository contains a working implementation and a
 | 07 | Predictive streaming | Verified for prediction, cancellation, and hierarchical refine. A world that asks for 3D Tiles without the package installed keeps the heightfield and says why. `3d-tiles-renderer` is a bundled optional dependency. It draws only when a world sets `tilesetUrl` and a WebGL camera is attached. The heightfield stays up otherwise. No planetary dataset is included. |
 | 08 | Seamless materials | Verified. |
 | 09 | Dungeon readiness | Verified as a gate. |
-| 10 | Vegetation | Verified for deterministic placement (now keyed to world cells, so a warp cannot reshuffle blades), instance packing, wind, and impostors. Node does not issue a GPU draw. |
+| 10 | Vegetation | Verified for deterministic placement (now keyed to world cells, so a warp cannot reshuffle blades), instance packing, wind, and impostors. Drawn in the browser by the three.js backend (`packages/renderer/src/three.ts`): one instanced mesh per resident cell, GPU wind on WebGL 2 and WebGPU. |
 | 11 | Asset compiler | Verified. LOD is smaller and stays inside the source bounds. |
 | 12 | Residency | Verified. |
 | 13 | Shader preparation | Verified. Discovery plus warmup removes the measured first-use stall. |
-| 14 | Lighting and weather | Verified. Weather cannot drop combat readability under 0.5. |
+| 14 | Lighting and weather | Verified. Weather cannot drop combat readability under 0.5. The three.js backend applies the light plan (key light, fog) in the showcase. Shadow maps are not drawn yet. |
 | 15 | Crowds | Verified. Distance budgets cannot demote the selected target. |
 | 16 | Animation and effects | Verified. Blending and a capped effect pool. |
 | 17 | Physics and navigation | Verified. Heightfield collision plus a navigation graph that does not enter blocked cells. |
@@ -39,6 +39,8 @@ A slice is verified when this repository contains a working implementation and a
 | 32 | Resident grass | Verified. `GrassField` keeps world-anchored cells, fills nearest first inside a cell/ms budget, and never restarts its queue on movement. Under a one-cell-per-frame budget it holds 100% near coverage while walking; the rebuild-on-move baseline holds 5.7% and needs over 100 frames to fill after stopping. |
 | 33 | Horizon ladder | Verified. `HorizonLadder` nests clipmap grids, builds the coarsest level first, and swaps a level only when its replacement is complete. At 60 m/s on a two-row-per-frame budget it shows 0 holes in 96,000 checks; a uniform-chunk baseline on the same vertex budget shows holes. |
 | 34 | Adaptive cost prediction | Verified. `AdaptiveLearner` predicts each strategy's cost from scene features with forgetting least squares, explores by uncertainty, detects drift, honours pins, quality bans and the frame limit. On a varying-load benchmark it averages 4.28 ms against 5.09 ms for the best static choice and 5.90 ms for the averaging learner. |
-| 35 | Browser kit and showcase | Verified for build. `npm run build:browser` writes `dist/origin-engine.browser.js` and a single-file `dist/showcase.html` with no bundler. The showcase measures ground coverage from rendered pixels. |
+| 35 | Browser kit and showcase | Verified for build. `npm run build:browser` writes `dist/origin-engine.browser.js` and a single-file `dist/showcase.html` with no bundler. three.js is bundled locally for WebGL 2 and WebGPU, so the page loads nothing from the network. The showcase measures ground coverage from rendered pixels. |
+
+Rendering backend (section 23.3): `ThreeBackend` draws the horizon ladder, resident grass, TerrainService meshes and the lighting plan on WebGL 2 (default) or WebGPU (on request). A WebGPU device that fails or is lost on its first frame falls back to WebGL 2 and reports why. WebGPU has not been measured: the benchmark container's headless Chromium destroys the WebGPU device when a canvas presents.
 
 Proposed slices 36–40 (voxel world, worker execution, gameplay foundations, Origin Studio, distribution) and the full list of remaining work are in section 23 of the master specification.

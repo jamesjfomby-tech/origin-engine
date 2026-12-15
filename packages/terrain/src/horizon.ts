@@ -41,6 +41,8 @@ export interface LadderLevel {
   cz: number;
   positions: Float32Array;
   colors: Float32Array;
+  /** Unit normals, computed from the finished grid, so renderers never recompute them. */
+  normals: Float32Array;
   /** Bumps when a new grid is swapped in. Renderers re-upload when it changes. */
   version: number;
 }
@@ -51,6 +53,65 @@ interface Pending {
   row: number;
   positions: Float32Array;
   colors: Float32Array;
+  normals: Float32Array;
+}
+
+/**
+ * Normals of a finished (stride x stride) grid from neighbouring heights, one-sided at the
+ * edges. Shared by the main-thread path and the worker so both produce identical output.
+ */
+export function gridNormals(positions: Float32Array, stride: number, spacing: number, out: Float32Array): Float32Array {
+  for (let r = 0; r < stride; r++) {
+    const r0 = r > 0 ? r - 1 : r;
+    const r1 = r < stride - 1 ? r + 1 : r;
+    for (let c = 0; c < stride; c++) {
+      const c0 = c > 0 ? c - 1 : c;
+      const c1 = c < stride - 1 ? c + 1 : c;
+      const dx = (positions[(r * stride + c1) * 3 + 1]! - positions[(r * stride + c0) * 3 + 1]!) / ((c1 - c0) * spacing);
+      const dz = (positions[(r1 * stride + c) * 3 + 1]! - positions[(r0 * stride + c) * 3 + 1]!) / ((r1 - r0) * spacing);
+      const inv = 1 / Math.hypot(dx, 1, dz);
+      const i = (r * stride + c) * 3;
+      out[i] = -dx * inv;
+      out[i + 1] = inv;
+      out[i + 2] = -dz * inv;
+    }
+  }
+  return out;
+}
+
+/**
+ * Fill rows [from, to) of a ladder grid centred on (cx, cz). The single source of truth for
+ * ladder vertices: HorizonLadder uses it row by row, the worker uses it for a whole level.
+ */
+export function fillLadderRows(
+  grid: { cx: number; cz: number; positions: Float32Array; colors: Float32Array },
+  level: number,
+  gridCells: number,
+  spacing: number,
+  from: number,
+  to: number,
+  height: (x: number, z: number) => number,
+  color: (x: number, y: number, z: number) => [number, number, number],
+): void {
+  const stride = gridCells + 1;
+  const n2 = gridCells / 2;
+  // Outer levels sit a little lower so the finer level inside always wins the depth test.
+  const sink = level * 0.04 * spacing;
+  for (let r = from; r < to; r++) {
+    for (let c = 0; c < stride; c++) {
+      const x = grid.cx + (c - n2) * spacing;
+      const z = grid.cz + (r - n2) * spacing;
+      const y = height(x, z);
+      const i = (r * stride + c) * 3;
+      grid.positions[i] = x;
+      grid.positions[i + 1] = y - sink;
+      grid.positions[i + 2] = z;
+      const [cr, cg, cb] = color(x, y, z);
+      grid.colors[i] = cr;
+      grid.colors[i + 1] = cg;
+      grid.colors[i + 2] = cb;
+    }
+  }
 }
 
 const now = () => (globalThis.performance ? performance.now() : Date.now());
@@ -122,34 +183,23 @@ export class HorizonLadder {
 
   private allocate(cx: number, cz: number): Pending {
     const count = this.stride * this.stride;
-    return { cx, cz, row: 0, positions: new Float32Array(count * 3), colors: new Float32Array(count * 3) };
+    return {
+      cx,
+      cz,
+      row: 0,
+      positions: new Float32Array(count * 3),
+      colors: new Float32Array(count * 3),
+      normals: new Float32Array(count * 3),
+    };
   }
 
   private fillRows(level: number, p: Pending, rows: number): number {
-    const sp = this.spacing(level);
-    const n2 = this.gridCells / 2;
-    // Outer levels sit a little lower so the finer level inside always wins the depth test.
-    const sink = level * 0.04 * sp;
-    let done = 0;
-    while (p.row < this.stride && done < rows) {
-      const r = p.row;
-      for (let c = 0; c < this.stride; c++) {
-        const x = p.cx + (c - n2) * sp;
-        const z = p.cz + (r - n2) * sp;
-        const y = this.height(x, z);
-        const i = (r * this.stride + c) * 3;
-        p.positions[i] = x;
-        p.positions[i + 1] = y - sink;
-        p.positions[i + 2] = z;
-        const [cr, cg, cb] = this.color(x, y, z);
-        p.colors[i] = cr;
-        p.colors[i + 1] = cg;
-        p.colors[i + 2] = cb;
-      }
-      p.row++;
-      done++;
-      this.verticesBuilt += this.stride;
-    }
+    const to = Math.min(this.stride, p.row + rows);
+    const done = to - p.row;
+    fillLadderRows(p, level, this.gridCells, this.spacing(level), p.row, to, this.height, this.color);
+    p.row = to;
+    this.verticesBuilt += done * this.stride;
+    if (p.row === this.stride) gridNormals(p.positions, this.stride, this.spacing(level), p.normals);
     return done;
   }
 
@@ -162,6 +212,7 @@ export class HorizonLadder {
       cz: p.cz,
       positions: p.positions,
       colors: p.colors,
+      normals: p.normals,
       version,
     };
   }

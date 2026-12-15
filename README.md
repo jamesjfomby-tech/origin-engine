@@ -25,11 +25,13 @@ This repository is version **0.5.0**. Slices 01–28 and 31–35 have working co
 
 ## Requirements
 
-Node.js 22 or newer. No install step is required to run the tests.
+Node.js 22 or newer.
 
 ```bash
+npm install            # three.js (MIT) for the renderer, esbuild for the browser build
 npm test
 npm run example
+npm run build:browser  # dist/showcase.html: one file, no network, both render backends
 ```
 
 ## What 0.1 actually does

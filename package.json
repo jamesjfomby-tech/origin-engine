@@ -13,12 +13,17 @@
     "test": "node --experimental-strip-types --test tests/*.test.ts tests/visual/*.test.ts tests/security/*.test.ts tests/integration/*.test.ts tests/compatibility/*.test.ts tests/performance/*.test.ts",
     "studio": "node --experimental-strip-types tools/developer-studio/main.ts",
     "example": "node --experimental-strip-types examples/hello-world/main.ts",
-    "build:browser": "node --experimental-strip-types tools/build-browser/main.ts"
+    "build:browser": "node --experimental-strip-types tools/build-browser/main.ts",
+    "bench:browser": "node --experimental-strip-types --no-warnings tools/browser-bench/main.ts"
   },
   "engines": {
     "node": ">=22"
   },
   "dependencies": {
-    "3d-tiles-renderer": "^0.5.5"
+    "3d-tiles-renderer": "^0.5.5",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.12"
   }
 }

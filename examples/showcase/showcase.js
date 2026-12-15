@@ -1,0 +1,313 @@
+// Origin Engine showcase. Two halves, one camera path, one per-frame build budget:
+// left is the streaming pattern most engines ship, right is Origin Engine.
+//
+// URL parameters (all optional):
+//   backend=webgl2|webgpu   render backend (default: the selector's qualified default)
+//   weather=clear|rain|storm
+//   budget=tight|medium|loose
+//   throttle=1              simulate a slower device for the grass draw
+//   bench=1                 benchmark mode: starts at once, steps the tour at a fixed 1/60 s
+//                           per frame so every run covers the identical route, records every
+//                           frame and publishes window.__originBench when the tour ends.
+(async () => {
+const $ = (id) => document.getElementById(id);
+const K = window.OriginEngineKit;
+const Q = new URLSearchParams(location.search);
+const BENCH = Q.has('bench');
+const note = (t) => { $('note').textContent = t; };
+if (!K) { note('The engine kit did not load. Run npm run build:browser.'); return; }
+
+// ---------- three.js, loaded locally for the chosen backend ----------
+function loadThree(backend) {
+  const global = backend === 'webgpu' ? 'THREE_WEBGPU' : 'THREE';
+  if (window[global]) return Promise.resolve(window[global]);
+  return new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    const inline = document.getElementById('src-three-' + backend);
+    el.src = inline ? URL.createObjectURL(new Blob([inline.textContent], { type: 'text/javascript' })) : '../../dist/three-' + backend + '.js';
+    el.onload = () => (window[global] ? resolve(window[global]) : reject(new Error('three.js did not define ' + global)));
+    el.onerror = () => reject(new Error('three.js for ' + backend + ' could not load'));
+    document.head.appendChild(el);
+  });
+}
+
+const MOBILE = K.detectHardwareClass() === 'mobile';
+let B;
+try {
+  B = await K.ThreeBackend.create({
+    canvas: $('c'),
+    requested: Q.get('backend') || 'auto',
+    load: loadThree,
+    antialias: !MOBILE && !BENCH,
+    pixelRatio: BENCH ? 1 : Math.min(devicePixelRatio, MOBILE ? 1.25 : 1.75),
+  });
+} catch (e) {
+  note('No renderer could start: ' + e.message);
+  window.__originBench = { error: String(e.message) };
+  return;
+}
+const canvas = B.canvas;
+note(`Origin Engine ${K.version} · three.js on ${B.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}.`);
+$('rnote').textContent = `Renderer: ${B.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}. ${B.reason}`;
+[...$('backendSeg').children].forEach((b) => b.classList.toggle('on', b.dataset.b === B.backend));
+$('backendSeg').onclick = (e) => {
+  const b = e.target.closest('button'); if (!b || b.dataset.b === B.backend) return;
+  Q.set('backend', b.dataset.b); location.search = Q.toString();
+};
+
+// ---------- the world, described as data so any thread can rebuild it ----------
+const SURFACE_SPEC = { seed: 7 };
+const SURF = K.makeSurface(SURFACE_SPEC);
+const H = SURF.height;
+const WORLD = {
+  fog: '#e39a7a', fogNear: 220, fogFar: 2300,
+  sky: { top: '#2a1d4d', mid: '#a2588a', horizon: '#ffb08a' },
+  sun: { color: '#ffb27a', intensity: 2.8, position: [-300, 180, -600], disc: '#ffe2b8' },
+  hemi: { sky: '#ffd2b0', ground: '#3a2a4a', intensity: 2.6 },
+};
+const BUDGETS = { tight: { name: 'Tight', verts: 140, cells: 1 }, medium: { name: 'Medium', verts: 600, cells: 2 }, loose: { name: 'Loose', verts: 2400, cells: 6 } };
+let budgetKey = BUDGETS[Q.get('budget')] ? Q.get('budget') : 'tight';
+let budget = BUDGETS[budgetKey];
+const GRASS = { cellSize: 12, radius: MOBILE ? 52 : 68, bladesPerCell: MOBILE ? 150 : 240, height: H, density: SURF.density, seed: SURFACE_SPEC.seed };
+const D_CHECK = 1300; // ground must exist out to here on both sides
+
+function makeSide(kind, x, z) {
+  const s = { kind, world: B.createWorld(WORLD), calls: 0, groundPct: 1, grassPct: 1, groundBlank: 0, grassBlank: 0, fill: null, streamMs: 0 };
+  if (kind === 'origin') {
+    s.ladder = new K.HorizonLadder(x, z, { height: H, color: SURF.color, levels: 6, gridCells: MOBILE ? 48 : 64, baseSpacing: 2 });
+    s.groundView = B.ladderView(s.world, s.ladder);
+    s.field = new K.GrassField(GRASS);
+    s.field.update(x, z, { maxCells: 1e9 });
+    s.grassView = B.grassView(s.world, s.field);
+  } else {
+    s.chunks = new K.ChunkStreamer({ height: H, color: SURF.color, chunkSize: 128, resolution: 4, viewChunks: 11 });
+    s.chunks.update(x, z, { maxVertices: 1e9 });
+    s.groundView = B.chunkView(s.world, s.chunks);
+    s.naive = new K.RebuildingGrass(new K.GrassField(GRASS), 4);
+    s.naive.update(x, z, { maxCells: 1e9 });
+    s.grassView = B.grassView(s.world, s.naive);
+  }
+  return s;
+}
+const grassCoverage = (s, x, z) => (s.kind === 'origin' ? s.field.coverage(x, z, 40) : s.naive.coverage(x, z, 40));
+
+// ---------- weather from the lighting service's plan ----------
+let weather = ['clear', 'rain', 'storm'].includes(Q.get('weather')) ? Q.get('weather') : 'clear';
+function applyWeather() {
+  const plan = K.lightPlan(weather, false);
+  for (const s of [L, R]) if (s) B.applyLightPlan(s.world, plan);
+  [...$('weatherSeg').children].forEach((b) => b.classList.toggle('on', b.dataset.w === weather));
+}
+$('weatherSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; weather = b.dataset.w; applyWeather(); };
+
+// ---------- tour ----------
+const PHASES = [
+  { name: 'Walk', dur: 10, speed: 7, alt: 1.8 },
+  { name: 'Stop', dur: 7, speed: 0, alt: 1.8, stop: true },
+  { name: 'Gallop', dur: 9, speed: 24, alt: 2.6 },
+  { name: 'Fly', dur: 13, speed: 95, alt: 150 },
+  { name: 'Dive', dur: 7, speed: 60, alt: 3 },
+  { name: 'Land', dur: 7, speed: 0, alt: 1.8, stop: true },
+];
+const tour = { i: 0, t: 0, x: 0, z: 0, yaw: 0, alt: 1.8, speed: 0, paused: false, dist: 0, laps: 0 };
+$('phases').innerHTML = PHASES.map((p, i) => `<button type="button" data-i="${i}">${p.name}<i></i></button>`).join('');
+$('phases').onclick = (e) => { const b = e.target.closest('button'); if (!b || BENCH) return; tour.i = +b.dataset.i; tour.t = 0; startPhase(); };
+$('budget').innerHTML = Object.entries(BUDGETS).map(([k, b]) => `<button type="button" data-k="${k}" class="${k === budgetKey ? 'on' : ''}">${b.name}</button>`).join('');
+const bnote = () => ($('bnote').textContent = `${budget.verts} terrain vertices and ${budget.cells} grass cell${budget.cells > 1 ? 's' : ''} per frame, for each side. Typical chunks are a uniform 4 m grid; the ladder's finest ring is 2 m.`);
+bnote();
+$('budget').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; budgetKey = b.dataset.k; budget = BUDGETS[budgetKey]; [...$('budget').children].forEach((x) => x.classList.toggle('on', x === b)); bnote(); };
+let throttle = Q.get('throttle') === '1';
+$('throttle').classList.toggle('on', throttle);
+$('throttle').onclick = () => { throttle = !throttle; $('throttle').classList.toggle('on', throttle); };
+$('pause').onclick = () => { tour.paused = !tour.paused; $('pause').textContent = tour.paused ? 'Resume' : 'Pause'; };
+$('brainBtn').onclick = () => $('brain').classList.toggle('show');
+
+let L = null, R = null;
+const camera = new B.THREE.PerspectiveCamera(62, 1, 0.5, 5200);
+function startPhase() {
+  const p = PHASES[tour.i];
+  [...$('phases').children].forEach((b, i) => b.classList.toggle('on', i === tour.i));
+  if (running) stamp(p.name, '#fff');
+  if (p.stop && L) { L.fill = { t0: clock, done: null }; R.fill = { t0: clock, done: null }; }
+  else if (L) { L.fill = null; R.fill = null; }
+}
+
+// ---------- learner: chooses how Origin's grass is drawn ----------
+const learner = new K.AdaptiveLearner({ features: 2, limitMs: 16.7 });
+const audit = K.auditRoute([...Array(10).keys()].map((k) => ({ x: k, z: 0, coverage: k < 6 ? 0 : 1 })));
+const STRATS = ['grass.full', 'grass.lod', 'grass.cull-near'];
+const disq = { 'grass.cull-near': audit.ok ? null : audit.defects[0] };
+const allowed = STRATS.filter((s) => !disq[s]);
+let current = 'grass.full', lastChoice = { reason: 'Measuring each strategy.' }, win = { ms: 0, n: 0 }, feat = [0, 0];
+
+// ---------- pixel-measured ground coverage ----------
+const probe = new K.CoverageProbe(B, { width: 120, maxDistance: D_CHECK });
+
+// ---------- layout ----------
+let W = 0, Hh = 0, split = 'x';
+function layout() {
+  W = innerWidth; Hh = innerHeight; B.setSize(W, Hh); split = W >= Hh * 1.05 ? 'x' : 'y';
+  const hl = $('hl').style, hr = $('hr').style, dv = $('divider').style, st = $('stamp').style;
+  if (split === 'x') {
+    Object.assign(hl, { left: '0', top: '0', width: W / 2 + 'px' }); Object.assign(hr, { left: W / 2 + 'px', top: '0', width: W / 2 + 'px' });
+    Object.assign(dv, { left: W / 2 - 1 + 'px', top: '0', width: '2px', height: Hh + 'px' }); camera.aspect = W / 2 / Hh;
+  } else {
+    Object.assign(hl, { left: '0', top: '0', width: W + 'px' }); Object.assign(hr, { left: '0', top: Hh / 2 + 'px', width: W + 'px' });
+    Object.assign(dv, { left: '0', top: Hh / 2 - 1 + 'px', width: W + 'px', height: '2px' }); camera.aspect = W / (Hh / 2);
+  }
+  Object.assign(st, { left: '0', width: W + 'px', top: Hh * 0.4 + 'px' });
+  camera.updateProjectionMatrix(); probe.resize(camera.aspect);
+  $('brainBtn').hidden = W > 760;
+}
+addEventListener('resize', layout);
+
+// ---------- benchmark record ----------
+const rec = { frameMs: [], streamMsL: [], streamMsR: [], learnerMs: [], groundL: [], groundR: [], grassL: [], grassR: [], fillL: [], fillR: [], phase: [], choices: {} };
+let lastFrameAt = 0;
+
+// ---------- main loop ----------
+let clock = 0, last = 0, frame = 0, running = false;
+function renderSide(s, rect) { const st = B.render(s.world, camera, rect); s.calls = st.calls; }
+function step(dt) {
+  clock += dt; frame++; B.setWindTime(clock);
+  const p = PHASES[tour.i]; tour.t += dt;
+  if (tour.t >= p.dur) { tour.i = (tour.i + 1) % PHASES.length; if (tour.i === 0) tour.laps++; tour.t = 0; startPhase(); }
+  const P = PHASES[tour.i];
+  tour.speed += (P.speed - tour.speed) * Math.min(1, dt * (P.speed > tour.speed ? 1.2 : 2.5));
+  tour.alt += (P.alt - tour.alt) * Math.min(1, dt * (P.alt > tour.alt ? 0.45 : 0.9));
+  tour.yaw = 0.35 * Math.sin(tour.dist * 0.0012) + 0.2 * Math.sin(tour.dist * 0.004);
+  const fx = -Math.sin(tour.yaw), fz = -Math.cos(tour.yaw);
+  tour.x += fx * tour.speed * dt; tour.z += fz * tour.speed * dt; tour.dist += tour.speed * dt;
+  const gy = Math.max(H(tour.x, tour.z), H(tour.x + fx * 6, tour.z + fz * 6));
+  camera.position.set(tour.x, gy + tour.alt, tour.z);
+  const pitch = tour.alt > 40 ? -0.2 : -0.06;
+  camera.lookAt(tour.x + fx * 40, gy + tour.alt + pitch * 40, tour.z + fz * 40);
+  const vx = fx * tour.speed, vz = fz * tour.speed;
+  // ---- same build budget for both sides; main-thread streaming time is measured ----
+  let t0 = performance.now();
+  L.chunks.update(tour.x, tour.z, { maxVertices: budget.verts });
+  L.naive.update(tour.x, tour.z, { maxCells: budget.cells });
+  L.groundView.sync();
+  L.grassView.sync(tour.x, tour.z, GRASS.cellSize);
+  L.streamMs = performance.now() - t0;
+  t0 = performance.now();
+  R.ladder.update(tour.x, tour.z, { maxVertices: budget.verts });
+  R.field.update(tour.x, tour.z, { maxCells: budget.cells }, vx, vz);
+  R.groundView.sync();
+  const g0 = performance.now();
+  const visible = R.grassView.sync(tour.x, tour.z, GRASS.cellSize, current === 'grass.lod' ? { radius: 40, keep: 0.3 } : undefined);
+  if (throttle && current === 'grass.full') { const until = performance.now() + visible * 0.00011; while (performance.now() < until) {} }
+  const grassMs = performance.now() - g0;
+  R.streamMs = performance.now() - t0 - (throttle ? grassMs : 0);
+  feat = [visible / 50000, Math.min(1, tour.alt / 150)];
+  for (const s of [L, R]) {
+    if (s.fill && s.fill.done == null && grassCoverage(s, tour.x, tour.z) >= 0.999) s.fill.done = clock - s.fill.t0;
+  }
+  return grassMs;
+}
+function loop(now) {
+  requestAnimationFrame(loop);
+  const realDt = Math.min(0.05, (now - last) / 1000 || 0); last = now;
+  if (!running) return;
+  const stepping = !tour.paused;
+  const grassMs = stepping ? step(BENCH ? 1 / 60 : realDt) : 0;
+  const half = split === 'x' ? [[0, 0, W / 2, Hh], [W / 2, 0, W / 2, Hh]] : [[0, Hh / 2, W, Hh / 2], [0, 0, W, Hh / 2]];
+  renderSide(L, half[0]);
+  const r0 = performance.now(); renderSide(R, half[1]); const rRender = performance.now() - r0;
+  if (stepping) {
+    const dt = BENCH ? 1 / 60 : realDt;
+    // Learner sample: Origin's grass upkeep plus its render CPU time, averaged over 12 frames.
+    win.ms += grassMs + rRender; win.n++;
+    let learnMs = 0;
+    if (win.n >= 12) {
+      const ms = win.ms / win.n; win = { ms: 0, n: 0 };
+      const l0 = performance.now();
+      learner.observe({ workload: 'scene', strategyId: current, features: feat, frameMs: ms, qualityOk: true });
+      lastChoice = learner.choose('scene', allowed, feat, current); current = lastChoice.strategyId;
+      learnMs = performance.now() - l0;
+    }
+    if (frame % 8 === 0) {
+      probe.measure(L.world, camera).then((v) => { L.groundPct = v; if (BENCH) rec.groundL.push(v); });
+      probe.measure(R.world, camera).then((v) => { R.groundPct = v; if (BENCH) rec.groundR.push(v); });
+    }
+    for (const s of [L, R]) {
+      if (s.groundPct < 0.995) s.groundBlank += dt;
+      s.grassPct = grassCoverage(s, tour.x, tour.z);
+      if (s.grassPct < 0.95 && tour.alt < 10) s.grassBlank += dt;
+    }
+    if (BENCH) record(now, learnMs);
+  }
+  if (frame % 6 === 0) hud();
+}
+function record(now, learnMs) {
+  if (lastFrameAt) rec.frameMs.push(now - lastFrameAt);
+  lastFrameAt = now;
+  rec.streamMsL.push(L.streamMs); rec.streamMsR.push(R.streamMs); rec.learnerMs.push(learnMs);
+  rec.phase.push(tour.i);
+  if (tour.alt < 10) { rec.grassL.push(L.grassPct); rec.grassR.push(R.grassPct); }
+  rec.choices[current] = (rec.choices[current] || 0) + 1;
+  if (tour.laps >= 1) finish();
+}
+function finish() {
+  running = false;
+  fillWatch();
+  window.__originBench = {
+    version: K.version, backend: B.backend, backendReason: B.reason, budget: budgetKey, throttle, weather,
+    viewport: [W, Hh], userAgent: navigator.userAgent,
+    renderer: rendererName(), frames: rec.frameMs.length, simulatedSeconds: clock,
+    rec, learnerEvents: learner.events.slice(-20),
+    groundBlankSeconds: { typical: L.groundBlank, origin: R.groundBlank },
+    grassBlankSeconds: { typical: L.grassBlank, origin: R.grassBlank },
+  };
+  stamp('Benchmark complete', '#5ff0d0');
+}
+function rendererName() {
+  try {
+    if (B.backend === 'webgpu') return 'WebGPU ' + JSON.stringify(B.renderer.backend.device?.adapterInfo || {});
+    const gl = B.renderer.getContext(); const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    return dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+  } catch { return 'unknown'; }
+}
+// Fill stopwatches are recorded as they finish.
+const fillWatch = () => { for (const [s, k] of [[L, 'fillL'], [R, 'fillR']]) if (s.fill && s.fill.done != null && !s.fill.logged) { s.fill.logged = true; rec[k].push(+s.fill.done.toFixed(3)); } };
+
+function pct(v) { return (v * 100).toFixed(v > 0.999 ? 0 : 1) + '%'; }
+function hud() {
+  if (BENCH) fillWatch();
+  for (const [s, p] of [[L, 'l'], [R, 'r']]) {
+    const g = $(p + 'g'); g.textContent = pct(s.groundPct); g.className = s.groundPct < 0.995 ? 'bad' : 'good';
+    $(p + 'gs').textContent = `blank ${s.groundBlank.toFixed(1)} s total`;
+    const r = $(p + 'r'); r.textContent = tour.alt > 10 ? '—' : pct(s.grassPct); r.className = tour.alt > 10 ? '' : s.grassPct < 0.95 ? 'bad' : 'good';
+    $(p + 'rs').textContent = s.fill ? (s.fill.done != null ? `filled in ${s.fill.done.toFixed(1)} s` : `filling… ${(clock - s.fill.t0).toFixed(1)} s`) : `missing ${s.grassBlank.toFixed(1)} s total`;
+    $(p + 'd').textContent = s.calls;
+    $(p + 'v').textContent = s.kind === 'origin'
+      ? `${Math.round((R.ladder.levels * R.ladder.stride ** 2) / 1000)}k ground verts · stream ${s.streamMs.toFixed(2)} ms`
+      : `${Math.round((L.chunks.loaded.size * L.chunks.side ** 2) / 1000)}k ground verts · stream ${s.streamMs.toFixed(2)} ms`;
+  }
+  const P = PHASES[tour.i];
+  [...$('phases').children].forEach((b, i) => (b.querySelector('i').style.width = (i === tour.i ? (tour.t / P.dur) * 100 : 0) + '%'));
+  $('strats').innerHTML = STRATS.map((id) => {
+    if (disq[id]) return `<div class="s"><code>${id}</code><span class="chip bad">disqualified</span></div>`;
+    const p = learner.predict('scene', id, feat);
+    return `<div class="s"><code>${id}</code><span>${p.samples >= 3 ? p.ms.toFixed(2) + ' ms predicted' : 'measuring'} <span class="chip ${id === current ? 'win' : ''}">${id === current ? 'chosen' : p.samples + ' samples'}</span></span></div>`;
+  }).join('');
+  const ev = learner.events.filter((e) => e.kind === 'drift').slice(-1)[0];
+  $('ev').textContent = (ev ? `Drift on ${ev.strategyId}: ${ev.detail} ` : '') + (disq['grass.cull-near'] ? 'cull-near failed the route audit (' + disq['grass.cull-near'] + '). ' : '') + lastChoice.reason;
+}
+function stamp(text, color) { const s = $('stamp'); s.textContent = text; s.style.color = color; s.style.opacity = 1; clearTimeout(stamp.t); stamp.t = setTimeout(() => (s.style.opacity = 0), 1800); }
+
+// The tour starts in a meadow (grass grows below 12 m), so grass is on screen from frame one.
+const START = { x: -260, z: 0 };
+function start() {
+  $('intro').style.display = 'none';
+  tour.x = START.x; tour.z = START.z;
+  L = makeSide('typical', START.x, START.z); R = makeSide('origin', START.x, START.z);
+  layout(); L.groundView.sync(); R.groundView.sync(); applyWeather();
+  running = true; startPhase();
+  // Inspection handle for the benchmark harness and for debugging in devtools.
+  window.__origin = { K, B, L, R, camera, tour, probe };
+}
+$('start').onclick = start;
+requestAnimationFrame(loop);
+if (BENCH) start();
+})();

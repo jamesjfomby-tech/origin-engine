@@ -1250,7 +1250,7 @@ Test suite: 56 tests, all passing (11 new). Benchmark baselines (RebuildingGrass
 23.3 Remaining work against the original slices
 
 Rendering and graphics (slices 10, 13, 14, 15, 16; section 7 rendering row)
-* A real three.js render backend for WebGL 2, a WebGPU path, and a compatibility profile. Today the renderer records shader stalls and draws only the studio terrain view.
+* Done in phase 1: a three.js render backend (packages/renderer/src/three.ts) that draws the horizon ladder, resident grass, TerrainService meshes and the lighting plan on WebGL 2, with WebGPU behind the backend selector and a measured fallback when WebGPU fails on start. Remaining: a WebGL 1 compatibility profile (three.js no longer supports WebGL 1), WebGPU measured on real hardware, shadow maps.
 * Actual shader compilation and warm-up on qualified routes, measured in a browser.
 * Dynamic, cached and baked lighting; cascaded shadows with reduced and simplified alternatives; weather that preserves combat readability.
 * Skinned characters, scheduled and distant animation, crowd rendering against hardware budgets, GPU and pooled particles.
