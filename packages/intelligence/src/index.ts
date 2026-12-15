@@ -38,6 +38,10 @@ export class LocalLearner implements EngineService {
     if (this.samples.length > 400) this.samples.shift();
   }
 
+  history(): LearningSample[] {
+    return this.samples.map((sample) => ({ ...sample }));
+  }
+
   recommend(workload: string, allowed: readonly string[]): string | null {
     const grouped = new Map<string, number[]>();
     for (const sample of this.samples) {

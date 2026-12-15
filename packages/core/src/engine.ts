@@ -7,6 +7,8 @@ import type {
   EngineService,
   EngineSnapshot,
   ExecutionContext,
+  ExecutionStrategy,
+  FrameCapture,
   FrameContext,
   FrameReport,
   TravelerPose,
@@ -25,6 +27,11 @@ import { StreamingService } from "../../streaming/src/index.ts";
 import { WorldService, parseWorld } from "../../world/src/index.ts";
 import { ResidencyCache } from "../../assets/src/index.ts";
 import { RecoveryService } from "../../recovery/src/index.ts";
+import { ShaderLibrary } from "../../renderer/src/index.ts";
+import { EffectBudgetService } from "../../entities/src/index.ts";
+import { enforceGuarantee } from "../../scheduler/src/index.ts";
+import { detectHardwareClass, exportProfile, importProfile } from "../../intelligence/src/profile.ts";
+import type { HardwareProfile } from "../../intelligence/src/profile.ts";
 
 const FIXED = 1 / 60;
 
@@ -45,6 +52,9 @@ export class OriginEngine {
   private world: WorldService;
   private residency: ResidencyCache;
   private recovery: RecoveryService;
+  private shaders: ShaderLibrary;
+  private effects: EffectBudgetService;
+  private hardwareClass: string;
   private context: EngineContext;
   private frame = 0;
   private time = 0;
@@ -74,6 +84,9 @@ export class OriginEngine {
     this.world = new WorldService();
     this.residency = new ResidencyCache();
     this.recovery = new RecoveryService();
+    this.shaders = new ShaderLibrary();
+    this.effects = new EffectBudgetService();
+    this.hardwareClass = detectHardwareClass();
     const byId = new Map<string, EngineService>();
     this.services = [
       this.observability,
@@ -87,6 +100,8 @@ export class OriginEngine {
       this.vegetation,
       this.streaming,
       this.world,
+      this.shaders,
+      this.effects,
       ...extras,
     ];
     for (const service of this.services) byId.set(service.id, service);
@@ -115,6 +130,11 @@ export class OriginEngine {
     engine.terrain.setStrategy(engine.terrain.strategyId);
     engine.residency.retain("terrain.coarse", 512 * 1024, true);
     engine.residency.retain("ground.material", 256 * 1024, true);
+    engine.scheduler.guarantee("streaming", 1.5);
+    engine.scheduler.guarantee("vegetation", 1);
+    engine.shaders.register("terrain.basic");
+    engine.shaders.register("terrain.lit");
+    engine.shaders.warm(["terrain.basic", "terrain.lit"]);
     engine.chooseTerrain();
     return engine;
   }
@@ -218,6 +238,8 @@ export class OriginEngine {
       this.vegetation.setDensity(Math.max(1, this.vegetation.density - 1));
       this.events.emit("pacing:relaxed", { level: this.scheduler.pacingLevel });
     }
+    const lastDecision = this.strategies.decisions.at(-1);
+    if (lastDecision?.subsystem === "terrain") lastDecision.actualMs = this.terrain.getMetrics().lastMs;
     const coverage = this.coverageAt(this.pose.x, this.pose.z);
     const bottleneck = diagnose(metrics, { cpuMs: budgets.cpuMs, gpuMs: budgets.gpuMs });
     const chosen = this.strategies.activeId("terrain");
@@ -263,7 +285,7 @@ export class OriginEngine {
   private executionContext(): ExecutionContext {
     return {
       workload: this.workload,
-      hardwareClass: "desktop",
+      hardwareClass: this.hardwareClass,
       visualIntegrity: this.config.visualIntegrity,
       pressure: {
         cpu: Math.min(1, (this.terrain.getMetrics().lastMs || 0) / 2),
@@ -302,6 +324,23 @@ export class OriginEngine {
       vegetationResident: this.vegetation.instances.length,
       residencyBytes: this.residency.bytes(),
       pacingLevel: this.scheduler.pacingLevel,
+      hardwareClass: this.hardwareClass,
+      thermal: this.scheduler.thermal,
+      shaderStalls: this.shaders.stalls,
+      predictedMs: this.strategies.decisions.at(-1)?.predictedMs ?? 0,
+      actualMs: this.strategies.decisions.at(-1)?.actualMs ?? 0,
+      guarantees: enforceGuarantee(
+        [
+          { id: "terrain", essential: true, cpuMs: this.terrain.getMetrics().lastMs },
+          { id: "streaming", essential: false, cpuMs: this.streaming.getMetrics().lastMs },
+          { id: "vegetation", essential: false, cpuMs: this.vegetation.getMetrics().lastMs },
+        ],
+        this.scheduler.capMap(),
+      ),
+      effects: {
+        kept: this.effects.grants.filter((grant) => grant.kept).map((grant) => grant.id),
+        dropped: this.effects.grants.filter((grant) => !grant.kept).map((grant) => grant.id),
+      },
       dungeon: {
         id: this.world.gate.id,
         phase: this.world.gate.phase,
@@ -312,6 +351,46 @@ export class OriginEngine {
 
   getService<T extends EngineService>(id: string): T {
     return this.context.getService<T>(id);
+  }
+
+  setThermal(value: number): void {
+    this.scheduler.setThermal(value);
+  }
+
+  captureFrame(): FrameCapture {
+    return {
+      version: 1,
+      frame: this.frame,
+      pose: { ...this.pose },
+      worldSeed: this.terrain.seed,
+      strategyId: this.strategies.activeId("terrain") ?? "none",
+      workload: this.workload,
+      hardwareClass: this.hardwareClass,
+      optimization: this.config.optimization,
+    };
+  }
+
+  /** Replay a captured pose and locked strategy. Coverage must stay complete. */
+  replay(capture: FrameCapture): { coverage: number; strategyId: string } {
+    this.setPose(capture.pose);
+    this.pinStrategy("terrain", capture.strategyId === "none" ? null : capture.strategyId);
+    this.step(1 / 60);
+    return {
+      coverage: this.coverageAt(capture.pose.x, capture.pose.z),
+      strategyId: this.strategies.activeId("terrain") ?? "none",
+    };
+  }
+
+  contribute(strategy: ExecutionStrategy<unknown, unknown>): { accepted: boolean; reasons: string[] } {
+    return this.strategies.contribute(strategy, this.executionContext());
+  }
+
+  exportHardwareProfile(): HardwareProfile {
+    return exportProfile(this.learner, this.hardwareClass);
+  }
+
+  importHardwareProfile(profile: HardwareProfile): { applied: boolean; reason: string } {
+    return importProfile(this.learner, profile, this.hardwareClass);
   }
 
   async dispose(): Promise<void> {

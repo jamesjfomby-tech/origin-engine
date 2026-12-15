@@ -1,4 +1,4 @@
-# Slice status — 0.1.0
+# Slice status — 0.2.0
 
 A slice is verified only when this repository contains a working implementation and an automated check. Reserved directories are not implementations.
 
@@ -26,4 +26,5 @@ A slice is verified only when this repository contains a working implementation 
 | 22 | Local learning | Verified. Deterministic history, reversible pin, no runtime noise. |
 | 23–26 | Global and collective intelligence, visual QA service, engineering agent | Not started. `collectiveLearning` does not contact a network. |
 | 27 | SDK | Partial. `OriginEngine.create`, hello-world, studio. |
+| — | Standout contracts in 0.2 | Shader warmup metric, hard streaming cap, combat-effect budget, frame capture/replay, hardware profile seal, marketplace refusal. Not a GPU compiler, not a cloud, not OrigOath. |
 | 28–31 | Governance release process, OrigOath integration, hardware labs, publication | Docs and this repository only. Not a certification. |

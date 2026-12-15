@@ -74,6 +74,17 @@ export class StrategyRegistry implements EngineService {
     return Object.fromEntries(this.active);
   }
 
+  contribute(strategy: ExecutionStrategy<unknown, unknown>, context: ExecutionContext): { accepted: boolean; reasons: string[] } {
+    if (!strategy.supports(context)) return { accepted: false, reasons: ["Unsupported in this context."] };
+    const output = strategy.execute(undefined);
+    const validation = strategy.validate(output);
+    if (!validation.ok || !validation.visualIntegrity || !validation.gameplayCorrect) {
+      return { accepted: false, reasons: validation.reasons };
+    }
+    this.register(strategy);
+    return { accepted: true, reasons: ["Qualified for the marketplace."] };
+  }
+
   select(subsystem: string, context: ExecutionContext, _options?: { probe?: boolean }): StrategyDecision {
     const disqualified: { id: string; reasons: string[] }[] = [];
     const scored: { id: string; score: number; cost: ResourceCost }[] = [];
@@ -116,6 +127,7 @@ export class StrategyRegistry implements EngineService {
       reversible: true,
       disqualified,
       score: chosen?.score ?? 0,
+      predictedMs: (chosen?.cost.cpuMs ?? 0) + (chosen?.cost.gpuMs ?? 0),
       frame: 0,
       outcome: rejectedPin || chosenId === "none" ? "reject" : "retain",
       pipeline: [

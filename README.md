@@ -21,7 +21,7 @@ await engine.loadWorld("./world.json");
 engine.start();
 ```
 
-This repository is version **0.1.0**. It is the foundation program (slices 01–06, 08–10, 12, 17–19, 21–22, plus headless checks for 09, 20, and 25). It is not a claim that all 32 slices are done. See [docs/SLICE_STATUS.md](docs/SLICE_STATUS.md).
+This repository is version **0.2.0**. It is the foundation program plus the standout contracts: shader warmup, a hard streaming cap, combat-effect budgets, frame capture and replay, sealed hardware profiles, and marketplace refusal. It is not a claim that all 32 slices are done. See [docs/SLICE_STATUS.md](docs/SLICE_STATUS.md).
 
 ## Requirements
 

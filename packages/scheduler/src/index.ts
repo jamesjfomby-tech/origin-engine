@@ -22,7 +22,35 @@ export interface WorkGrant extends WorkRequest {
   starved: boolean;
 }
 
-/** Essential work is granted in full. Background work shares what remains. */
+export interface GuaranteeRequest {
+  id: string;
+  essential: boolean;
+  cpuMs: number;
+}
+
+export interface GuaranteeResult {
+  id: string;
+  capMs: number | null;
+  grantedMs: number;
+  fellBack: boolean;
+}
+
+/** Non-essential work is clamped to its cap. Essential work is never cut. */
+export function enforceGuarantee(
+  requests: readonly GuaranteeRequest[],
+  caps: Readonly<Record<string, number>>,
+): GuaranteeResult[] {
+  return requests.map((request) => {
+    const cap = caps[request.id];
+    const capped = cap !== undefined && !request.essential && request.cpuMs > cap;
+    return {
+      id: request.id,
+      capMs: cap ?? null,
+      grantedMs: capped ? cap! : request.cpuMs,
+      fellBack: capped,
+    };
+  });
+}
 export function allocate(requests: readonly WorkRequest[], budget: FrameBudgets): WorkGrant[] {
   const grants: WorkGrant[] = [];
   let used = 0;
@@ -46,6 +74,8 @@ export class SchedulerService implements EngineService {
   readonly id = "scheduler";
   readonly dependencies = ["observability"] as const;
   pacingLevel = 0;
+  thermal = 0;
+  private caps = new Map<string, number>();
   private health: ServiceHealth = { status: "starting" };
   private metrics: ServiceMetrics = {
     id: "scheduler",
@@ -67,10 +97,24 @@ export class SchedulerService implements EngineService {
     };
   }
 
-  /** Raise pacing when a frame misses the deadline. Never used to drop coverage. */
+  guarantee(id: string, capMs: number): void {
+    this.caps.set(id, capMs);
+  }
+
+  capMap(): Record<string, number> {
+    return Object.fromEntries(this.caps);
+  }
+
+  /** Thermal pressure raises pacing. It does not authorize dropping coverage. */
+  setThermal(value: number): void {
+    const next = Math.max(0, Math.min(1, value));
+    if (next >= 0.75 && this.thermal < 0.75) this.pacingLevel = Math.min(6, this.pacingLevel + 1);
+    else if (next < 0.4 && this.thermal >= 0.75 && this.pacingLevel > 0) this.pacingLevel -= 1;
+    this.thermal = next;
+  }
   noteFrame(frameMs: number, budgetMs: number): void {
     if (frameMs > budgetMs * 1.15) this.pacingLevel = Math.min(6, this.pacingLevel + 1);
-    else if (frameMs < budgetMs * 0.7 && this.pacingLevel > 0) this.pacingLevel -= 1;
+    else if (frameMs < budgetMs * 0.7 && this.pacingLevel > 0 && this.thermal < 0.75) this.pacingLevel -= 1;
   }
 
   async initialize(_context: EngineContext): Promise<void> {

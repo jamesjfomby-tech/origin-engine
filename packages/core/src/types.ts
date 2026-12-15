@@ -114,6 +114,10 @@ export interface StrategyDecision {
   reversible: true;
   disqualified: { id: string; reasons: string[] }[];
   score: number;
+  /** Predicted CPU+GPU milliseconds at selection time. */
+  predictedMs: number;
+  /** Measured service time after the choice, when a frame has run. */
+  actualMs?: number;
   frame: number;
   /** retain = qualified strategy kept. reject = requested strategy failed the contract and was not applied. */
   outcome: "retain" | "reject";
@@ -154,6 +158,17 @@ export interface TravelerPose {
   speed: number;
   vx: number;
   vz: number;
+}
+
+export interface FrameCapture {
+  version: 1;
+  frame: number;
+  pose: TravelerPose;
+  worldSeed: number;
+  strategyId: string;
+  workload: WorkloadClass;
+  hardwareClass: string;
+  optimization: OptimizationMode;
 }
 
 export interface WorldDungeon {
@@ -221,6 +236,13 @@ export interface EngineSnapshot {
   vegetationResident: number;
   residencyBytes: number;
   pacingLevel: number;
+  hardwareClass: string;
+  thermal: number;
+  shaderStalls: number;
+  predictedMs: number;
+  actualMs: number;
+  guarantees: { id: string; capMs: number | null; grantedMs: number; fellBack: boolean }[];
+  effects: { kept: string[]; dropped: string[] };
   dungeon: { id: string | null; phase: string; enterAllowed: boolean };
 }
 
