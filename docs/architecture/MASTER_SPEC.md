@@ -1245,7 +1245,7 @@ Learner memory (slices 22 and 44 groundwork; packages/intelligence/src/memory.ts
 * LearnerMemory signs the state with the device's Ed25519 key and stores it per device class in any key/value store (localStorage, IndexedDB, a file). zoneWorkload(zone, workload) keeps each world zone's learning separate.
 * Warm start: a restored learner chooses correctly at once instead of re-measuring from zero. Restored certainty is widened so fresh samples correct it, and drift detection still catches a changed device. In the benchmark, a restored learner facing a device that had become three times slower for one strategy switched after a single sample.
 * A missing, corrupted, tampered, foreign-signed or mismatched save is refused with a reason, and play starts fresh. Memory can never break the game. A full save is about half a kilobyte.
-* The showcase remembers between visits: the device key lives in IndexedDB and the signed learner state in localStorage.
+* The showcase remembers between visits: the device key lives in IndexedDB and the signed learner state in localStorage. Since phase 1, this applies when the adaptive learner controls grass (?ctl=adaptive). The default rule controller, chosen by the section 14 comparison, keeps no learned state. Benchmark runs never load or save. restore() resets the session's recheck counters, so restored strategies are re-measured within recheckAfter decisions.
 
 Security (slice 24 and 28 update; packages/intelligence/src/signing.ts)
 * Ed25519 signatures through WebCrypto for collective policies and hardware profiles. A forged, altered or wrong-key policy or profile is refused.
@@ -1258,12 +1258,12 @@ Browser kit and showcase (slice 35; tools/build-browser, examples/showcase)
 * npm run build:browser produces dist/origin-engine.browser.js (no bundler, no install) and dist/showcase.html.
 * The showcase runs the typical streaming pattern and Origin Engine side by side on one camera path with one shared per-frame budget. Ground coverage is measured from rendered pixels against rays that must hit land; grass fill after a stop is timed; the adaptive learner chooses grass drawing live and can be shown adapting to a simulated slower device.
 
-Test suite: 60 tests, all passing (15 new). Benchmark baselines (RebuildingGrass, ChunkStreamer) are kept for comparison only.
+Test suite: 88 tests, all passing (60 at the memory slice, 28 added in phase 1). Benchmark baselines (RebuildingGrass, ChunkStreamer) are kept for comparison only.
 
 23.3 Remaining work against the original slices
 
 Rendering and graphics (slices 10, 13, 14, 15, 16; section 7 rendering row)
-* A real three.js render backend for WebGL 2, a WebGPU path, and a compatibility profile. Today the renderer records shader stalls and draws only the studio terrain view.
+* Done in phase 1: a three.js render backend (packages/renderer/src/three.ts) that draws the horizon ladder, resident grass, TerrainService meshes and the lighting plan on WebGL 2, with WebGPU behind the backend selector and a measured fallback when WebGPU fails on start. Remaining: a WebGL 1 compatibility profile (three.js no longer supports WebGL 1), WebGPU measured on real hardware, shadow maps.
 * Actual shader compilation and warm-up on qualified routes, measured in a browser.
 * Dynamic, cached and baked lighting; cascaded shadows with reduced and simplified alternatives; weather that preserves combat readability.
 * Skinned characters, scheduled and distant animation, crowd rendering against hardware budgets, GPU and pooled particles.
@@ -1279,12 +1279,12 @@ Multiplayer (slice 20; section 14)
 
 Intelligence (slices 22–24, 26)
 * Global coordination across services with rollback limits (slice 23).
-* The comparison section 14 requires: the learner against a simple deterministic adaptive controller, keeping machine learning only where it adds value.
-* Measured intelligence overhead below 0.25 ms amortized per frame in a browser.
+* Done in phase 1 for grass drawing (benchmarks/browser/section14.json): static baseline, deterministic RuleController and AdaptiveLearner.chooseWithin, measured in Chromium on a normal, a slow and a slowing device. Against the static baseline both adaptive controllers cut budget overruns from 100% to 1–2% on a slow device and from 51% to 1–2% when the device slows mid-route. The learner was not measurably better than the rule controller (overruns 1.1% vs 1.9%, detail within 2 points), so the gate keeps machine learning off for this workload and the showcase runs the rule controller. Remaining: the same comparison for each other adaptive workload.
+* Measured in phase 1 (Chromium, SwiftShader, 4-core Xeon): 0.003–0.004 ms amortized per frame for the learner and 0.001 ms for the rule controller, against the 0.25 ms target. Still to be measured on reference hardware.
 * Collective learning service: consented telemetry intake, poisoning and bias defences, offline training, verified and signed policy distribution. Clients keep working with the network off.
 
 Qualification and proof (slices 25, 30; section 14)
-* A Playwright harness on real browsers reporting FPS, P95 and P99 frame times, traversal stalls over 50 ms, coverage and seams on qualified routes.
+* Done in phase 1: tools/browser-bench (npm run bench:browser) runs the showcase route in Chromium and reports FPS, P95 and P99 frame times, stalls over 50 ms, main-thread streaming, pixel-measured ground coverage and grass fill. Remaining: seam detection, more routes, Firefox and Safari, and reference hardware (results so far are software-rendered).
 * 24-hour stability, 100 consecutive teleports, recovery without committed progression loss.
 * Reference hardware classes (standard desktop, high-end desktop, mobile) and published, reproducible results.
 
@@ -1301,7 +1301,8 @@ OrigOath (slices 00, 29)
 OrigOath is a voxel game; the original spec assumes a heightfield. Required: chunked voxel storage, greedy or surface-nets meshing in workers, voxel LOD that applies the horizon-ladder rules (coarse first, swap only when complete), and voxel horizon impostors. Acceptance: no blank distance and no missing near chunks on qualified voxel routes under the streaming budget.
 
 37 Worker and off-main-thread execution
-All generation currently runs on the main thread. Required: terrain, grass and meshing in Web Workers with transferable buffers, a main-thread budget of 1–2 ms for streaming (section 14), and graceful fallback where workers or SharedArrayBuffer are unavailable.
+Phase 1 status: terrain (horizon ladder) and grass generation run in Web Workers through packages/workers with transferable buffers and a tested main-thread fallback; main-thread streaming in the browser is P95 0.3 ms, P99 0.4–0.5 ms, with 0.2–0.4% of frames over 2 ms (also without workers). Voxel meshing remains, with slice 36.
+Originally: all generation ran on the main thread. Required: terrain, grass and meshing in Web Workers with transferable buffers, a main-thread budget of 1–2 ms for streaming (section 14), and graceful fallback where workers or SharedArrayBuffer are unavailable.
 
 38 Gameplay foundations
 Audio (spatial, pooled), input mapping across keyboard, gamepad and touch, UI layer, save and load with versioned schemas, and an entity system for game logic. Each follows the universal service contract in section 5.

@@ -26,6 +26,21 @@ export interface LadderOptions {
   baseSpacing?: number;
   height: (x: number, z: number) => number;
   color?: (x: number, y: number, z: number) => [number, number, number];
+  /** Builds whole levels off the main thread (see packages/workers). Optional. */
+  builder?: LadderBuilder;
+}
+
+/**
+ * Something that builds a complete level elsewhere (a worker pool). The ladder keeps every
+ * rule: it asks coarsest first, spends the same vertex budget per frame as the main-thread
+ * path, swaps a level only when its finished grid arrives, and if the builder stops being
+ * healthy or loses a job, the ladder builds that level itself.
+ */
+export interface LadderBuilder {
+  readonly healthy: boolean;
+  request(level: number, cx: number, cz: number, spacing: number, gridCells: number, levels: number): void;
+  collect(): { level: number; cx: number; cz: number; positions: Float32Array; colors: Float32Array; normals: Float32Array }[];
+  failed(): { level: number; cx: number; cz: number }[];
 }
 
 export interface LadderBudget {
@@ -41,6 +56,8 @@ export interface LadderLevel {
   cz: number;
   positions: Float32Array;
   colors: Float32Array;
+  /** Unit normals, computed from the finished grid, so renderers never recompute them. */
+  normals: Float32Array;
   /** Bumps when a new grid is swapped in. Renderers re-upload when it changes. */
   version: number;
 }
@@ -49,8 +66,69 @@ interface Pending {
   cx: number;
   cz: number;
   row: number;
+  /** Handed to the builder; its rows are not filled here. */
+  requested?: boolean;
   positions: Float32Array;
   colors: Float32Array;
+  normals: Float32Array;
+}
+
+/**
+ * Normals of a finished (stride x stride) grid from neighbouring heights, one-sided at the
+ * edges. Shared by the main-thread path and the worker so both produce identical output.
+ */
+export function gridNormals(positions: Float32Array, stride: number, spacing: number, out: Float32Array): Float32Array {
+  for (let r = 0; r < stride; r++) {
+    const r0 = r > 0 ? r - 1 : r;
+    const r1 = r < stride - 1 ? r + 1 : r;
+    for (let c = 0; c < stride; c++) {
+      const c0 = c > 0 ? c - 1 : c;
+      const c1 = c < stride - 1 ? c + 1 : c;
+      const dx = (positions[(r * stride + c1) * 3 + 1]! - positions[(r * stride + c0) * 3 + 1]!) / ((c1 - c0) * spacing);
+      const dz = (positions[(r1 * stride + c) * 3 + 1]! - positions[(r0 * stride + c) * 3 + 1]!) / ((r1 - r0) * spacing);
+      const inv = 1 / Math.hypot(dx, 1, dz);
+      const i = (r * stride + c) * 3;
+      out[i] = -dx * inv;
+      out[i + 1] = inv;
+      out[i + 2] = -dz * inv;
+    }
+  }
+  return out;
+}
+
+/**
+ * Fill rows [from, to) of a ladder grid centred on (cx, cz). The single source of truth for
+ * ladder vertices: HorizonLadder uses it row by row, the worker uses it for a whole level.
+ */
+export function fillLadderRows(
+  grid: { cx: number; cz: number; positions: Float32Array; colors: Float32Array },
+  level: number,
+  gridCells: number,
+  spacing: number,
+  from: number,
+  to: number,
+  height: (x: number, z: number) => number,
+  color: (x: number, y: number, z: number) => [number, number, number],
+): void {
+  const stride = gridCells + 1;
+  const n2 = gridCells / 2;
+  // Outer levels sit a little lower so the finer level inside always wins the depth test.
+  const sink = level * 0.04 * spacing;
+  for (let r = from; r < to; r++) {
+    for (let c = 0; c < stride; c++) {
+      const x = grid.cx + (c - n2) * spacing;
+      const z = grid.cz + (r - n2) * spacing;
+      const y = height(x, z);
+      const i = (r * stride + c) * 3;
+      grid.positions[i] = x;
+      grid.positions[i + 1] = y - sink;
+      grid.positions[i + 2] = z;
+      const [cr, cg, cb] = color(x, y, z);
+      grid.colors[i] = cr;
+      grid.colors[i + 1] = cg;
+      grid.colors[i + 2] = cb;
+    }
+  }
 }
 
 const now = () => (globalThis.performance ? performance.now() : Date.now());
@@ -67,6 +145,10 @@ export class HorizonLadder {
   private color: (x: number, y: number, z: number) => [number, number, number];
   swaps = 0;
   verticesBuilt = 0;
+  /** Vertices built off the main thread (included in verticesBuilt). */
+  verticesOffThread = 0;
+  builder?: LadderBuilder;
+  private credit = 0;
 
   constructor(x: number, z: number, options: LadderOptions) {
     this.levels = options.levels ?? 6;
@@ -75,6 +157,7 @@ export class HorizonLadder {
     this.baseSpacing = options.baseSpacing ?? 2;
     this.height = options.height;
     this.color = options.color ?? (() => [0.3, 0.5, 0.3]);
+    this.builder = options.builder;
     this.stride = this.gridCells + 1;
     const n = this.gridCells;
     this.indices = new Uint32Array(n * n * 6);
@@ -122,34 +205,23 @@ export class HorizonLadder {
 
   private allocate(cx: number, cz: number): Pending {
     const count = this.stride * this.stride;
-    return { cx, cz, row: 0, positions: new Float32Array(count * 3), colors: new Float32Array(count * 3) };
+    return {
+      cx,
+      cz,
+      row: 0,
+      positions: new Float32Array(count * 3),
+      colors: new Float32Array(count * 3),
+      normals: new Float32Array(count * 3),
+    };
   }
 
   private fillRows(level: number, p: Pending, rows: number): number {
-    const sp = this.spacing(level);
-    const n2 = this.gridCells / 2;
-    // Outer levels sit a little lower so the finer level inside always wins the depth test.
-    const sink = level * 0.04 * sp;
-    let done = 0;
-    while (p.row < this.stride && done < rows) {
-      const r = p.row;
-      for (let c = 0; c < this.stride; c++) {
-        const x = p.cx + (c - n2) * sp;
-        const z = p.cz + (r - n2) * sp;
-        const y = this.height(x, z);
-        const i = (r * this.stride + c) * 3;
-        p.positions[i] = x;
-        p.positions[i + 1] = y - sink;
-        p.positions[i + 2] = z;
-        const [cr, cg, cb] = this.color(x, y, z);
-        p.colors[i] = cr;
-        p.colors[i + 1] = cg;
-        p.colors[i + 2] = cb;
-      }
-      p.row++;
-      done++;
-      this.verticesBuilt += this.stride;
-    }
+    const to = Math.min(this.stride, p.row + rows);
+    const done = to - p.row;
+    fillLadderRows(p, level, this.gridCells, this.spacing(level), p.row, to, this.height, this.color);
+    p.row = to;
+    this.verticesBuilt += done * this.stride;
+    if (p.row === this.stride) gridNormals(p.positions, this.stride, this.spacing(level), p.normals);
     return done;
   }
 
@@ -162,6 +234,7 @@ export class HorizonLadder {
       cz: p.cz,
       positions: p.positions,
       colors: p.colors,
+      normals: p.normals,
       version,
     };
   }
@@ -186,8 +259,10 @@ export class HorizonLadder {
     const order = [...Array(this.levels).keys()]
       .filter((l) => this.pending[l])
       .sort((a, b) => (a === top ? -1 : b === top ? 1 : this.staleness(b, x, z) - this.staleness(a, x, z)));
+    if (this.builder?.healthy) return this.updateOffThread(order, maxV, swapped);
     for (const l of order) {
       const p = this.pending[l]!;
+      p.requested = false; // a builder that died leaves its levels to the main thread
       while (p.row < this.stride) {
         if (spent + this.stride > maxV) return swapped;
         if (spent > 0 && now() - start >= maxMs) return swapped;
@@ -198,6 +273,47 @@ export class HorizonLadder {
       this.pending[l] = null;
       this.swaps++;
       swapped.push(l);
+    }
+    return swapped;
+  }
+
+  /**
+   * Off-thread path: integrate finished levels, hand back lost ones, then request levels in
+   * priority order as the per-frame vertex budget accrues (unspent budget carries over, so
+   * a level larger than one frame's budget is requested once enough has built up). The same
+   * vertex budget as the main-thread path, so coverage is comparable; only where the work
+   * runs differs.
+   */
+  private updateOffThread(order: number[], maxV: number, swapped: number[]): number[] {
+    const b = this.builder!;
+    const levelVerts = this.stride * this.stride;
+    for (const r of b.collect()) {
+      const p = this.pending[r.level];
+      if (!p || !p.requested || p.cx !== r.cx || p.cz !== r.cz) continue;
+      p.positions = r.positions;
+      p.colors = r.colors;
+      p.normals = r.normals;
+      p.row = this.stride;
+      this.displayed[r.level] = this.toLevel(r.level, p, this.displayed[r.level]!.version + 1);
+      this.pending[r.level] = null;
+      this.swaps++;
+      this.verticesBuilt += levelVerts;
+      this.verticesOffThread += levelVerts;
+      swapped.push(r.level);
+    }
+    for (const f of b.failed()) {
+      const p = this.pending[f.level];
+      if (p && p.cx === f.cx && p.cz === f.cz) p.requested = false;
+    }
+    this.credit = Math.min(this.credit + maxV, Math.max(maxV, levelVerts * 2));
+    for (const l of order) {
+      const p = this.pending[l];
+      if (!p || p.requested) continue;
+      if (this.credit < levelVerts) break;
+      if (!b.healthy) break;
+      b.request(l, p.cx, p.cz, this.spacing(l), this.gridCells, this.levels);
+      p.requested = true;
+      this.credit -= levelVerts;
     }
     return swapped;
   }

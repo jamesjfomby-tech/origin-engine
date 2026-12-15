@@ -60,6 +60,12 @@ export interface AdaptiveOptions {
   explore?: number;
   /** Frame limit in ms; predictions past it are refused when a cheaper option exists. */
   limitMs?: number;
+  /**
+   * chooseWithin: a richer strategy whose predicted mean fits the budget but whose
+   * uncertainty does not is measured again after this many decisions without a sample.
+   * Without this, a model that is unsure never gets the data that would make it sure.
+   */
+  recheckAfter?: number;
 }
 
 class RLS {
@@ -123,6 +129,8 @@ export class AdaptiveLearner {
   private models = new Map<string, RLS>();
   private banned = new Map<string, Set<string>>();
   private pins = new Map<string, string>();
+  private decisions = new Map<string, number>();
+  private lastSampled = new Map<string, number>();
   readonly events: { kind: "drift" | "disqualified" | "refused"; workload: string; strategyId: string; detail: string }[] = [];
 
   constructor(options: AdaptiveOptions) {
@@ -131,6 +139,7 @@ export class AdaptiveLearner {
       minSamples: 3,
       explore: 0.6,
       limitMs: 16.7,
+      recheckAfter: 8,
       ...options,
     };
   }
@@ -169,6 +178,7 @@ export class AdaptiveLearner {
       }
       return;
     }
+    this.lastSampled.set(`${sample.workload}|${sample.strategyId}`, this.decisions.get(sample.workload) ?? 0);
     const m = this.model(sample.workload, sample.strategyId);
     const x = this.x(sample.features);
     const predicted = m.predict(x);
@@ -237,8 +247,59 @@ export class AdaptiveLearner {
     };
   }
 
+  /**
+   * The richest strategy predicted to fit a budget. `ranked` is ordered most detailed first.
+   * A strategy fits when its prediction plus `explore` standard deviations is inside the
+   * budget, so an uncertain model is not trusted with the frame. Strategies with too few
+   * samples are measured first. If nothing fits, the cheapest prediction wins. Quality bans
+   * and pins apply as in choose().
+   */
+  chooseWithin(workload: string, ranked: readonly string[], features: readonly number[], budgetMs: number): Choice {
+    const pinned = this.pins.get(workload);
+    if (pinned) return { strategyId: pinned, predictedMs: this.predict(workload, pinned, features).ms, reason: "Pinned by the caller.", explored: false };
+    const open = ranked.filter((id) => !this.isBanned(workload, id));
+    if (!open.length) throw new Error(`No qualified strategy for ${workload}.`);
+    const fresh = open.filter((id) => this.model(workload, id).n < this.options.minSamples);
+    if (fresh.length) {
+      const id = fresh.sort((a, b) => this.model(workload, a).n - this.model(workload, b).n)[0]!;
+      return { strategyId: id, predictedMs: NaN, reason: `Measuring ${id} (${this.model(workload, id).n}/${this.options.minSamples}).`, explored: true };
+    }
+    const scored = open.map((id) => {
+      const p = this.predict(workload, id, features);
+      return { id, ms: p.ms, upper: p.ms + this.options.explore * p.sd };
+    });
+    const decision = (this.decisions.get(workload) ?? 0) + 1;
+    this.decisions.set(workload, decision);
+    const fit = scored.find((s) => s.upper <= budgetMs);
+    const limit = fit ? scored.indexOf(fit) : scored.length;
+    for (const s of scored.slice(0, limit)) {
+      const since = decision - (this.lastSampled.get(`${workload}|${s.id}`) ?? 0);
+      if (s.ms <= budgetMs && since >= this.options.recheckAfter) {
+        return {
+          strategyId: s.id,
+          predictedMs: s.ms,
+          reason: `Re-checking ${s.id}: predicted ${s.ms.toFixed(2)} ms fits ${budgetMs} ms but the model is unsure (not measured for ${since} decisions).`,
+          explored: true,
+        };
+      }
+    }
+    if (fit) {
+      const richer = scored.slice(0, scored.indexOf(fit)).map((s) => `${s.id} ${s.ms.toFixed(2)} ms`).join(", ");
+      return {
+        strategyId: fit.id,
+        predictedMs: fit.ms,
+        reason: `${fit.id} predicted ${fit.ms.toFixed(2)} ms, inside ${budgetMs} ms${richer ? `; richer options did not fit (${richer})` : ""}.`,
+        explored: false,
+      };
+    }
+    const cheapest = scored.reduce((a, b) => (b.ms < a.ms ? b : a));
+    return { strategyId: cheapest.id, predictedMs: cheapest.ms, reason: `Nothing fits ${budgetMs} ms; ${cheapest.id} is cheapest at ${cheapest.ms.toFixed(2)} ms.`, explored: false };
+  }
+
   reset(): void {
     this.models.clear();
+    this.decisions.clear();
+    this.lastSampled.clear();
     this.banned.clear();
     this.events.length = 0;
   }
@@ -307,6 +368,10 @@ export class AdaptiveLearner {
     for (const [w, ids] of Object.entries(state.banned ?? {})) this.banned.set(w, new Set(ids));
     this.pins.clear();
     for (const [w, id] of Object.entries(state.pins ?? {})) this.pins.set(w, id);
+    // Recheck counters belong to a session, not to what was learned: a restored strategy
+    // counts as not measured this session, so chooseWithin re-checks it within recheckAfter.
+    this.decisions.clear();
+    this.lastSampled.clear();
     return { applied: true, reason: `Restored ${state.models.length} learned models.`, models: state.models.length };
   }
 }
