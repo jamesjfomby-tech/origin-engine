@@ -71,4 +71,11 @@ by side with the baseline. Then:
 
 - `npm test`: the full test suite (Node 22+, no browser needed).
 - `npm run build:browser`: writes `dist/origin-engine.browser.js` and `dist/showcase.html`.
-- `npm run bench:browser`: runs the showcase in Chromium and writes `benchmarks/browser/*.json`.
+- `npm run bench:browser -- --label name [--exec workers|main] [--ctl adaptive|rule|static] [--throttle [mid]] [--budget tight|medium|loose]`:
+  runs the showcase in Chromium and writes `benchmarks/browser/<name>.json`.
+- `npm run bench:section14`: the controller comparison (static, rule, learner) on three
+  device scenarios. Writes `benchmarks/browser/section14.json`; the next browser build uses
+  the controller it kept.
+
+Benchmarks need Playwright's Chromium. In the cloud container use the preinstalled one
+(`NODE_PATH=$(npm root -g)`); do not install another Playwright there.

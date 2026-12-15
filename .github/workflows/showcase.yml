@@ -1,6 +1,9 @@
 # Tests the engine, builds the browser kit and publishes the showcase to GitHub Pages.
 # Pull requests run the tests and the build only. A merge to main also deploys, so the
-# latest engine is always live at the repository's Pages URL.
+# latest engine is always live at the repository's Pages URL
+# (https://<owner>.github.io/<repo>/).
+#
+# One-time setup: Settings > Pages > Build and deployment > Source: GitHub Actions.
 name: Test, build and publish the showcase
 
 on:
@@ -34,6 +37,8 @@ jobs:
           cp dist/showcase.html _site/index.html
           cp dist/showcase.html _site/showcase.html
           cp dist/origin-engine.browser.js _site/
+      - uses: actions/configure-pages@v5
+        if: github.event_name != 'pull_request'
       - uses: actions/upload-pages-artifact@v3
         if: github.event_name != 'pull_request'
         with:
