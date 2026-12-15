@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Origin Engine showcase</title>
+<meta name="claude:search" content="A side-by-side 3D benchmark of an open-source game engine. A camera walks, stops, gallops and flies over the same landscape twice: on the left a typical chunk-streaming terrain with grass that rebuilds on movement, on the right Origin Engine's horizon ladder, resident grass and adaptive learner. Ground coverage is measured from rendered pixels and grass fill is timed live, under the same per-frame build budget.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;700;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#f4efe6;--dim:#b9b2c4;--o:#5ff0d0;--t:#ff8a5c;--panel:rgba(14,10,24,.74);--line:rgba(255,255,255,.1)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#140c1e;color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+h1,h2,b.k{font-family:Sora,Inter,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.half{position:fixed;pointer-events:none;padding:10px}
+.tag{display:inline-flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);max-width:100%}
+.tag b.k{font-size:15px}
+.dot{width:9px;height:9px;border-radius:50%;flex:none}
+.sub{font-size:11.5px;color:var(--dim);margin-top:2px}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px;max-width:440px}
+.m{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 9px}
+.m span{display:block;font-size:11px;color:var(--dim)}
+.m b{font:700 20px/1.15 Sora,sans-serif}
+.m b.bad{color:#ff7b6b}.m b.good{color:var(--o)}
+.m small{font-size:11px;color:var(--dim)}
+#divider{position:fixed;background:rgba(255,255,255,.55);pointer-events:none}
+#stamp{position:fixed;font:800 clamp(18px,3.2vw,30px)/1.1 Sora,sans-serif;pointer-events:none;text-shadow:0 2px 16px #000;opacity:0;transition:opacity .3s;text-align:center}
+</style>
+<canvas id="c"></canvas>
+<div id="divider"></div>
+<div class="half" id="hl">
+  <div class="tag"><i class="dot" style="background:var(--t)"></i><div><b class="k">Typical streaming</b><div class="sub">Chunks drop before replacements exist · scan-order queue · grass rebuilds on move</div></div></div>
+  <div class="metrics">
+    <div class="m"><span>Ground drawn</span><b id="lg">—</b><small id="lgs"></small></div>
+    <div class="m"><span>Grass filled ≤40 m</span><b id="lr">—</b><small id="lrs"></small></div>
+    <div class="m"><span>Draw calls</span><b id="ld">—</b><small id="lv"></small></div>
+  </div>
+</div>
+<div class="half" id="hr">
+  <div class="tag"><i class="dot" style="background:var(--o)"></i><div><b class="k">Origin Engine</b><div class="sub">Horizon ladder · resident grass · adaptive learner</div></div></div>
+  <div class="metrics">
+    <div class="m"><span>Ground drawn</span><b id="rg">—</b><small id="rgs"></small></div>
+    <div class="m"><span>Grass filled ≤40 m</span><b id="rr">—</b><small id="rrs"></small></div>
+    <div class="m"><span>Draw calls</span><b id="rd">—</b><small id="rv"></small></div>
+  </div>
+</div>
+<div id="stamp"></div>
+
+<style>
+#dock{position:fixed;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(1100px,calc(100% - 20px));display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#phases{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+#phases button{border:1px solid var(--line);background:rgba(255,255,255,.04);border-radius:9px;padding:6px 10px;min-height:36px;position:relative;overflow:hidden}
+#phases button.on{border-color:var(--o);color:var(--o)}
+#phases button i{position:absolute;left:0;bottom:0;height:3px;background:var(--o);width:0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{background:none;border:0;padding:6px 10px;min-height:34px}
+.seg button.on{background:rgba(95,240,208,.16);color:var(--o)}
+.lbl{font-size:12px;color:var(--dim)}
+.btn{border:1px solid var(--line);background:rgba(255,255,255,.05);border-radius:9px;padding:6px 10px;min-height:34px}
+.btn.on{border-color:#ffb86b;color:#ffb86b}
+#brain h2{font-size:13px;margin:0 0 4px;color:var(--o)}
+.s{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;padding:3px 0;border-top:1px solid var(--line)}
+.s code{color:var(--ink)}
+.chip{font-size:11px;padding:1px 7px;border-radius:9px;background:#2b2440;color:var(--dim);white-space:nowrap}
+.chip.win{background:#0f4a40;color:var(--o)}.chip.bad{background:#4a1f2a;color:#ff9a9a}
+#ev{font-size:11.5px;color:var(--dim);margin-top:4px;min-height:32px}
+@media (max-width:760px){#dock{grid-template-columns:minmax(0,1fr)}#brain{display:none}#brain.show{display:block}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.m b{font-size:16px}.tag .sub{display:none}}
+</style>
+<div id="dock">
+  <div class="card">
+    <div class="lbl">Tour — same path, same per-frame build budget for both sides</div>
+    <div id="phases"></div>
+    <div class="row">
+      <span class="lbl">Build budget</span>
+      <div class="seg" id="budget"></div>
+      <button class="btn" id="throttle" type="button">Simulate slower device</button>
+      <button class="btn" id="pause" type="button">Pause</button>
+      <button class="btn" id="brainBtn" type="button" hidden>Learner</button>
+    </div>
+    <div class="lbl" id="bnote" style="margin-top:6px"></div>
+  </div>
+  <div class="card" id="brain">
+    <h2>Adaptive learner · grass drawing</h2>
+    <div id="strats"></div>
+    <div id="ev"></div>
+  </div>
+</div>
+
+<style>
+#intro{position:fixed;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(ellipse at 50% 20%,rgba(255,140,90,.22),rgba(12,8,20,.94) 70%);overflow:auto}
+#intro .box{max-width:640px}
+#intro h1{font-size:clamp(32px,6vw,50px);line-height:1.05;margin:0 0 12px}
+#intro h1 em{font-style:normal;color:var(--o)}
+#intro p{font-size:16px;color:var(--ink);margin:0 0 12px;max-width:62ch}
+#intro ul{color:var(--dim);padding-left:18px;margin:0 0 18px}
+.go{background:var(--o);color:#08201b;border:0;border-radius:12px;padding:14px 28px;font-weight:700;font-size:16px;min-height:48px}
+#note{font-size:12.5px;color:var(--dim);margin-top:12px}
+</style>
+<div id="intro"><div class="box">
+  <h1>No blank horizon. <em>No grass pop-in.</em></h1>
+  <p>The same camera walks, stops, gallops and flies over the same landscape twice, with the same work allowed per frame. On the left, the streaming pattern most engines ship. On the right, Origin Engine.</p>
+  <ul>
+    <li><b>Ground drawn</b> is measured from rendered pixels: any ray that must hit land but finds sky counts as a hole.</li>
+    <li><b>Grass filled</b> is the share of nearby grass cells that are on screen. When the camera stops, a stopwatch times how long each side needs to fill in.</li>
+    <li>The learner predicts grass cost from what's on screen and keeps the cheaper draw strategy that passes its quality audit. Try "Simulate slower device".</li>
+  </ul>
+  <button class="go" id="start" type="button">Start the tour</button>
+  <div id="note">Loading the 3D renderer…</div>
+</div></div>
+
+<script src="../../dist/origin-engine.browser.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const K=window.OriginEngineKit;
+if(!window.THREE||!K){$('note').textContent='The 3D renderer could not load. Check your connection and reopen this page.';}
+else{
+$('note').textContent=`Origin Engine ${K.version} kit loaded.`;
+const MOBILE=K.detectHardwareClass()==='mobile';
+const SEED=7;
+const H=(x,z)=>K.sampleHeight(x,z,SEED);
+
+// ---------- palette ----------
+const C=h=>new THREE.Color(h);
+const cLow=C('#3f6b34'),cMid=C('#7c8f3e'),cGold=C('#b39a52'),cRock=C('#6d5c66'),cSnow=C('#e9e2ea');
+const tc=new THREE.Color();
+function color(x,y,z){
+  const n=Math.sin(x*.05+z*.031)*2+Math.sin(x*.17-z*.13);
+  tc.copy(cLow).lerp(cMid,clamp((y+18+n)/26)).lerp(cGold,clamp((y-4+n)/14)).lerp(cRock,clamp((y-18+n)/10)).lerp(cSnow,clamp((y-32+n)/8));
+  return [tc.r,tc.g,tc.b];
+}
+function clamp(v){return v<0?0:v>1?1:v}
+const grassDensity=(x,z)=>{const y=H(x,z);return y>20?0:y>12?.4:1};
+
+// ---------- renderer & shared scene pieces ----------
+const canvas=$('c');
+const renderer=new THREE.WebGLRenderer({canvas,antialias:!MOBILE,powerPreference:'high-performance'});
+renderer.setPixelRatio(Math.min(devicePixelRatio,MOBILE?1.25:1.75));
+renderer.info.autoReset=false;
+renderer.setScissorTest(true);
+const FOG=C('#e39a7a');
+function makeScene(){
+  const s=new THREE.Scene();s.fog=new THREE.Fog(FOG,220,2300);s.background=FOG;
+  s.add(new THREE.HemisphereLight('#ffd2b0','#3a2a4a',.85));
+  const sun=new THREE.DirectionalLight('#ffb27a',.95);sun.position.set(-300,180,-600);s.add(sun);
+  return s;
+}
+const skyGeo=new THREE.SphereGeometry(3500,24,16);{const cols=[],top=C('#2a1d4d'),mid=C('#a2588a'),hor=C('#ffb08a');
+  for(let i=0;i<skyGeo.attributes.position.count;i++){const y=skyGeo.attributes.position.getY(i)/3500;const c=y>.08?mid.clone().lerp(top,clamp((y-.08)/.5)):hor.clone().lerp(mid,clamp((y+.02)/.1));cols.push(c.r,c.g,c.b)}
+  skyGeo.setAttribute('color',new THREE.Float32BufferAttribute(cols,3));}
+const skyMat=new THREE.MeshBasicMaterial({vertexColors:true,side:THREE.BackSide,fog:false,depthWrite:false});
+const sunMat=new THREE.MeshBasicMaterial({color:'#ffe2b8',fog:false});
+function addSky(s){const sky=new THREE.Mesh(skyGeo,skyMat);sky.renderOrder=-1;const sun=new THREE.Mesh(new THREE.CircleGeometry(150,32),sunMat);sun.position.set(-1200,420,-3000);sun.lookAt(0,0,0);sky.add(sun);s.add(sky);return sky}
+const groundMat=new THREE.MeshLambertMaterial({vertexColors:true});
+
+// grass blade + GPU wind
+const blade=new THREE.BufferGeometry();
+blade.setAttribute('position',new THREE.Float32BufferAttribute([-.5,0,0, .5,0,0, -.3,.5,0, .3,.5,0, 0,1,0],3));
+blade.setAttribute('color',new THREE.Float32BufferAttribute([.42,.4,.3, .42,.4,.3, .75,.72,.5, .75,.72,.5, 1,.96,.72],3));
+blade.setIndex([0,1,2, 1,3,2, 2,3,4]);blade.computeVertexNormals();
+const windU={value:0};
+const grassMat=new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});
+grassMat.onBeforeCompile=sh=>{sh.uniforms.uTime=windU;sh.vertexShader='uniform float uTime;\n'+sh.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+  vec4 ip=instanceMatrix[3];float h=position.y;float w=sin(uTime*1.6+ip.x*.19+ip.z*.13)*.3+sin(uTime*2.9+ip.x*.6)*.08;
+  transformed.x+=w*h*h*1.4;transformed.z+=w*h*h*.6;`)};
+const grassTint=[C('#8fae55'),C('#a8b35c'),C('#c9b46a'),C('#7f9e4a')];
+
+// ---------- the two worlds ----------
+const BUDGETS=[{name:'Tight',verts:140,cells:1},{name:'Medium',verts:600,cells:2},{name:'Loose',verts:2400,cells:6}];
+let budget=BUDGETS[0];
+const GRASS={cellSize:12,radius:MOBILE?52:68,bladesPerCell:MOBILE?150:240,height:H,density:grassDensity,seed:SEED};
+const D_CHECK=1300; // ground must exist out to here on both sides
+
+function makeSide(kind,x,z){
+  const s={kind,scene:makeScene(),grassMeshes:new Map(),ground:new THREE.Group(),grass:new THREE.Group(),calls:0,verts:0,groundPct:1,grassPct:1,groundBlank:0,grassBlank:0,fill:null};
+  s.sky=addSky(s.scene);s.scene.add(s.ground,s.grass);
+  if(kind==='origin'){
+    s.ladder=new K.HorizonLadder(x,z,{height:H,color,levels:6,gridCells:MOBILE?48:64,baseSpacing:2});
+    const idx=new THREE.BufferAttribute(s.ladder.indices,1);
+    s.levelMeshes=s.ladder.displayed.map(d=>{const g=new THREE.BufferGeometry();g.setIndex(idx);
+      g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(d.positions.length),3));g.setAttribute('color',new THREE.BufferAttribute(new Float32Array(d.colors.length),3));
+      const m=new THREE.Mesh(g,groundMat);m.userData.version=-1;m.frustumCulled=false;s.ground.add(m);return m});
+    s.field=new K.GrassField(GRASS);s.field.update(x,z,{maxCells:1e9});
+  }else{
+    s.chunks=new K.ChunkStreamer({height:H,color,chunkSize:128,resolution:4,viewChunks:11});
+    s.chunks.update(x,z,{maxVertices:1e9});
+    const n=s.chunks.side,ix=[];for(let r=0;r<n-1;r++)for(let c=0;c<n-1;c++){const i=r*n+c;ix.push(i,i+n,i+1,i+1,i+n,i+n+1)}
+    s.chunkIndex=new THREE.Uint16BufferAttribute(ix,1);s.chunkMeshes=new Map();
+    s.naive=new K.RebuildingGrass(new K.GrassField(GRASS),4);s.naive.update(x,z,{maxCells:1e9});
+  }
+  return s;
+}
+
+function syncGround(s){
+  if(s.kind==='origin'){
+    s.ladder.displayed.forEach((d,i)=>{const m=s.levelMeshes[i];if(m.userData.version===d.version)return;
+      m.geometry.attributes.position.array.set(d.positions);m.geometry.attributes.position.needsUpdate=true;
+      m.geometry.attributes.color.array.set(d.colors);m.geometry.attributes.color.needsUpdate=true;
+      m.geometry.computeVertexNormals();m.userData.version=d.version});
+  }else{
+    for(const[key,m]of s.chunkMeshes)if(!s.chunks.loaded.has(key)){s.ground.remove(m);m.geometry.dispose();s.chunkMeshes.delete(key)}
+    for(const[key,c]of s.chunks.loaded)if(!s.chunkMeshes.has(key)){const g=new THREE.BufferGeometry();g.setIndex(s.chunkIndex);
+      g.setAttribute('position',new THREE.BufferAttribute(c.positions,3));g.setAttribute('color',new THREE.BufferAttribute(c.colors,3));g.computeVertexNormals();g.computeBoundingSphere();
+      const m=new THREE.Mesh(g,groundMat);s.ground.add(m);s.chunkMeshes.set(key,m)}
+  }
+}
+const mtx=new Float32Array(16);
+function syncGrass(s,px,pz,lod){
+  const cells=s.kind==='origin'?s.field.cells:s.naive.cells;
+  for(const[key,m]of s.grassMeshes){const c=cells.get(key);if(!c||c.born!==m.userData.born){s.grass.remove(m);m.dispose();s.grassMeshes.delete(key)}}
+  let visible=0;
+  for(const[key,c]of cells){
+    let m=s.grassMeshes.get(key);
+    if(!m){if(!c.count)continue;m=new THREE.InstancedMesh(blade,grassMat,c.count);m.userData.born=c.born;m.userData.full=c.count;
+      const a=m.instanceMatrix.array;
+      for(let i=0;i<c.count;i++){const b=i*5,x=c.blades[b],y=c.blades[b+1],z=c.blades[b+2],sc=c.blades[b+3],ph=c.blades[b+4],cs=Math.cos(ph),sn=Math.sin(ph),w=.13*sc,h=.55*sc+.25,o=i*16;
+        a[o]=cs*w;a[o+1]=0;a[o+2]=-sn*w;a[o+3]=0;a[o+4]=0;a[o+5]=h;a[o+6]=0;a[o+7]=0;a[o+8]=sn*w;a[o+9]=0;a[o+10]=cs*w;a[o+11]=0;a[o+12]=x;a[o+13]=y-.05;a[o+14]=z;a[o+15]=1;
+        m.setColorAt(i,grassTint[(ph*4/6.284)|0]||grassTint[0])}
+      m.instanceMatrix.needsUpdate=true;m.instanceColor.needsUpdate=true;
+      m.frustumCulled=false;s.grass.add(m);s.grassMeshes.set(key,m)}
+    const dx=(c.cx+.5)*GRASS.cellSize-px,dz=(c.cz+.5)*GRASS.cellSize-pz,far=dx*dx+dz*dz>40*40;
+    m.count=lod&&far?Math.max(1,(m.userData.full*.3)|0):m.userData.full;
+    visible+=m.count;
+  }
+  return visible;
+}
+
+// ---------- tour ----------
+const PHASES=[
+  {name:'Walk',dur:10,speed:7,alt:1.8},
+  {name:'Stop',dur:7,speed:0,alt:1.8,stop:true},
+  {name:'Gallop',dur:9,speed:24,alt:2.6},
+  {name:'Fly',dur:13,speed:95,alt:150},
+  {name:'Dive',dur:7,speed:60,alt:3},
+  {name:'Land',dur:7,speed:0,alt:1.8,stop:true},
+];
+const tour={i:0,t:0,x:0,z:0,yaw:0,alt:1.8,speed:0,paused:false,dist:0};
+$('phases').innerHTML=PHASES.map((p,i)=>`<button type="button" data-i="${i}">${p.name}<i></i></button>`).join('');
+$('phases').onclick=e=>{const b=e.target.closest('button');if(!b)return;tour.i=+b.dataset.i;tour.t=0;startPhase()};
+$('budget').innerHTML=BUDGETS.map((b,i)=>`<button type="button" data-i="${i}" class="${i?'':'on'}">${b.name}</button>`).join('');
+const bnote=()=>$('bnote').textContent=`${budget.verts} terrain vertices and ${budget.cells} grass cell${budget.cells>1?'s':''} per frame, for each side. Typical chunks are a uniform 4 m grid; the ladder's finest ring is 2 m. Real voxel meshing costs far more per vertex, so tight is the realistic case.`;
+bnote();
+$('budget').onclick=e=>{const b=e.target.closest('button');if(!b)return;budget=BUDGETS[+b.dataset.i];[...$('budget').children].forEach(x=>x.classList.toggle('on',x===b));bnote()};
+let throttle=false;$('throttle').onclick=()=>{throttle=!throttle;$('throttle').classList.toggle('on',throttle)};
+$('pause').onclick=()=>{tour.paused=!tour.paused;$('pause').textContent=tour.paused?'Resume':'Pause'};
+$('brainBtn').onclick=()=>$('brain').classList.toggle('show');
+
+let L,R;
+const camera=new THREE.PerspectiveCamera(62,1,.5,5200);
+function startPhase(){
+  const p=PHASES[tour.i];
+  [...$('phases').children].forEach((b,i)=>b.classList.toggle('on',i===tour.i));
+  if(running)stamp(p.name,'#fff');
+  if(p.stop&&L){L.fill={t0:clock,done:null};R.fill={t0:clock,done:null}}
+  else if(L){L.fill=null;R.fill=null}
+}
+
+// ---------- learner ----------
+const learner=new K.AdaptiveLearner({features:2,limitMs:16.7});
+const audit=K.auditRoute([...Array(10).keys()].map(k=>({x:k,z:0,coverage:k<6?0:1})));
+const STRATS=['grass.full','grass.lod','grass.cull-near'];
+const disq={'grass.cull-near':audit.ok?null:audit.defects[0]};
+const allowed=STRATS.filter(s=>!disq[s]);
+let current='grass.full',lastChoice={reason:'Measuring each strategy.'},win={ms:0,n:0},feat=[0,0];
+
+// ---------- pixel-measured ground coverage ----------
+let rt,rtW=120,rtH=68,pix,expect=[],maskMat=new THREE.MeshBasicMaterial({color:'#fff'});
+function sizeRT(aspect){rtW=120;rtH=Math.max(30,Math.round(120/aspect));rt&&rt.dispose();rt=new THREE.WebGLRenderTarget(rtW,rtH);pix=new Uint8Array(rtW*rtH*4)}
+const PLANE=-60;
+function computeExpect(){
+  expect.length=0;const v=new THREE.Vector3();
+  for(let j=0;j<rtH;j++)for(let i=0;i<rtW;i++){v.set((i+.5)/rtW*2-1,(j+.5)/rtH*2-1,.5).unproject(camera).sub(camera.position).normalize();
+    if(v.y>=0)continue;const t=(camera.position.y-PLANE)/-v.y;if(t*Math.hypot(v.x,v.z)<=D_CHECK)expect.push(j*rtW+i)}
+}
+function measure(s){
+  if(!expect.length)return 1;
+  const bg=s.scene.background,fog=s.scene.fog;s.scene.background=C('#000');s.scene.fog=null;s.sky.visible=false;s.grass.visible=false;s.scene.overrideMaterial=maskMat;
+  renderer.setScissorTest(false);renderer.setRenderTarget(rt);renderer.clear();renderer.render(s.scene,camera);
+  renderer.readRenderTargetPixels(rt,0,0,rtW,rtH,pix);renderer.setRenderTarget(null);renderer.setScissorTest(true);
+  s.scene.background=bg;s.scene.fog=fog;s.sky.visible=true;s.grass.visible=true;s.scene.overrideMaterial=null;
+  let holes=0;for(const k of expect)if(pix[k*4]<128)holes++;
+  return 1-holes/expect.length;
+}
+
+// ---------- layout ----------
+let W=0,Hh=0,split='x';
+function layout(){
+  W=innerWidth;Hh=innerHeight;renderer.setSize(W,Hh,false);split=W>=Hh*1.05?'x':'y';
+  const hl=$('hl').style,hr=$('hr').style,dv=$('divider').style,st=$('stamp').style;
+  if(split==='x'){Object.assign(hl,{left:'0',top:'0',width:W/2+'px'});Object.assign(hr,{left:W/2+'px',top:'0',width:W/2+'px'});Object.assign(dv,{left:W/2-1+'px',top:'0',width:'2px',height:Hh+'px'});camera.aspect=(W/2)/Hh}
+  else{Object.assign(hl,{left:'0',top:'0',width:W+'px'});Object.assign(hr,{left:'0',top:Hh/2+'px',width:W+'px'});Object.assign(dv,{left:'0',top:Hh/2-1+'px',width:W+'px',height:'2px'});camera.aspect=W/(Hh/2)}
+  Object.assign(st,{left:'0',width:W+'px',top:(Hh*.4)+'px'});
+  camera.updateProjectionMatrix();sizeRT(camera.aspect);
+  $('brainBtn').hidden=W>760;
+}
+addEventListener('resize',layout);
+
+// ---------- main loop ----------
+let clock=0,last=0,frame=0,running=false;
+function renderSide(s,rect){
+  renderer.setViewport(rect[0],rect[1],rect[2],rect[3]);renderer.setScissor(rect[0],rect[1],rect[2],rect[3]);
+  renderer.info.reset();renderer.render(s.scene,camera);s.calls=renderer.info.render.calls;
+}
+function loop(now){
+  requestAnimationFrame(loop);
+  const dt=Math.min(.05,(now-last)/1000||0);last=now;
+  if(!running)return;
+  if(!tour.paused){clock+=dt;frame++;windU.value=clock;
+    // tour motion
+    const p=PHASES[tour.i];tour.t+=dt;
+    if(tour.t>=p.dur){tour.i=(tour.i+1)%PHASES.length;tour.t=0;startPhase()}
+    const P=PHASES[tour.i];
+    tour.speed+=(P.speed-tour.speed)*Math.min(1,dt*(P.speed>tour.speed?1.2:2.5));
+    tour.alt+=(P.alt-tour.alt)*Math.min(1,dt*(P.alt>tour.alt?.45:.9));
+    tour.yaw=.35*Math.sin(tour.dist*.0012)+.2*Math.sin(tour.dist*.004);
+    const fx=-Math.sin(tour.yaw),fz=-Math.cos(tour.yaw);
+    tour.x+=fx*tour.speed*dt;tour.z+=fz*tour.speed*dt;tour.dist+=tour.speed*dt;
+    const gy=Math.max(H(tour.x,tour.z),H(tour.x+fx*6,tour.z+fz*6));
+    camera.position.set(tour.x,gy+tour.alt,tour.z);
+    const pitch=tour.alt>40?-.2:-.06;
+    camera.lookAt(tour.x+fx*40,gy+tour.alt+pitch*40,tour.z+fz*40);
+    const vx=fx*tour.speed,vz=fz*tour.speed;
+    // ---- same build budget for both sides ----
+    L.chunks.update(tour.x,tour.z,{maxVertices:budget.verts});L.verts=budget.verts;
+    L.naive.update(tour.x,tour.z,{maxCells:budget.cells});
+    R.ladder.update(tour.x,tour.z,{maxVertices:budget.verts});
+    R.field.update(tour.x,tour.z,{maxCells:budget.cells},vx,vz);
+    syncGround(L);syncGround(R);
+    // Origin grass drawn with the learner's strategy; its cost is what the learner learns.
+    const t0=performance.now();
+    const visible=syncGrass(R,tour.x,tour.z,current==='grass.lod');
+    syncGrass(L,tour.x,tour.z,false);
+    if(throttle&&current==='grass.full'){const until=performance.now()+visible*.00011;while(performance.now()<until){}}
+    feat=[visible/50000,Math.min(1,tour.alt/150)];
+    var rightCost=performance.now()-t0;
+    // stopwatch for grass fill after a stop
+    for(const s of[L,R]){if(s.fill&&s.fill.done==null){const cov=s.kind==='origin'?s.field.coverage(tour.x,tour.z,40):s.naive.coverage(tour.x,tour.z,40);if(cov>=.999)s.fill.done=clock-s.fill.t0}}
+  }
+  // render both halves
+  const half=split==='x'?[[0,0,W/2,Hh],[W/2,0,W/2,Hh]]:[[0,Hh/2,W,Hh/2],[0,0,W,Hh/2]];
+  const pr=renderer.getPixelRatio();
+  for(const s of[L,R])s.sky.position.copy(camera.position);
+  renderSide(L,half[0]);
+  const r0=performance.now();renderSide(R,half[1]);const rRender=performance.now()-r0;
+  if(!tour.paused){
+    // learner sample: Origin's grass upkeep + render CPU time, averaged over 12 frames
+    win.ms+=(rightCost||0)+rRender;win.n++;
+    if(win.n>=12){const ms=win.ms/win.n;win={ms:0,n:0};
+      learner.observe({workload:'scene',strategyId:current,features:feat,frameMs:ms,qualityOk:true});
+      lastChoice=learner.choose('scene',allowed,feat,current);current=lastChoice.strategyId}
+    // pixel coverage every 8 frames
+    if(frame%8===0){computeExpect();L.groundPct=measure(L);R.groundPct=measure(R)}
+    for(const s of[L,R]){if(s.groundPct<.995)s.groundBlank+=dt;
+      s.grassPct=s.kind==='origin'?s.field.coverage(tour.x,tour.z,40):s.naive.coverage(tour.x,tour.z,40);if(s.grassPct<.95&&tour.alt<10)s.grassBlank+=dt}
+  }
+  if(frame%6===0)hud();
+}
+function pct(v){return(v*100).toFixed(v>.999?0:1)+'%'}
+function hud(){
+  for(const[s,p]of[[L,'l'],[R,'r']]){
+    const g=$(p+'g');g.textContent=pct(s.groundPct);g.className=s.groundPct<.995?'bad':'good';
+    $(p+'gs').textContent=`blank ${s.groundBlank.toFixed(1)} s total`;
+    const r=$(p+'r');r.textContent=tour.alt>10?'—':pct(s.grassPct);r.className=tour.alt>10?'':s.grassPct<.95?'bad':'good';
+    $(p+'rs').textContent=s.fill?(s.fill.done!=null?`filled in ${s.fill.done.toFixed(1)} s`:`filling… ${(clock-s.fill.t0).toFixed(1)} s`):`missing ${s.grassBlank.toFixed(1)} s total`;
+    $(p+'d').textContent=s.calls;$(p+'v').textContent=s.kind==='origin'?`${Math.round(R.ladder.levels*R.ladder.stride**2/1000)}k ground vertices`:`${Math.round(L.chunks.loaded.size*L.chunks.side**2/1000)}k ground vertices`;
+  }
+  const P=PHASES[tour.i];[...$('phases').children].forEach((b,i)=>b.querySelector('i').style.width=(i===tour.i?tour.t/P.dur*100:0)+'%');
+  // learner panel
+  $('strats').innerHTML=STRATS.map(id=>{
+    if(disq[id])return `<div class="s"><code>${id}</code><span class="chip bad">disqualified</span></div>`;
+    const p=learner.predict('scene',id,feat);
+    return `<div class="s"><code>${id}</code><span>${p.samples>=3?p.ms.toFixed(2)+' ms predicted':'measuring'} <span class="chip ${id===current?'win':''}">${id===current?'chosen':p.samples+' samples'}</span></span></div>`}).join('');
+  const ev=learner.events.filter(e=>e.kind==='drift').slice(-1)[0];
+  $('ev').textContent=(ev?`Drift on ${ev.strategyId}: ${ev.detail} `:'')+(disq['grass.cull-near']?'cull-near failed the route audit ('+disq['grass.cull-near']+'). ':'')+lastChoice.reason;
+}
+function stamp(text,color){const s=$('stamp');s.textContent=text;s.style.color=color;s.style.opacity=1;clearTimeout(stamp.t);stamp.t=setTimeout(()=>s.style.opacity=0,1800)}
+
+$('start').onclick=()=>{
+  $('intro').style.display='none';
+  tour.x=0;tour.z=0;
+  L=makeSide('typical',0,0);R=makeSide('origin',0,0);
+  layout();syncGround(L);syncGround(R);
+  running=true;startPhase();
+};
+requestAnimationFrame(loop);
+}
+}
+</script>
+</body>
+</html>

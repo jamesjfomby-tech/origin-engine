@@ -1,8 +1,8 @@
-# Slice status — 0.4.0
+# Slice status — 0.5.0
 
 A slice is verified when this repository contains a working implementation and an automated check. A row that names an external system says so. Those systems are not pretended.
 
-| Slice | Capability | 0.3.0 |
+| Slice | Capability | Status |
 | --- | --- | --- |
 | 00 | OrigOath source audit | Engine service owners are mapped and tested. OrigOath source is not in this repository, so extraction is not claimed. |
 | 01 | Core orchestration | Verified. |
@@ -11,10 +11,10 @@ A slice is verified when this repository contains a working implementation and a
 | 04 | Strategy registry | Verified, including the six-stage pipeline. |
 | 05 | Dynamic scheduling | Verified. Essential work is not starved. Streaming and vegetation have hard caps. |
 | 06 | Continuous terrain | Verified. Coverage stays 1. |
-| 07 | Predictive streaming | Verified for prediction, cancellation, and hierarchical refine. `3d-tiles-renderer` is a bundled optional dependency. It draws only when a world sets `tilesetUrl` and a WebGL camera is attached. The heightfield stays up otherwise. No planetary dataset is included. |
+| 07 | Predictive streaming | Verified for prediction, cancellation, and hierarchical refine. A world that asks for 3D Tiles without the package installed keeps the heightfield and says why. `3d-tiles-renderer` is a bundled optional dependency. It draws only when a world sets `tilesetUrl` and a WebGL camera is attached. The heightfield stays up otherwise. No planetary dataset is included. |
 | 08 | Seamless materials | Verified. |
 | 09 | Dungeon readiness | Verified as a gate. |
-| 10 | Vegetation | Verified for deterministic placement, instance packing, wind, and impostors. Node does not issue a GPU draw. |
+| 10 | Vegetation | Verified for deterministic placement (now keyed to world cells, so a warp cannot reshuffle blades), instance packing, wind, and impostors. Node does not issue a GPU draw. |
 | 11 | Asset compiler | Verified. LOD is smaller and stays inside the source bounds. |
 | 12 | Residency | Verified. |
 | 13 | Shader preparation | Verified. Discovery plus warmup removes the measured first-use stall. |
@@ -28,7 +28,7 @@ A slice is verified when this repository contains a working implementation and a
 | 21 | Fault recovery | Verified. |
 | 22 | Local learning | Verified. |
 | 23 | Global optimization | Verified. A local win past the frame limit is refused. |
-| 24 | Collective learning | Verified as an opt-in signed policy. No network call. Off by default. |
+| 24 | Collective learning | Verified as an opt-in signed policy. Ed25519 signatures (signing.ts) for policies and hardware profiles; the FNV seal remains as a corruption checksum only. No network call. Off by default. |
 | 25 | Visual QA | Verified. Coverage routes and image delta catch a known hole. |
 | 26 | Engineering advice | Verified. Advice cites a trace and does not deploy code. |
 | 27 | SDK | Verified. Config schema, plugin declaration, and a sample world that runs. |
@@ -36,3 +36,7 @@ A slice is verified when this repository contains a working implementation and a
 | 29 | OrigOath integration | Gameplay preservation contract is tested. OrigOath content and production routes are not in this repository. |
 | 30 | Hardware qualification | Report format and procedure are tested. This environment is not a physical device lab. |
 | 31 | Publication | Verified. Public license, governance, and a README an outside developer can follow. |
+| 32 | Resident grass | Verified. `GrassField` keeps world-anchored cells, fills nearest first inside a cell/ms budget, and never restarts its queue on movement. Under a one-cell-per-frame budget it holds 100% near coverage while walking; the rebuild-on-move baseline holds 5.7% and needs over 100 frames to fill after stopping. |
+| 33 | Horizon ladder | Verified. `HorizonLadder` nests clipmap grids, builds the coarsest level first, and swaps a level only when its replacement is complete. At 60 m/s on a two-row-per-frame budget it shows 0 holes in 96,000 checks; a uniform-chunk baseline on the same vertex budget shows holes. |
+| 34 | Adaptive cost prediction | Verified. `AdaptiveLearner` predicts each strategy's cost from scene features with forgetting least squares, explores by uncertainty, detects drift, honours pins, quality bans and the frame limit. On a varying-load benchmark it averages 4.28 ms against 5.09 ms for the best static choice and 5.90 ms for the averaging learner. |
+| 35 | Browser kit and showcase | Verified for build. `npm run build:browser` writes `dist/origin-engine.browser.js` and a single-file `dist/showcase.html` with no bundler. The showcase measures ground coverage from rendered pixels. |

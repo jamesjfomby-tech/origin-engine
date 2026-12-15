@@ -19,6 +19,10 @@ export function signPolicy(version: string, strategyId: string): CollectivePolic
 }
 
 /**
+ * The seal here is an FNV-1a checksum. It catches a corrupted policy, not a forged one,
+ * because anyone can recompute it. Use signPolicySecure / acceptPolicySecure in signing.ts
+ * (Ed25519) for anything distributed to players.
+ *
  * Opt-in only. A missing consent flag or a bad seal refuses the policy.
  * This function never contacts a network. The engine keeps running either way.
  */

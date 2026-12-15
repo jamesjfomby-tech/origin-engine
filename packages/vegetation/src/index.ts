@@ -76,17 +76,26 @@ export class VegetationService implements EngineService {
     this.rebuild(x, z);
   }
 
+  /**
+   * Placement is keyed to world cells, never to the anchor. The same blade sits in the
+   * same place no matter where the traveler warped from, so a rebuild cannot shuffle grass.
+   */
   private rebuild(x: number, z: number): void {
     this.anchor = { x, z };
     const step = Math.max(2, 8 - this.density);
     const span = 28;
+    const cells = Math.floor(span / step);
+    const ox = Math.round(x / step);
+    const oz = Math.round(z / step);
     const next: GrassInstance[] = [];
-    for (let iz = -span; iz <= span; iz += step) {
-      for (let ix = -span; ix <= span; ix += step) {
-        const n = hash(this.seed + ix * 13.1 + iz * 17.3 + x * 0.01 + z * 0.02);
+    for (let iz = -cells; iz <= cells; iz++) {
+      for (let ix = -cells; ix <= cells; ix++) {
+        const cx = ox + ix;
+        const cz = oz + iz;
+        const n = hash(this.seed + cx * 13.1 + cz * 17.3 + step * 0.37);
         if (n < 0.4) continue;
-        const wx = x + ix + (n - 0.5) * step * 0.3;
-        const wz = z + iz + (hash(n * 9.2) - 0.5) * step * 0.3;
+        const wx = cx * step + (n - 0.5) * step * 0.3;
+        const wz = cz * step + (hash(n * 9.2) - 0.5) * step * 0.3;
         next.push({ x: wx, y: sampleHeight(wx, wz, this.seed), z: wz, scale: 0.7 + n });
       }
     }

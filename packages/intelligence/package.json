@@ -4,6 +4,12 @@
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./adaptive": "./src/adaptive.ts",
+    "./signing": "./src/signing.ts",
+    "./collective": "./src/collective.ts",
+    "./profile": "./src/profile.ts",
+    "./quality": "./src/quality.ts",
+    "./global": "./src/global.ts"
   }
 }

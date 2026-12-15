@@ -1,0 +1,334 @@
+/**
+ * HorizonLadder: a distance that is never blank.
+ *
+ * The failure this removes: far terrain that is missing for a while because chunks out of
+ * range are unloaded before their replacements exist, and the far end of a scan-order
+ * queue is reached last.
+ *
+ * The ladder is a set of nested square grids (a geometry clipmap). Every level has the
+ * same vertex count; each one is twice as wide and half as detailed as the one inside it.
+ * Rules:
+ *  1. The coarsest level is built synchronously at start-up. It is essential and is never
+ *     removed, so there is always ground to the horizon.
+ *  2. A level that has to move is rebuilt into a pending buffer, a few rows per update,
+ *     inside a vertex and/or millisecond budget. The old grid keeps drawing until the new
+ *     one is complete, then the two swap. Nothing is unloaded before its replacement.
+ *  3. Work that is still useful is never thrown away. If the traveler moves again while a
+ *     level is rebuilding, that rebuild finishes first.
+ *  4. The coarsest level goes first when it has to move; after that the most out-of-date
+ *     level goes first, so detail follows the traveler.
+ */
+
+export interface LadderOptions {
+  levels?: number;
+  /** Quads per side of each level. Even. */
+  gridCells?: number;
+  baseSpacing?: number;
+  height: (x: number, z: number) => number;
+  color?: (x: number, y: number, z: number) => [number, number, number];
+}
+
+export interface LadderBudget {
+  maxVertices?: number;
+  maxMs?: number;
+}
+
+export interface LadderLevel {
+  level: number;
+  spacing: number;
+  half: number;
+  cx: number;
+  cz: number;
+  positions: Float32Array;
+  colors: Float32Array;
+  /** Bumps when a new grid is swapped in. Renderers re-upload when it changes. */
+  version: number;
+}
+
+interface Pending {
+  cx: number;
+  cz: number;
+  row: number;
+  positions: Float32Array;
+  colors: Float32Array;
+}
+
+const now = () => (globalThis.performance ? performance.now() : Date.now());
+
+export class HorizonLadder {
+  readonly levels: number;
+  readonly gridCells: number;
+  readonly baseSpacing: number;
+  readonly stride: number;
+  readonly indices: Uint32Array;
+  readonly displayed: LadderLevel[] = [];
+  private pending: (Pending | null)[] = [];
+  private height: (x: number, z: number) => number;
+  private color: (x: number, y: number, z: number) => [number, number, number];
+  swaps = 0;
+  verticesBuilt = 0;
+
+  constructor(x: number, z: number, options: LadderOptions) {
+    this.levels = options.levels ?? 6;
+    this.gridCells = options.gridCells ?? 64;
+    if (this.gridCells % 2) throw new Error("gridCells must be even");
+    this.baseSpacing = options.baseSpacing ?? 2;
+    this.height = options.height;
+    this.color = options.color ?? (() => [0.3, 0.5, 0.3]);
+    this.stride = this.gridCells + 1;
+    const n = this.gridCells;
+    this.indices = new Uint32Array(n * n * 6);
+    let k = 0;
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const i = r * this.stride + c;
+        this.indices[k++] = i;
+        this.indices[k++] = i + this.stride;
+        this.indices[k++] = i + 1;
+        this.indices[k++] = i + 1;
+        this.indices[k++] = i + this.stride;
+        this.indices[k++] = i + this.stride + 1;
+      }
+    }
+    // Every level starts built so the first frame is whole. Coarsest first: it is essential.
+    for (let l = this.levels - 1; l >= 0; l--) {
+      const [cx, cz] = this.target(l, x, z);
+      const p = this.allocate(cx, cz);
+      this.fillRows(l, p, this.stride);
+      this.displayed[l] = this.toLevel(l, p, 1);
+      this.pending[l] = null;
+    }
+  }
+
+  spacing(level: number): number {
+    return this.baseSpacing * 2 ** level;
+  }
+
+  /** Half-width of a level's grid in world units. */
+  half(level: number): number {
+    return (this.gridCells / 2) * this.spacing(level);
+  }
+
+  /** Radius around the traveler that is guaranteed covered by the coarsest level. */
+  horizon(): number {
+    const top = this.levels - 1;
+    return this.half(top) - 2 * this.spacing(top);
+  }
+
+  private target(level: number, x: number, z: number): [number, number] {
+    const snap = this.spacing(level) * 2;
+    return [Math.round(x / snap) * snap, Math.round(z / snap) * snap];
+  }
+
+  private allocate(cx: number, cz: number): Pending {
+    const count = this.stride * this.stride;
+    return { cx, cz, row: 0, positions: new Float32Array(count * 3), colors: new Float32Array(count * 3) };
+  }
+
+  private fillRows(level: number, p: Pending, rows: number): number {
+    const sp = this.spacing(level);
+    const n2 = this.gridCells / 2;
+    // Outer levels sit a little lower so the finer level inside always wins the depth test.
+    const sink = level * 0.04 * sp;
+    let done = 0;
+    while (p.row < this.stride && done < rows) {
+      const r = p.row;
+      for (let c = 0; c < this.stride; c++) {
+        const x = p.cx + (c - n2) * sp;
+        const z = p.cz + (r - n2) * sp;
+        const y = this.height(x, z);
+        const i = (r * this.stride + c) * 3;
+        p.positions[i] = x;
+        p.positions[i + 1] = y - sink;
+        p.positions[i + 2] = z;
+        const [cr, cg, cb] = this.color(x, y, z);
+        p.colors[i] = cr;
+        p.colors[i + 1] = cg;
+        p.colors[i + 2] = cb;
+      }
+      p.row++;
+      done++;
+      this.verticesBuilt += this.stride;
+    }
+    return done;
+  }
+
+  private toLevel(level: number, p: Pending, version: number): LadderLevel {
+    return {
+      level,
+      spacing: this.spacing(level),
+      half: this.half(level),
+      cx: p.cx,
+      cz: p.cz,
+      positions: p.positions,
+      colors: p.colors,
+      version,
+    };
+  }
+
+  /** Advance rebuilds inside the budget. Returns the levels swapped in during this call. */
+  update(x: number, z: number, budget: LadderBudget = { maxVertices: 4096 }): number[] {
+    const start = now();
+    const maxV = budget.maxVertices ?? Infinity;
+    const maxMs = budget.maxMs ?? Infinity;
+    let spent = 0;
+    const swapped: number[] = [];
+    // Start rebuilds for levels whose snapped centre moved (unless one is already running).
+    for (let l = 0; l < this.levels; l++) {
+      if (this.pending[l]) continue;
+      const [cx, cz] = this.target(l, x, z);
+      const d = this.displayed[l]!;
+      if (cx !== d.cx || cz !== d.cz) this.pending[l] = this.allocate(cx, cz);
+    }
+    // The coarsest level is essential: when it must move, it goes first, so the horizon
+    // margin is never used up. The rest go most out-of-date first, in their own grid steps.
+    const top = this.levels - 1;
+    const order = [...Array(this.levels).keys()]
+      .filter((l) => this.pending[l])
+      .sort((a, b) => (a === top ? -1 : b === top ? 1 : this.staleness(b, x, z) - this.staleness(a, x, z)));
+    for (const l of order) {
+      const p = this.pending[l]!;
+      while (p.row < this.stride) {
+        if (spent + this.stride > maxV) return swapped;
+        if (spent > 0 && now() - start >= maxMs) return swapped;
+        this.fillRows(l, p, 1);
+        spent += this.stride;
+      }
+      this.displayed[l] = this.toLevel(l, p, this.displayed[l]!.version + 1);
+      this.pending[l] = null;
+      this.swaps++;
+      swapped.push(l);
+    }
+    return swapped;
+  }
+
+  private staleness(level: number, x: number, z: number): number {
+    const d = this.displayed[level]!;
+    return Math.hypot(d.cx - x, d.cz - z) / this.spacing(level);
+  }
+
+  /** True if some displayed level covers the point. */
+  covers(x: number, z: number): boolean {
+    for (const d of this.displayed) {
+      if (Math.abs(x - d.cx) <= d.half && Math.abs(z - d.cz) <= d.half) return true;
+    }
+    return false;
+  }
+
+  /** Finest displayed level covering a point (lower is more detailed), or -1. */
+  detailAt(x: number, z: number): number {
+    for (const d of this.displayed) {
+      if (Math.abs(x - d.cx) <= d.half && Math.abs(z - d.cz) <= d.half) return d.level;
+    }
+    return -1;
+  }
+
+  pendingLevels(): number[] {
+    return this.pending.map((p, l) => (p ? l : -1)).filter((l) => l >= 0);
+  }
+}
+
+/**
+ * The typical pattern, kept only as a benchmark baseline. Do not ship it.
+ * Fixed-size chunks in a view radius; chunks that leave range are unloaded at once;
+ * missing chunks are queued in scan order and built inside the same vertex budget.
+ */
+export class ChunkStreamer {
+  readonly chunkSize: number;
+  readonly resolution: number;
+  readonly viewChunks: number;
+  readonly loaded = new Map<string, { cx: number; cz: number; positions: Float32Array; colors: Float32Array }>();
+  private queue: { cx: number; cz: number; key: string }[] = [];
+  private queued = new Set<string>();
+  private height: (x: number, z: number) => number;
+  private color: (x: number, y: number, z: number) => [number, number, number];
+  verticesBuilt = 0;
+  private credit = 0;
+
+  constructor(options: {
+    chunkSize?: number;
+    resolution?: number;
+    viewChunks?: number;
+    height: (x: number, z: number) => number;
+    color?: (x: number, y: number, z: number) => [number, number, number];
+  }) {
+    this.chunkSize = options.chunkSize ?? 64;
+    this.resolution = options.resolution ?? 4;
+    this.viewChunks = options.viewChunks ?? 8;
+    this.height = options.height;
+    this.color = options.color ?? (() => [0.3, 0.5, 0.3]);
+  }
+
+  get side(): number {
+    return Math.round(this.chunkSize / this.resolution) + 1;
+  }
+
+  update(x: number, z: number, budget: LadderBudget = { maxVertices: 4096 }): void {
+    const ox = Math.floor(x / this.chunkSize);
+    const oz = Math.floor(z / this.chunkSize);
+    const v = this.viewChunks;
+    for (const [key, c] of this.loaded) {
+      if (Math.abs(c.cx - ox) > v || Math.abs(c.cz - oz) > v) this.loaded.delete(key);
+    }
+    this.queue = this.queue.filter((q) => {
+      const keep = Math.abs(q.cx - ox) <= v && Math.abs(q.cz - oz) <= v;
+      if (!keep) this.queued.delete(q.key);
+      return keep;
+    });
+    for (let dz = -v; dz <= v; dz++) {
+      for (let dx = -v; dx <= v; dx++) {
+        const cx = ox + dx;
+        const cz = oz + dz;
+        const key = `${cx},${cz}`;
+        if (!this.loaded.has(key) && !this.queued.has(key)) {
+          this.queued.add(key);
+          this.queue.push({ cx, cz, key });
+        }
+      }
+    }
+    // Same budget as the ladder: unspent vertex budget carries over, so a chunk larger than
+    // one frame's budget is built once enough has accrued. Neither side gets extra work.
+    const start = now();
+    const maxV = budget.maxVertices ?? Infinity;
+    const maxMs = budget.maxMs ?? Infinity;
+    const per = this.side * this.side;
+    this.credit = Math.min(this.credit + maxV, Math.max(per * 4, maxV));
+    let built = 0;
+    while (this.queue.length && this.credit >= per) {
+      if (built > 0 && now() - start >= maxMs) break;
+      const q = this.queue.shift()!;
+      this.queued.delete(q.key);
+      this.loaded.set(q.key, this.build(q.cx, q.cz));
+      this.credit -= per;
+      built++;
+    }
+    if (!this.queue.length) this.credit = Math.min(this.credit, per);
+  }
+
+  private build(cx: number, cz: number) {
+    const n = this.side;
+    const positions = new Float32Array(n * n * 3);
+    const colors = new Float32Array(n * n * 3);
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        const x = cx * this.chunkSize + c * this.resolution;
+        const z = cz * this.chunkSize + r * this.resolution;
+        const y = this.height(x, z);
+        const i = (r * n + c) * 3;
+        positions[i] = x;
+        positions[i + 1] = y;
+        positions[i + 2] = z;
+        const [cr, cg, cb] = this.color(x, y, z);
+        colors[i] = cr;
+        colors[i + 1] = cg;
+        colors[i + 2] = cb;
+      }
+    }
+    this.verticesBuilt += n * n;
+    return { cx, cz, positions, colors };
+  }
+
+  covers(x: number, z: number): boolean {
+    return this.loaded.has(`${Math.floor(x / this.chunkSize)},${Math.floor(z / this.chunkSize)}`);
+  }
+}
