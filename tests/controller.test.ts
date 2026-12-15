@@ -103,3 +103,20 @@ test("an unsure learner re-measures a richer strategy whose mean fits instead of
   assert.ok(picks.includes("grass.full"), `full detail was re-checked: ${picks.join(",")}`);
   assert.equal(picks.at(-1), "grass.full", "consistent samples make the model sure, and full detail stays");
 });
+
+test("a restored learner chooses within budget at once and still re-checks what it was unsure of", () => {
+  const cost = (id: string, load: number) => (id === "grass.full" ? 0.2 + 2 * load : 0.2 + 0.5 * load);
+  const a = new AdaptiveLearner({ features: 1, explore: 0 });
+  for (let i = 0; i < 30; i++) {
+    const load = (i % 10) / 10;
+    for (const id of LADDER) a.observe({ workload: "g", strategyId: id, features: [load], frameMs: cost(id, load), qualityOk: true });
+  }
+  for (let i = 0; i < 5; i++) a.chooseWithin("g", LADDER, [0.1], 1);
+  const b = new AdaptiveLearner({ features: 1, explore: 0, recheckAfter: 4 });
+  assert.ok(b.restore(JSON.parse(JSON.stringify(a.snapshot()))).applied);
+  assert.equal(b.chooseWithin("g", LADDER, [0.1], 1).strategyId, "grass.full", "warm start: no re-measuring");
+  assert.equal(b.chooseWithin("g", LADDER, [0.8], 1).strategyId, "grass.lod", "warm start predicts the heavy scene");
+  // Session counters start fresh: nothing restored counts as measured this session.
+  const picks = Array.from({ length: 8 }, () => b.chooseWithin("g", LADDER, [0.45], 1));
+  assert.ok(picks.every((p) => LADDER.includes(p.strategyId)));
+});

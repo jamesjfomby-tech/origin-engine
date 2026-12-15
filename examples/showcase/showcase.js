@@ -176,6 +176,44 @@ const controller = controllers[CTL];
 let current = 'grass.full', lastChoice = { reason: 'Measuring each strategy.' }, win = { ms: 0, n: 0 }, feat = [0, 0];
 $('brain').querySelector('h2').textContent = { adaptive: 'Adaptive learner', rule: 'Deterministic controller', static: 'Static baseline' }[CTL] + ' · grass drawing';
 
+// ---------- memory: learning carries over between visits (spec 24.4 groundwork) ----------
+// The device's signing key lives in IndexedDB; the signed learner state lives in localStorage.
+// Any failure (private mode, blocked storage) just means this visit starts fresh. Benchmark runs
+// never load or save, so every measured run starts from the same state.
+const DEVICE = K.detectHardwareClass();
+let memory = null, memNote = '';
+const ls = {
+  getItem: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  setItem: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+  removeItem: (k) => { try { localStorage.removeItem(k); } catch {} },
+};
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open('origin-engine', 1); r.onupgradeneeded = () => r.result.createObjectStore('keys'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function deviceKeys() {
+  try {
+    const db = await idb();
+    const get = () => new Promise((res, rej) => { const q = db.transaction('keys').objectStore('keys').get('device'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    let k = await get(); if (k) return k;
+    k = await K.generateSigningKeys();
+    await new Promise((res, rej) => { const t = db.transaction('keys', 'readwrite'); t.objectStore('keys').put(k, 'device'); t.oncomplete = res; t.onerror = () => rej(t.error); });
+    return k;
+  } catch { return null; }
+}
+async function remember() {
+  if (BENCH) return;
+  // The section 14 decision picks the rule controller for grass, which keeps no learned state.
+  // Memory applies when the adaptive learner is in charge (?ctl=adaptive).
+  if (CTL !== 'adaptive') { memNote = 'The deterministic controller keeps no learned state, so there is nothing to remember.'; return; }
+  const keys = await deviceKeys();
+  if (!keys) { memNote = 'Memory unavailable in this browser. Learning starts fresh each visit.'; return; }
+  memory = new K.LearnerMemory(ls, keys);
+  try {
+    const r = await memory.load(learner, DEVICE);
+    memNote = r.applied ? `Remembered ${r.models} learned models from your last visit on this ${DEVICE}. No re-measuring.` : r.reason;
+  } catch { memNote = 'Saved learning could not be read. Starting fresh.'; }
+}
+async function saveMemory() { if (memory) try { await memory.save(learner, DEVICE); } catch {} }
+setInterval(saveMemory, 15000); addEventListener('pagehide', saveMemory);
+
 // ---------- pixel-measured ground coverage ----------
 const probe = new K.CoverageProbe(B, { width: 120, maxDistance: D_CHECK });
 
@@ -360,6 +398,7 @@ function hud() {
     return `<div class="s"><code>${id}</code><span>${p.samples >= 3 ? p.ms.toFixed(2) + ' ms predicted' : 'measuring'} ${chip}</span></div>`;
   }).join('');
   const ev = learner.events.filter((e) => e.kind === 'drift').slice(-1)[0];
+  $('mem').textContent = memNote;
   $('ev').textContent = (ev ? `Drift on ${ev.strategyId}: ${ev.detail} ` : '') + (disq['grass.cull-near'] ? 'cull-near failed the route audit (' + disq['grass.cull-near'] + '). ' : '') + lastChoice.reason + (DECISION && !Q.get('ctl') ? ` (${DECISION.reason})` : '');
 }
 function stamp(text, color) { const s = $('stamp'); s.textContent = text; s.style.color = color; s.style.opacity = 1; clearTimeout(stamp.t); stamp.t = setTimeout(() => (s.style.opacity = 0), 1800); }
@@ -375,7 +414,7 @@ function start() {
   // Inspection handle for the benchmark harness and for debugging in devtools.
   window.__origin = { K, B, L, R, camera, tour, probe, POOL };
 }
-$('start').onclick = start;
+$('start').onclick = async () => { await remember(); start(); };
 requestAnimationFrame(loop);
 if (BENCH) start();
 })();

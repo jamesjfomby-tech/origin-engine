@@ -35,6 +35,7 @@ const entries = [
   "packages/intelligence/src/collective.ts",
   "packages/intelligence/src/profile.ts",
   "packages/intelligence/src/signing.ts",
+  "packages/intelligence/src/memory.ts",
 ];
 
 const order: string[] = [];

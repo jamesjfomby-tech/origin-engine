@@ -10,6 +10,7 @@
     "./collective": "./src/collective.ts",
     "./profile": "./src/profile.ts",
     "./quality": "./src/quality.ts",
-    "./global": "./src/global.ts"
+    "./global": "./src/global.ts",
+    "./memory": "./src/memory.ts"
   }
 }

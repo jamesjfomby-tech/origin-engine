@@ -102,6 +102,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
     <h2>Adaptive learner · grass drawing</h2>
     <div id="strats"></div>
     <div id="ev"></div>
+    <div id="mem" class="lbl"></div>
   </div>
 </div>
 
@@ -121,7 +122,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
   <ul>
     <li><b>Ground drawn</b> is measured from rendered pixels: any ray that must hit land but finds sky counts as a hole.</li>
     <li><b>Grass filled</b> is the share of nearby grass cells that are on screen. When the camera stops, a stopwatch times how long each side needs to fill in.</li>
-    <li>The learner predicts grass cost from what's on screen and keeps the cheaper draw strategy that passes its quality audit. Try "Simulate slower device".</li>
+    <li>The learner predicts grass cost from what's on screen and keeps the cheaper draw strategy that passes its quality audit. Try "Simulate slower device". What it learns is signed and remembered on this device, so your next visit starts where this one left off.</li>
   </ul>
   <button class="go" id="start" type="button">Start the tour</button>
   <div id="note">Starting the renderer…</div>

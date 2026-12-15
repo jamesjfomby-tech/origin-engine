@@ -26,7 +26,7 @@ A slice is verified when this repository contains a working implementation and a
 | 19 | Frame pacing | Verified. Heat can raise pacing. Coverage does not drop. |
 | 20 | Multiplayer | Verified headless: prediction, reconciliation, interest, loss, and committed progression across disconnect. No socket server. |
 | 21 | Fault recovery | Verified. |
-| 22 | Local learning | Verified. |
+| 22 | Local learning | Verified. The adaptive learner now saves and warm-starts from signed per-device, per-zone memory (memory.ts), so learning never starts from the beginning. |
 | 23 | Global optimization | Verified. A local win past the frame limit is refused. |
 | 24 | Collective learning | Verified as an opt-in signed policy. Ed25519 signatures (signing.ts) for policies and hardware profiles; the FNV seal remains as a corruption checksum only. No network call. Off by default. |
 | 25 | Visual QA | Verified. Coverage routes and image delta catch a known hole. |
@@ -45,4 +45,4 @@ A slice is verified when this repository contains a working implementation and a
 
 Rendering backend (section 23.3): `ThreeBackend` draws the horizon ladder, resident grass, TerrainService meshes and the lighting plan on WebGL 2 (default) or WebGPU (on request). A WebGPU device that fails or is lost on its first frame falls back to WebGL 2 and reports why. WebGPU has not been measured: the benchmark container's headless Chromium destroys the WebGPU device when a canvas presents.
 
-Proposed slices 36–40 (voxel world, worker execution, gameplay foundations, Origin Studio, distribution) and the full list of remaining work are in section 23 of the master specification.
+Proposed slices 36–40 (voxel world, worker execution, gameplay foundations, Origin Studio, distribution) and the full list of remaining work are in section 23 of the master specification. Proposed slices 41–46, the zero-settings player experience, are in section 24.
