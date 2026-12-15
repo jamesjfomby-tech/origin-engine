@@ -1266,12 +1266,12 @@ Multiplayer (slice 20; section 14)
 
 Intelligence (slices 22–24, 26)
 * Global coordination across services with rollback limits (slice 23).
-* The comparison section 14 requires: the learner against a simple deterministic adaptive controller, keeping machine learning only where it adds value.
-* Measured intelligence overhead below 0.25 ms amortized per frame in a browser.
+* Done in phase 1 for grass drawing (benchmarks/browser/section14.json): static baseline, deterministic RuleController and AdaptiveLearner.chooseWithin, measured in Chromium on a normal, a slow and a slowing device. Against the static baseline both adaptive controllers cut budget overruns from 100% to 1–2% on a slow device and from 51% to 1–2% when the device slows mid-route. The learner was not measurably better than the rule controller (overruns 1.1% vs 1.9%, detail within 2 points), so the gate keeps machine learning off for this workload and the showcase runs the rule controller. Remaining: the same comparison for each other adaptive workload.
+* Measured in phase 1 (Chromium, SwiftShader, 4-core Xeon): 0.003–0.004 ms amortized per frame for the learner and 0.001 ms for the rule controller, against the 0.25 ms target. Still to be measured on reference hardware.
 * Collective learning service: consented telemetry intake, poisoning and bias defences, offline training, verified and signed policy distribution. Clients keep working with the network off.
 
 Qualification and proof (slices 25, 30; section 14)
-* A Playwright harness on real browsers reporting FPS, P95 and P99 frame times, traversal stalls over 50 ms, coverage and seams on qualified routes.
+* Done in phase 1: tools/browser-bench (npm run bench:browser) runs the showcase route in Chromium and reports FPS, P95 and P99 frame times, stalls over 50 ms, main-thread streaming, pixel-measured ground coverage and grass fill. Remaining: seam detection, more routes, Firefox and Safari, and reference hardware (results so far are software-rendered).
 * 24-hour stability, 100 consecutive teleports, recovery without committed progression loss.
 * Reference hardware classes (standard desktop, high-end desktop, mobile) and published, reproducible results.
 

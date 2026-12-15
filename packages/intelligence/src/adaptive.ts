@@ -43,6 +43,12 @@ export interface AdaptiveOptions {
   explore?: number;
   /** Frame limit in ms; predictions past it are refused when a cheaper option exists. */
   limitMs?: number;
+  /**
+   * chooseWithin: a richer strategy whose predicted mean fits the budget but whose
+   * uncertainty does not is measured again after this many decisions without a sample.
+   * Without this, a model that is unsure never gets the data that would make it sure.
+   */
+  recheckAfter?: number;
 }
 
 class RLS {
@@ -102,6 +108,8 @@ export class AdaptiveLearner {
   private models = new Map<string, RLS>();
   private banned = new Map<string, Set<string>>();
   private pins = new Map<string, string>();
+  private decisions = new Map<string, number>();
+  private lastSampled = new Map<string, number>();
   readonly events: { kind: "drift" | "disqualified" | "refused"; workload: string; strategyId: string; detail: string }[] = [];
 
   constructor(options: AdaptiveOptions) {
@@ -110,6 +118,7 @@ export class AdaptiveLearner {
       minSamples: 3,
       explore: 0.6,
       limitMs: 16.7,
+      recheckAfter: 8,
       ...options,
     };
   }
@@ -148,6 +157,7 @@ export class AdaptiveLearner {
       }
       return;
     }
+    this.lastSampled.set(`${sample.workload}|${sample.strategyId}`, this.decisions.get(sample.workload) ?? 0);
     const m = this.model(sample.workload, sample.strategyId);
     const x = this.x(sample.features);
     const predicted = m.predict(x);
@@ -237,7 +247,21 @@ export class AdaptiveLearner {
       const p = this.predict(workload, id, features);
       return { id, ms: p.ms, upper: p.ms + this.options.explore * p.sd };
     });
+    const decision = (this.decisions.get(workload) ?? 0) + 1;
+    this.decisions.set(workload, decision);
     const fit = scored.find((s) => s.upper <= budgetMs);
+    const limit = fit ? scored.indexOf(fit) : scored.length;
+    for (const s of scored.slice(0, limit)) {
+      const since = decision - (this.lastSampled.get(`${workload}|${s.id}`) ?? 0);
+      if (s.ms <= budgetMs && since >= this.options.recheckAfter) {
+        return {
+          strategyId: s.id,
+          predictedMs: s.ms,
+          reason: `Re-checking ${s.id}: predicted ${s.ms.toFixed(2)} ms fits ${budgetMs} ms but the model is unsure (not measured for ${since} decisions).`,
+          explored: true,
+        };
+      }
+    }
     if (fit) {
       const richer = scored.slice(0, scored.indexOf(fit)).map((s) => `${s.id} ${s.ms.toFixed(2)} ms`).join(", ");
       return {
@@ -253,6 +277,8 @@ export class AdaptiveLearner {
 
   reset(): void {
     this.models.clear();
+    this.decisions.clear();
+    this.lastSampled.clear();
     this.banned.clear();
     this.events.length = 0;
   }

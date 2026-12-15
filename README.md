@@ -51,6 +51,15 @@ npm run build:browser  # dist/showcase.html: one file, no network, both render b
 - Dungeon readiness. Entry stays closed until collision, shaders, and rooms are marked ready.
 - Heightfield movement, a uniform-grid collision query, and snapshot reconciliation under reordered inputs.
 
+## Phase 1 (in progress after 0.5)
+
+- **A real renderer.** `ThreeBackend` (`packages/renderer/src/three.ts`) draws the horizon ladder, resident grass, terrain meshes and the lighting plan with three.js on WebGL 2. WebGPU is available behind the backend selector and falls back to WebGL 2, with the reason shown, if its device fails.
+- **Generation in Web Workers.** `GenerationPool` (`packages/workers`) builds ladder levels and grass cells off the main thread and transfers the buffers. If workers crash or are missing, generation continues on the main thread.
+- **Browser benchmarks.** `npm run bench:browser` drives the showcase in Chromium and writes FPS, P95/P99 frame time, stalls, main-thread streaming and pixel-measured coverage to `benchmarks/browser/`.
+- **Section 14 comparison.** `npm run bench:section14` measures the static baseline, a deterministic controller and the learner. For grass drawing the learner did not beat the deterministic controller, so machine learning is off there.
+
+Results so far come from headless Chromium with software rendering (SwiftShader) on a 4-core cloud VM, not reference hardware.
+
 ## New in 0.5
 
 - **Resident grass** (`packages/vegetation/src/field.ts`). World-anchored cells, nearest-first fill, no queue restarts. Grass is already there when the player stops.

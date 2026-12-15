@@ -87,3 +87,19 @@ test("the gate keeps machine learning only where it is measurably better and nev
   assert.match(gateMachineLearning(costly).reason, /overhead/);
   assert.equal(gateMachineLearning([]).controller, "rule");
 });
+
+test("an unsure learner re-measures a richer strategy whose mean fits instead of avoiding it forever", () => {
+  const l = new AdaptiveLearner({ features: 1, explore: 3, recheckAfter: 4 });
+  // Noisy full-detail samples leave a wide interval even though the mean is well inside budget.
+  const full = [0.2, 0.9, 0.3];
+  full.forEach((ms, i) => l.observe({ workload: "g", strategyId: "grass.full", features: [i / 3], frameMs: ms, qualityOk: true }));
+  for (let i = 0; i < 3; i++) l.observe({ workload: "g", strategyId: "grass.lod", features: [i / 3], frameMs: 0.2, qualityOk: true });
+  const picks: string[] = [];
+  for (let i = 0; i < 12; i++) {
+    const c = l.chooseWithin("g", LADDER, [0.3], 1);
+    picks.push(c.strategyId);
+    l.observe({ workload: "g", strategyId: c.strategyId, features: [0.3], frameMs: c.strategyId === "grass.full" ? 0.4 : 0.2, qualityOk: true });
+  }
+  assert.ok(picks.includes("grass.full"), `full detail was re-checked: ${picks.join(",")}`);
+  assert.equal(picks.at(-1), "grass.full", "consistent samples make the model sure, and full detail stays");
+});
