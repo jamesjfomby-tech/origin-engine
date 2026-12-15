@@ -10,7 +10,8 @@
     "examples/*"
   ],
   "scripts": {
-    "test": "node --experimental-strip-types --test tests/foundation.test.ts tests/standout.test.ts tests/slices.test.ts tests/tiles-option.test.ts",
+    "test": "node --experimental-strip-types --test tests/foundation.test.ts tests/standout.test.ts tests/slices.test.ts tests/tiles-option.test.ts tests/studio-tool.test.ts",
+    "studio": "node --experimental-strip-types tools/developer-studio/main.ts",
     "example": "node --experimental-strip-types examples/hello-world/main.ts"
   },
   "engines": {
