@@ -40,3 +40,5 @@ A slice is verified when this repository contains a working implementation and a
 | 33 | Horizon ladder | Verified. `HorizonLadder` nests clipmap grids, builds the coarsest level first, and swaps a level only when its replacement is complete. At 60 m/s on a two-row-per-frame budget it shows 0 holes in 96,000 checks; a uniform-chunk baseline on the same vertex budget shows holes. |
 | 34 | Adaptive cost prediction | Verified. `AdaptiveLearner` predicts each strategy's cost from scene features with forgetting least squares, explores by uncertainty, detects drift, honours pins, quality bans and the frame limit. On a varying-load benchmark it averages 4.28 ms against 5.09 ms for the best static choice and 5.90 ms for the averaging learner. |
 | 35 | Browser kit and showcase | Verified for build. `npm run build:browser` writes `dist/origin-engine.browser.js` and a single-file `dist/showcase.html` with no bundler. The showcase measures ground coverage from rendered pixels. |
+
+Proposed slices 36–40 (voxel world, worker execution, gameplay foundations, Origin Studio, distribution) and the full list of remaining work are in section 23 of the master specification.

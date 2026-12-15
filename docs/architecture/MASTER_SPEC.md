@@ -74,6 +74,15 @@ Slice	Required capability
 29	OrigOath production integration
 30	Physical hardware and scalability qualification
 31	Open-source publication and community governance
+32	Resident grass (added 0.5)
+33	Horizon ladder: never-blank distance (added 0.5)
+34	Adaptive cost prediction (added 0.5)
+35	Browser kit and reproducible showcase (added 0.5)
+36	Voxel world and voxel level of detail (proposed)
+37	Worker and off-main-thread execution (proposed)
+38	Gameplay foundations: audio, input, UI, save/load, entities (proposed)
+39	Origin Studio editor and control center (proposed)
+40	Package distribution, templates and documentation (proposed)
 
 These 32 slices consolidate the capabilities from our previous designs. Each is mandatory for the complete program, although advanced capabilities should not delay delivery of the foundational rendering fixes.
 
@@ -1182,7 +1191,7 @@ Build beautiful worlds. Learn continuously. Improve collectively.
 
 We should treat this as the master specification for the Origin Engine development program.
 
-All 32 implementation slices are required. No slice should be marked complete without working implementation and supporting evidence.
+All 32 original implementation slices are required. Slices 32–40 (section 23) extend the program; 32–35 are delivered, 36–40 are proposed and become required once approved. No slice should be marked complete without working implementation and supporting evidence.
 
 The immediate priority remains the problems affecting OrigOath today. Continuous terrain, seamless ground materials, distant rendering, dungeon readiness, grass residency and smooth camera movement.
 
@@ -1193,3 +1202,110 @@ The full source audit remains outstanding. No engine extraction, model training,
 Dr. James, the greatest opportunity here is not simply creating another game engine. It is creating an open-source engine that helps developers understand why their games perform poorly and provides qualified mechanisms to improve them.
 
 If we can prove that through OrigOath, publish reproducible results and make the technology accessible to independent developers, we could make a meaningful contribution to the gaming community.
+
+23. Program status at 0.5.0 and path to 1.0
+
+This section records what exists, what was added in 0.5.0, and what remains, measured against the definition of done in section 15. It is the working checklist until 1.0.
+
+23.1 Honest overall position
+
+Slices 01–28 and 31 have working code and automated checks, but most of them run headless: they decide and measure, and do not yet draw or ship. Under section 15 ("no placeholder implementations should be considered complete"), a slice is complete only when it also has production integration, performance baselines on real browsers, failure testing and OrigOath validation. By that standard the engine is a verified decision and measurement core with two production-grade world systems (grass and horizon). It is not yet a complete engine.
+
+23.2 Delivered in 0.5.0
+
+Resident grass (slice 32; packages/vegetation/src/field.ts)
+* Grass lives in world-anchored cells generated from world coordinates only. A rebuild or warp cannot move a blade.
+* Cells fill nearest first, biased toward travel direction, inside a cell count and/or millisecond budget.
+* The fill queue is never restarted by movement; queued work is dropped only when it leaves range plus hysteresis.
+* Density changes keep old cells drawn until replacements exist.
+* Evidence: under a one-cell-per-frame budget, near coverage while walking is 100% against 5.7% for the rebuild-on-move baseline, which needs over 100 frames to fill after stopping.
+* Fixed: VegetationService placement previously depended on the anchor position and reshuffled blades after a warp.
+
+Horizon ladder (slice 33; packages/terrain/src/horizon.ts)
+* Nested clipmap grids with equal vertex counts, each twice as wide as the one inside it.
+* The coarsest level is built synchronously at start and is essential: it is never removed and always rebuilds first.
+* A level that must move is rebuilt into a pending buffer inside a vertex and/or millisecond budget, and swaps only when complete. Nothing is unloaded before its replacement exists. Useful work in progress is never discarded.
+* Evidence: at 60 m/s with a two-row-per-frame budget, 0 holes in 96,000 coverage checks. A uniform-chunk baseline with the same vertex budget and horizon distance leaves holes. In the showcase tour the ladder keeps the ground with about 25,000 resident vertices against about 576,000 for uniform 4 m chunks.
+
+Adaptive cost prediction (slice 34; packages/intelligence/src/adaptive.ts)
+* One forgetting recursive-least-squares model per workload and strategy, predicting frame cost from scene features the game supplies.
+* Lower-confidence-bound choice, so uncertain strategies are re-checked; a minimum sample count per strategy.
+* Drift detection reopens the model and logs an event when measurements stop matching predictions.
+* Quality failures disqualify a strategy for that workload; pins always win; a choice predicted past the frame limit is refused when it is worse than the current one. Deterministic for a given sample sequence; reset() forgets.
+* Evidence: on a varying-load benchmark it averages 4.28 ms against 5.09 ms for the best static choice and 5.90 ms for the averaging LocalLearner.
+
+Security (slice 24 and 28 update; packages/intelligence/src/signing.ts)
+* Ed25519 signatures through WebCrypto for collective policies and hardware profiles. A forged, altered or wrong-key policy or profile is refused.
+* The FNV seal remains only as a corruption checksum and is documented as such.
+
+Streaming resilience (slice 07 update)
+* A world that requests 3D Tiles when the optional package is not installed no longer throws. The heightfield remains the ground and the status explains why.
+
+Browser kit and showcase (slice 35; tools/build-browser, examples/showcase)
+* npm run build:browser produces dist/origin-engine.browser.js (no bundler, no install) and dist/showcase.html.
+* The showcase runs the typical streaming pattern and Origin Engine side by side on one camera path with one shared per-frame budget. Ground coverage is measured from rendered pixels against rays that must hit land; grass fill after a stop is timed; the adaptive learner chooses grass drawing live and can be shown adapting to a simulated slower device.
+
+Test suite: 56 tests, all passing (11 new). Benchmark baselines (RebuildingGrass, ChunkStreamer) are kept for comparison only.
+
+23.3 Remaining work against the original slices
+
+Rendering and graphics (slices 10, 13, 14, 15, 16; section 7 rendering row)
+* A real three.js render backend for WebGL 2, a WebGPU path, and a compatibility profile. Today the renderer records shader stalls and draws only the studio terrain view.
+* Actual shader compilation and warm-up on qualified routes, measured in a browser.
+* Dynamic, cached and baked lighting; cascaded shadows with reduced and simplified alternatives; weather that preserves combat readability.
+* Skinned characters, scheduled and distant animation, crowd rendering against hardware budgets, GPU and pooled particles.
+
+Assets (slice 11; section 9)
+* Working glTF Transform, meshoptimizer and Basis Universal pipeline with LOD generation and compression, replacing the present checks.
+
+Physics and navigation (slice 17)
+* three-mesh-bvh collision and Recast navigation and crowds, with alternative strategies that preserve authoritative movement.
+
+Multiplayer (slice 20; section 14)
+* An authoritative server, interest management, prediction and reconciliation over real sockets, and k6 load tests. Targets: raid 20, world boss 100, capital city 250 visible players, 1,000 concurrent connections per realm, 10,000 distributed.
+
+Intelligence (slices 22–24, 26)
+* Global coordination across services with rollback limits (slice 23).
+* The comparison section 14 requires: the learner against a simple deterministic adaptive controller, keeping machine learning only where it adds value.
+* Measured intelligence overhead below 0.25 ms amortized per frame in a browser.
+* Collective learning service: consented telemetry intake, poisoning and bias defences, offline training, verified and signed policy distribution. Clients keep working with the network off.
+
+Qualification and proof (slices 25, 30; section 14)
+* A Playwright harness on real browsers reporting FPS, P95 and P99 frame times, traversal stalls over 50 ms, coverage and seams on qualified routes.
+* 24-hour stability, 100 consecutive teleports, recovery without committed progression loss.
+* Reference hardware classes (standard desktop, high-end desktop, mobile) and published, reproducible results.
+
+Governance and tracking (sections 9 and 15)
+* An adopt / adapt / reject decision, with reasons and licences, for each of the 20 technologies in section 9.
+* A per-slice tracker of the 16 completion criteria in section 15, kept in docs/SLICE_STATUS.md.
+
+OrigOath (slices 00, 29)
+* Source audit and integration remain outside this repository. OrigOath's production engine stays separate until the 1.0 qualification work is done.
+
+23.4 Proposed additions beyond the original slices
+
+36 Voxel world and voxel level of detail
+OrigOath is a voxel game; the original spec assumes a heightfield. Required: chunked voxel storage, greedy or surface-nets meshing in workers, voxel LOD that applies the horizon-ladder rules (coarse first, swap only when complete), and voxel horizon impostors. Acceptance: no blank distance and no missing near chunks on qualified voxel routes under the streaming budget.
+
+37 Worker and off-main-thread execution
+All generation currently runs on the main thread. Required: terrain, grass and meshing in Web Workers with transferable buffers, a main-thread budget of 1–2 ms for streaming (section 14), and graceful fallback where workers or SharedArrayBuffer are unavailable.
+
+38 Gameplay foundations
+Audio (spatial, pooled), input mapping across keyboard, gamepad and touch, UI layer, save and load with versioned schemas, and an entity system for game logic. Each follows the universal service contract in section 5.
+
+39 Origin Studio editor and control center
+A browser editor with the control center from section 11: live frame metrics, active strategies, learner predictions and events, bottlenecks, coverage overlays, and world editing. Every adaptive decision is explainable from the Studio (section 1).
+
+40 Package distribution, templates and documentation
+Publish compiled JavaScript packages with type declarations to npm (packages currently export TypeScript source), starter templates, tutorials, API reference, and public benchmark pages against plain three.js and Babylon.js.
+
+23.5 Recommended order to 1.0
+
+Phase 1, credibility: real three.js renderer, worker execution (37), the Playwright P95/P99 harness, and the deterministic-controller comparison.
+Phase 2, worlds and characters: voxel world (36), assets (11), characters, animation and crowds (15, 16), physics and navigation (17).
+Phase 3, multiplayer: authoritative server and load qualification (20).
+Phase 4, developer experience: Origin Studio (39), gameplay foundations (38), distribution and docs (40).
+Phase 5, collective intelligence and certification: slices 23, 24 and 30 against section 14 targets on reference hardware.
+
+1.0 is declared when every required slice meets all sixteen criteria in section 15 with published evidence, and the section 14 targets are met on the defined reference hardware.
+
