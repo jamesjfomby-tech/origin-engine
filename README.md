@@ -4,6 +4,8 @@ Open-source autonomous learning game engine.
 
 Founded by Dr. James Fomby. Developed by AIPOSTLE.
 
+**Players never open a graphics menu again.** Origin Engine starts tuned for each device, adapts to the moment, remembers each player and place, and explains its choices (see section 24 of the spec).
+
 Origin Engine measures its own frame, refuses optimizations that break visual completeness or gameplay correctness, and switches only among qualified strategies. It runs with no cloud connection. Collective learning is a later, opt-in slice and is not applied at runtime in this release.
 
 ```ts

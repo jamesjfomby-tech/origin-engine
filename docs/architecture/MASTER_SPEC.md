@@ -83,6 +83,12 @@ Slice	Required capability
 38	Gameplay foundations: audio, input, UI, save/load, entities (proposed)
 39	Origin Studio editor and control center (proposed)
 40	Package distribution, templates and documentation (proposed)
+41	Zero-settings first launch and hidden calibration (proposed)
+42	Perceptual quality objective and unnoticeable changes (proposed)
+43	Moment awareness and game-event readiness (proposed)
+44	Player, device and zone memory with power and thermal awareness (proposed)
+45	One-slider preference learning and plain-language explanations (proposed)
+46	Developer insight reports, regression alerts and certification badge (proposed)
 
 These 32 slices consolidate the capabilities from our previous designs. Each is mandatory for the complete program, although advanced capabilities should not delay delivery of the foundational rendering fixes.
 
@@ -1191,7 +1197,7 @@ Build beautiful worlds. Learn continuously. Improve collectively.
 
 We should treat this as the master specification for the Origin Engine development program.
 
-All 32 original implementation slices are required. Slices 32–40 (section 23) extend the program; 32–35 are delivered, 36–40 are proposed and become required once approved. No slice should be marked complete without working implementation and supporting evidence.
+All 32 original implementation slices are required. Slices 32–46 (sections 23 and 24) extend the program; 32–35 are delivered, 36–46 are proposed and become required once approved. No slice should be marked complete without working implementation and supporting evidence.
 
 The immediate priority remains the problems affecting OrigOath today. Continuous terrain, seamless ground materials, distant rendering, dungeon readiness, grass residency and smooth camera movement.
 
@@ -1302,10 +1308,58 @@ Publish compiled JavaScript packages with type declarations to npm (packages cur
 23.5 Recommended order to 1.0
 
 Phase 1, credibility: real three.js renderer, worker execution (37), the Playwright P95/P99 harness, and the deterministic-controller comparison.
-Phase 2, worlds and characters: voxel world (36), assets (11), characters, animation and crowds (15, 16), physics and navigation (17).
+Phase 2, worlds, characters and the player layer: voxel world (36), assets (11), characters, animation and crowds (15, 16), physics and navigation (17), and the zero-settings core from section 24: first launch (41), perceptual objective (42), moment awareness (43) and player memory (44).
 Phase 3, multiplayer: authoritative server and load qualification (20).
-Phase 4, developer experience: Origin Studio (39), gameplay foundations (38), distribution and docs (40).
+Phase 4, developer experience: Origin Studio (39), gameplay foundations (38), distribution and docs (40), the one-slider preference and explanation panel (45), and developer insight reports (46).
 Phase 5, collective intelligence and certification: slices 23, 24 and 30 against section 14 targets on reference hardware.
 
 1.0 is declared when every required slice meets all sixteen criteria in section 15 with published evidence, and the section 14 targets are met on the defined reference hardware.
+
+24. Zero-settings player experience
+
+Players should never need a graphics settings menu. The engine starts tuned, adapts to the moment, remembers each player, device and place, and explains itself when asked. Everything in this section obeys section 1: visual completeness and gameplay correctness are never traded for speed, every change is measurable, explainable and reversible, and the engine works fully offline.
+
+Product promise: "Players never open a graphics menu again."
+
+24.1 Zero-settings first launch and hidden calibration (slice 41)
+* Before the first frame, the engine identifies a device class from capability signals (GPU tier, cores, memory, screen, touch, power source). It does not fingerprint the individual player.
+* It starts from the best known profile for that class: the player's own saved profile, then a signed collective prior when the player has opted in, then built-in defaults.
+* Calibration runs during loading screens and intros: shader warm-up, a short set of measured probe scenes, and residency of the starting area. Gameplay frames are never used for disruptive probing.
+Acceptance: on reference hardware, the first interactive minute has no frames over 50 ms caused by tuning, and the settled configuration is within 10% of the frame cost the engine reaches after 30 minutes of play.
+
+24.2 Perceptual quality objective and unnoticeable changes (slice 42)
+* The objective weights what players perceive: frame consistency (P95/P99) and input-to-photon latency first, then visual completeness, then detail. Raw average FPS is a secondary signal.
+* Attention weighting: detail is protected on the player character, current targets, enemies, interactive objects and the screen centre. Periphery and distance are reduced first.
+* Change masking: quality changes are applied during fast camera motion, cuts, loading and UI transitions, in small steps, with hysteresis so the same setting cannot oscillate. Visual integrity contracts still apply to every step.
+Acceptance: in blind A/B recordings on qualified routes, observers cannot identify the moment of adaptation more often than chance, and no setting changes direction more than once per configured interval.
+
+24.3 Moment awareness and game-event readiness (slice 43)
+* Games declare moments through the SDK (combat, exploration, crowd, raid, menu, cinematic, travel) or the engine infers them from workload.
+* Each moment has a priority profile: combat favours responsiveness and readability, exploration favours scenery, crowds and raids favour stability, menus save power, cinematics favour fidelity.
+* Game events (boss arena ahead, teleport selected, entering a city, raid start) trigger preparation in advance: residency, shader warm-up and budget reservation before the player arrives, using the readiness gate from slice 09.
+Acceptance: entering a declared heavy area produces no frames over 50 ms from preparation, and combat input latency stays within its budget under raid load.
+
+24.4 Player, device and zone memory with power and thermal awareness (slice 44)
+* Learned profiles are stored per device and per world zone ("this city is heavy on this laptop"), so the engine adjusts before arrival rather than after a drop.
+* Power and thermal state shape the target: on battery the engine prefers efficiency; on a warm phone it holds a sustainable rate (for example 30 FPS steady) rather than reaching 60 and then throttling.
+* Profiles are local by default, signed (signing.ts), versioned and bounded in size. Cross-device sync is opt-in and carries only performance profiles, never personal data. A player can reset learning at any time.
+Acceptance: on a second visit to a measured zone, the frame-time P99 on arrival is no worse than the settled P99 of the first visit; on mobile reference devices a 30-minute session holds its target without thermal collapse.
+
+24.5 One-slider preference learning and plain-language explanations (slice 45)
+* The only player-facing control is optional: a single slider from "smoother" to "prettier". Moving it shifts the objective weights; the engine keeps adapting around the chosen preference and remembers it.
+* A "why did this change?" panel explains recent decisions in plain words from the decision record the engine already keeps (strategy, measurement, prediction, reason).
+* Accessibility choices such as reduced motion, colour, text size and camera comfort are never overridden by adaptation.
+* Developers can still expose advanced settings; when a player sets one, it becomes a pin and the learner respects it.
+Acceptance: every adaptive change in a session is listed with its reason; moving the slider produces a measurable shift in the frame-time versus detail balance within one minute.
+
+24.6 Developer insight reports, regression alerts and certification (slice 46)
+* With player consent, aggregated, anonymised reports show where a game performs worst by device class, zone and moment ("zone X is the worst on mid-range Android").
+* Continuous integration runs the qualification routes and fails a build that regresses P95, P99, stalls or coverage beyond configured limits.
+* An "Origin Certified Smooth" badge is awarded only against published, reproducible measurements on the reference hardware in section 14.
+Acceptance: a deliberately introduced regression is caught by CI before merge; reports contain no personal data and can be reproduced from the published method.
+
+24.7 Privacy and control
+* No adaptive feature requires a network connection or an account.
+* Telemetry, collective priors and profile sync are off until the player opts in, and can be turned off at any time without losing local play quality.
+* Device classes are coarse by design so profiles cannot identify an individual.
 
