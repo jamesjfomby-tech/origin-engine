@@ -1,0 +1,19 @@
+{
+  "name": "origin-engine",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Open-source autonomous learning game engine. Founded by Dr. James Fomby / AIPOSTLE.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "examples/*"
+  ],
+  "scripts": {
+    "test": "node --experimental-strip-types --test tests/foundation.test.ts",
+    "example": "node --experimental-strip-types examples/hello-world/main.ts"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
