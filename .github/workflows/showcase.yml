@@ -1,0 +1,54 @@
+# Tests the engine, builds the browser kit and publishes the showcase to GitHub Pages.
+# Pull requests run the tests and the build only. A merge to main also deploys, so the
+# latest engine is always live at the repository's Pages URL.
+name: Test, build and publish the showcase
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: showcase-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build:browser
+      - name: Assemble the site
+        run: |
+          mkdir -p _site
+          cp dist/showcase.html _site/index.html
+          cp dist/showcase.html _site/showcase.html
+          cp dist/origin-engine.browser.js _site/
+      - uses: actions/upload-pages-artifact@v3
+        if: github.event_name != 'pull_request'
+        with:
+          path: _site
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
