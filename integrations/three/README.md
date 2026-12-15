@@ -1,3 +1,7 @@
-# integrations/three
+# Three.js layout
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+The engine does not import three. This check builds the position, color, and index arrays the browser studio uploads.
+
+```bash
+node --experimental-strip-types integrations/three/main.ts
+```

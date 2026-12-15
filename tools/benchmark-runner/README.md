@@ -1,3 +1,7 @@
-# tools/benchmark-runner
+# Benchmark runner
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Runs every benchmark in `benchmarks/` and fails if any coverage or contract check fails.
+
+```bash
+node --experimental-strip-types tools/benchmark-runner/main.ts
+```

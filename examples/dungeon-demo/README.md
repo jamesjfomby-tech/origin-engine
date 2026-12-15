@@ -1,3 +1,7 @@
-# examples/dungeon-demo
+# Dungeon demo
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Loads Bellcrypt and refuses entry until collision, shaders, and rooms are ready.
+
+```bash
+node --experimental-strip-types examples/dungeon-demo/main.ts
+```

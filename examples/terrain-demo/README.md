@@ -1,3 +1,7 @@
-# examples/terrain-demo
+# Terrain demo
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Prints three height samples from the Canopyrest seed.
+
+```bash
+node --experimental-strip-types examples/terrain-demo/main.ts
+```

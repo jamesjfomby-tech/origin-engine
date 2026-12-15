@@ -1,3 +1,7 @@
-# benchmarks/crowds
+# Crowd benchmark
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Assigns crowd detail. The selected target stays full detail when the budget is tight.
+
+```bash
+node --experimental-strip-types benchmarks/crowds/main.ts
+```

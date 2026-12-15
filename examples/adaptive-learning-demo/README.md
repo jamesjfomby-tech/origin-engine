@@ -1,3 +1,7 @@
-# examples/adaptive-learning-demo
+# Adaptive learning demo
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+A local learner picks the faster accepted strategy. A candidate past the frame limit is refused. Nothing is uploaded.
+
+```bash
+node --experimental-strip-types examples/adaptive-learning-demo/main.ts
+```

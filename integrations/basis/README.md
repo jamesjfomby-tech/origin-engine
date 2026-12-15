@@ -1,3 +1,7 @@
-# integrations/basis
+# Textures
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Accepts raw RGBA8 when the byte length matches. A Basis Universal transcoder is not bundled.
+
+```bash
+node --experimental-strip-types integrations/basis/main.ts
+```

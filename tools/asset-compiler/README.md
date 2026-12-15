@@ -1,3 +1,7 @@
-# tools/asset-compiler
+# Asset compiler
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Compiles a mesh to a smaller LOD and keeps it inside the source bounds.
+
+```bash
+node --experimental-strip-types tools/asset-compiler/main.ts
+```

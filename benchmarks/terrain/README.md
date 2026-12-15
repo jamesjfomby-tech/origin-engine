@@ -1,3 +1,7 @@
-# benchmarks/terrain
+# Terrain benchmark
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Builds tile meshes along a route and checks that height samples stay finite.
+
+```bash
+node --experimental-strip-types benchmarks/terrain/main.ts
+```

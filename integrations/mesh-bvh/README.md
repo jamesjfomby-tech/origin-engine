@@ -1,3 +1,7 @@
-# integrations/mesh-bvh
+# Bounds tree
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Builds a median-split BVH and queries it. This is not the three-mesh-bvh package.
+
+```bash
+node --experimental-strip-types integrations/mesh-bvh/main.ts
+```

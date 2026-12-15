@@ -1,3 +1,7 @@
-# benchmarks/memory
+# Memory benchmark
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Fills a residency cache past its budget. Protected ground stays. Unprotected props can be evicted.
+
+```bash
+node --experimental-strip-types benchmarks/memory/main.ts
+```

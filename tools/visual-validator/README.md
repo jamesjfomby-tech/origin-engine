@@ -1,3 +1,7 @@
-# tools/visual-validator
+# Visual validator
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Audits a coverage route and an image delta. A known hole fails the route.
+
+```bash
+node --experimental-strip-types tools/visual-validator/main.ts
+```

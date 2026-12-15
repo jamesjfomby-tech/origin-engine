@@ -1,3 +1,7 @@
-# examples/vegetation-demo
+# Vegetation demo
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Splits grass into a near cluster and a far impostor.
+
+```bash
+node --experimental-strip-types examples/vegetation-demo/main.ts
+```

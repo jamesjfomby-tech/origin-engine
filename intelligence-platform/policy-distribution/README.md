@@ -1,3 +1,7 @@
-# intelligence-platform/policy-distribution
+# Policy distribution
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Applies a collective policy only with consent and a matching seal. There is no network call.
+
+```bash
+node --experimental-strip-types intelligence-platform/policy-distribution/main.ts
+```

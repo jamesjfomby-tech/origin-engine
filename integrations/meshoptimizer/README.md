@@ -1,3 +1,7 @@
-# integrations/meshoptimizer
+# Mesh LOD
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Produces a smaller index buffer inside the original bounds. The meshoptimizer WebAssembly library is not bundled.
+
+```bash
+node --experimental-strip-types integrations/meshoptimizer/main.ts
+```

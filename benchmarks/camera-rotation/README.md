@@ -1,3 +1,7 @@
-# benchmarks/camera-rotation
+# Camera rotation benchmark
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Turns the traveler in place. The ground under the camera must stay covered.
+
+```bash
+node --experimental-strip-types benchmarks/camera-rotation/main.ts
+```

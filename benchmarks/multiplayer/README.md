@@ -1,3 +1,7 @@
-# benchmarks/multiplayer
+# Multiplayer benchmark
 
-Reserved for a later slice. Nothing in this directory is a completed implementation.
+Checks interest culling and that a committed quest survives disconnect. There is no socket server.
+
+```bash
+node --experimental-strip-types benchmarks/multiplayer/main.ts
+```
