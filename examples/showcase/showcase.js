@@ -5,7 +5,10 @@
 //   backend=webgl2|webgpu   render backend (default: the selector's qualified default)
 //   weather=clear|rain|storm
 //   budget=tight|medium|loose
-//   throttle=1              simulate a slower device for the grass draw
+//   exec=workers|main       where Origin's terrain and grass are generated (default workers)
+//   ctl=adaptive|rule|static which controller chooses how grass is drawn (default: the one
+//                           the section 14 comparison kept, see benchmarks/browser/section14.json)
+//   throttle=1|mid          simulate a slower device for the grass draw (mid: from the Fly phase on)
 //   bench=1                 benchmark mode: starts at once, steps the tour at a fixed 1/60 s
 //                           per frame so every run covers the identical route, records every
 //                           frame and publishes window.__originBench when the tour ends.
@@ -71,6 +74,21 @@ let budget = BUDGETS[budgetKey];
 const GRASS = { cellSize: 12, radius: MOBILE ? 52 : 68, bladesPerCell: MOBILE ? 150 : 240, height: H, density: SURF.density, seed: SURFACE_SPEC.seed };
 const D_CHECK = 1300; // ground must exist out to here on both sides
 
+// ---------- worker pool for Origin's generation ----------
+// Same per-frame build budget either way; only where the work runs changes. If Workers
+// are unavailable or all of them fail, the ladder and the field build on the main thread.
+const POOL = K.GenerationPool.browser(K.source, { size: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2)) });
+let exec = Q.get('exec') === 'main' || !POOL.healthy ? 'main' : 'workers';
+const ladderBuilder = POOL.ladderBuilder(SURFACE_SPEC);
+const grassBuilder = POOL.grassBuilder(SURFACE_SPEC, 12, SURFACE_SPEC.seed, B.tintPalette);
+function applyExec() {
+  if (exec === 'workers' && !POOL.healthy) exec = 'main';
+  if (R) { R.ladder.builder = exec === 'workers' ? ladderBuilder : undefined; R.field.builder = exec === 'workers' ? grassBuilder : undefined; }
+  [...$('execSeg').children].forEach((b) => b.classList.toggle('on', b.dataset.e === exec));
+  $('execSeg').title = POOL.healthy ? `${POOL.workersAlive} worker${POOL.workersAlive > 1 ? 's' : ''}` : 'Workers are unavailable here; generation runs on the main thread.';
+}
+$('execSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; exec = b.dataset.e; applyExec(); };
+
 function makeSide(kind, x, z) {
   const s = { kind, world: B.createWorld(WORLD), calls: 0, groundPct: 1, grassPct: 1, groundBlank: 0, grassBlank: 0, fill: null, streamMs: 0 };
   if (kind === 'origin') {
@@ -117,6 +135,7 @@ const bnote = () => ($('bnote').textContent = `${budget.verts} terrain vertices 
 bnote();
 $('budget').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; budgetKey = b.dataset.k; budget = BUDGETS[budgetKey]; [...$('budget').children].forEach((x) => x.classList.toggle('on', x === b)); bnote(); };
 let throttle = Q.get('throttle') === '1';
+const throttleFromPhase = Q.get('throttle') === 'mid' ? 3 : -1;
 $('throttle').classList.toggle('on', throttle);
 $('throttle').onclick = () => { throttle = !throttle; $('throttle').classList.toggle('on', throttle); };
 $('pause').onclick = () => { tour.paused = !tour.paused; $('pause').textContent = tour.paused ? 'Resume' : 'Pause'; };
@@ -132,13 +151,30 @@ function startPhase() {
   else if (L) { L.fill = null; R.fill = null; }
 }
 
-// ---------- learner: chooses how Origin's grass is drawn ----------
+// ---------- grass drawing control (section 14 comparison) ----------
+// Strategies ordered richest first. The goal for every controller is the same: the most
+// grass detail whose measured cost (grass upkeep + Origin's render CPU time) fits the
+// vegetation budget from the spec's control-center figures (1 ms).
+const GRASS_BUDGET_MS = 1;
 const learner = new K.AdaptiveLearner({ features: 2, limitMs: 16.7 });
 const audit = K.auditRoute([...Array(10).keys()].map((k) => ({ x: k, z: 0, coverage: k < 6 ? 0 : 1 })));
 const STRATS = ['grass.full', 'grass.lod', 'grass.cull-near'];
 const disq = { 'grass.cull-near': audit.ok ? null : audit.defects[0] };
 const allowed = STRATS.filter((s) => !disq[s]);
+const DECISION = K.controllerDecision && K.controllerDecision.grass;
+const CTL = ['adaptive', 'rule', 'static'].includes(Q.get('ctl')) ? Q.get('ctl') : DECISION ? DECISION.controller : 'adaptive';
+const controllers = {
+  adaptive: {
+    name: 'adaptive',
+    observe: (id, ms) => learner.observe({ workload: 'scene', strategyId: id, features: feat, frameMs: ms, qualityOk: true }),
+    choose: () => learner.chooseWithin('scene', allowed, feat, GRASS_BUDGET_MS),
+  },
+  rule: new K.RuleController({ ladder: allowed, budgetMs: GRASS_BUDGET_MS }),
+  static: new K.StaticController('grass.full'),
+};
+const controller = controllers[CTL];
 let current = 'grass.full', lastChoice = { reason: 'Measuring each strategy.' }, win = { ms: 0, n: 0 }, feat = [0, 0];
+$('brain').querySelector('h2').textContent = { adaptive: 'Adaptive learner', rule: 'Deterministic controller', static: 'Static baseline' }[CTL] + ' · grass drawing';
 
 // ---------- pixel-measured ground coverage ----------
 const probe = new K.CoverageProbe(B, { width: 120, maxDistance: D_CHECK });
@@ -162,16 +198,21 @@ function layout() {
 addEventListener('resize', layout);
 
 // ---------- benchmark record ----------
-const rec = { frameMs: [], streamMsL: [], streamMsR: [], learnerMs: [], groundL: [], groundR: [], grassL: [], grassR: [], fillL: [], fillR: [], phase: [], choices: {} };
+const rec = { frameMs: [], streamMsL: [], streamMsR: [], learnerMs: [], groundL: [], groundR: [], grassL: [], grassR: [], fillL: [], fillR: [], phase: [], choices: {}, windows: [], detail: [], genMsR: [], handlerMsR: [], noiseMs: [] };
 let lastFrameAt = 0;
 
 // ---------- main loop ----------
+let pendingHandlerMs = 0, lastHandlerMs = 0, fullBlades = 0, lastVisible = 0, noiseSink = 0;
+function noteHandlerTime() { pendingHandlerMs += POOL.stats.handlerMs - lastHandlerMs; lastHandlerMs = POOL.stats.handlerMs; }
 let clock = 0, last = 0, frame = 0, running = false;
 function renderSide(s, rect) { const st = B.render(s.world, camera, rect); s.calls = st.calls; }
 function step(dt) {
   clock += dt; frame++; B.setWindTime(clock);
   const p = PHASES[tour.i]; tour.t += dt;
-  if (tour.t >= p.dur) { tour.i = (tour.i + 1) % PHASES.length; if (tour.i === 0) tour.laps++; tour.t = 0; startPhase(); }
+  if (tour.t >= p.dur) {
+    tour.i = (tour.i + 1) % PHASES.length; if (tour.i === 0) tour.laps++; tour.t = 0; startPhase();
+    if (tour.i === throttleFromPhase && !throttle) { throttle = true; $('throttle').classList.add('on'); stamp('Device slows down', '#ffb86b'); }
+  }
   const P = PHASES[tour.i];
   tour.speed += (P.speed - tour.speed) * Math.min(1, dt * (P.speed > tour.speed ? 1.2 : 2.5));
   tour.alt += (P.alt - tour.alt) * Math.min(1, dt * (P.alt > tour.alt ? 0.45 : 0.9));
@@ -191,15 +232,33 @@ function step(dt) {
   L.grassView.sync(tour.x, tour.z, GRASS.cellSize);
   L.streamMs = performance.now() - t0;
   t0 = performance.now();
+  noteHandlerTime();
+  POOL.tick();
+  if (exec === 'workers' && !POOL.healthy) applyExec();
   R.ladder.update(tour.x, tour.z, { maxVertices: budget.verts });
   R.field.update(tour.x, tour.z, { maxCells: budget.cells }, vx, vz);
+  const gen = performance.now() - t0;
   R.groundView.sync();
   const g0 = performance.now();
   const visible = R.grassView.sync(tour.x, tour.z, GRASS.cellSize, current === 'grass.lod' ? { radius: 40, keep: 0.3 } : undefined);
-  if (throttle && current === 'grass.full') { const until = performance.now() + visible * 0.00011; while (performance.now() < until) {} }
+  fullBlades = R.grassView.lastFull;
+  // The simulated slower device: extra cost only on the full-density draw.
+  let simulated = 0;
+  if (throttle && current === 'grass.full') { const w0 = performance.now(), until = w0 + visible * 0.00011; while (performance.now() < until) {} simulated = performance.now() - w0; }
   const grassMs = performance.now() - g0;
-  R.streamMs = performance.now() - t0 - (throttle ? grassMs : 0);
-  feat = [visible / 50000, Math.min(1, tour.alt / 150)];
+  // Message handling for finished worker jobs happens between frames; it is main-thread
+  // streaming time too, so it is added in.
+  R.streamMs = performance.now() - t0 - simulated + pendingHandlerMs;
+  if (BENCH) {
+    rec.genMsR.push(+gen.toFixed(2)); rec.handlerMsR.push(+pendingHandlerMs.toFixed(2));
+    // Noise floor: a fixed, tiny piece of work timed the same way. On a busy machine the
+    // OS can pause the thread inside any timed section; this shows how much of a spike is that.
+    // It runs about as long as a typical streaming update, so preemption is as likely to land in it.
+    const n0 = performance.now(); let acc = 0; for (let i = 0; i < 40000; i++) acc += Math.sqrt(i); rec.noiseMs.push(+(performance.now() - n0).toFixed(2)); noiseSink = acc;
+  }
+  pendingHandlerMs = 0;
+
+  lastVisible = visible;
   for (const s of [L, R]) {
     if (s.fill && s.fill.done == null && grassCoverage(s, tour.x, tour.z) >= 0.999) s.fill.done = clock - s.fill.t0;
   }
@@ -222,9 +281,12 @@ function loop(now) {
     if (win.n >= 12) {
       const ms = win.ms / win.n; win = { ms: 0, n: 0 };
       const l0 = performance.now();
-      learner.observe({ workload: 'scene', strategyId: current, features: feat, frameMs: ms, qualityOk: true });
-      lastChoice = learner.choose('scene', allowed, feat, current); current = lastChoice.strategyId;
+      // The learner predicts from the scene features; the rule and static controllers ignore them.
+      feat = [fullBlades / 50000, Math.min(1, tour.alt / 150)];
+      controller.observe(current, ms);
+      lastChoice = controller.choose(); current = lastChoice.strategyId;
       learnMs = performance.now() - l0;
+      if (BENCH) rec.windows.push([allowed.indexOf(current), +ms.toFixed(3), ms > GRASS_BUDGET_MS ? 1 : 0, fullBlades]);
     }
     if (frame % 8 === 0) {
       probe.measure(L.world, camera).then((v) => { L.groundPct = v; if (BENCH) rec.groundL.push(v); });
@@ -246,16 +308,20 @@ function record(now, learnMs) {
   rec.phase.push(tour.i);
   if (tour.alt < 10) { rec.grassL.push(L.grassPct); rec.grassR.push(R.grassPct); }
   rec.choices[current] = (rec.choices[current] || 0) + 1;
+  if (fullBlades > 0) rec.detail.push(+(lastVisible / fullBlades).toFixed(4));
   if (tour.laps >= 1) finish();
 }
 function finish() {
   running = false;
   fillWatch();
   window.__originBench = {
-    version: K.version, backend: B.backend, backendReason: B.reason, budget: budgetKey, throttle, weather,
+    version: K.version, backend: B.backend, backendReason: B.reason, budget: budgetKey, throttle, weather, exec,
+    workers: { mode: exec, size: POOL.size, alive: POOL.workersAlive, stats: { ...POOL.stats }, events: POOL.events.slice(-10),
+      ladderVerticesOffThread: R.ladder.verticesOffThread, ladderVerticesTotal: R.ladder.verticesBuilt, grassCellsOffThread: R.field.generatedOffThread },
     viewport: [W, Hh], userAgent: navigator.userAgent,
     renderer: rendererName(), frames: rec.frameMs.length, simulatedSeconds: clock,
-    rec, learnerEvents: learner.events.slice(-20),
+    controller: CTL, grassBudgetMs: GRASS_BUDGET_MS, throttleMode: Q.get('throttle') || 'off',
+    rec, learnerEvents: learner.events.slice(-20), ruleEvents: controllers.rule.events.slice(-20),
     groundBlankSeconds: { typical: L.groundBlank, origin: R.groundBlank },
     grassBlankSeconds: { typical: L.grassBlank, origin: R.grassBlank },
   };
@@ -288,11 +354,13 @@ function hud() {
   [...$('phases').children].forEach((b, i) => (b.querySelector('i').style.width = (i === tour.i ? (tour.t / P.dur) * 100 : 0) + '%'));
   $('strats').innerHTML = STRATS.map((id) => {
     if (disq[id]) return `<div class="s"><code>${id}</code><span class="chip bad">disqualified</span></div>`;
+    const chip = `<span class="chip ${id === current ? 'win' : ''}">${id === current ? 'chosen' : CTL === 'adaptive' ? learner.predict('scene', id, feat).samples + ' samples' : 'standby'}</span>`;
+    if (CTL !== 'adaptive') return `<div class="s"><code>${id}</code><span>${chip}</span></div>`;
     const p = learner.predict('scene', id, feat);
-    return `<div class="s"><code>${id}</code><span>${p.samples >= 3 ? p.ms.toFixed(2) + ' ms predicted' : 'measuring'} <span class="chip ${id === current ? 'win' : ''}">${id === current ? 'chosen' : p.samples + ' samples'}</span></span></div>`;
+    return `<div class="s"><code>${id}</code><span>${p.samples >= 3 ? p.ms.toFixed(2) + ' ms predicted' : 'measuring'} ${chip}</span></div>`;
   }).join('');
   const ev = learner.events.filter((e) => e.kind === 'drift').slice(-1)[0];
-  $('ev').textContent = (ev ? `Drift on ${ev.strategyId}: ${ev.detail} ` : '') + (disq['grass.cull-near'] ? 'cull-near failed the route audit (' + disq['grass.cull-near'] + '). ' : '') + lastChoice.reason;
+  $('ev').textContent = (ev ? `Drift on ${ev.strategyId}: ${ev.detail} ` : '') + (disq['grass.cull-near'] ? 'cull-near failed the route audit (' + disq['grass.cull-near'] + '). ' : '') + lastChoice.reason + (DECISION && !Q.get('ctl') ? ` (${DECISION.reason})` : '');
 }
 function stamp(text, color) { const s = $('stamp'); s.textContent = text; s.style.color = color; s.style.opacity = 1; clearTimeout(stamp.t); stamp.t = setTimeout(() => (s.style.opacity = 0), 1800); }
 
@@ -302,10 +370,10 @@ function start() {
   $('intro').style.display = 'none';
   tour.x = START.x; tour.z = START.z;
   L = makeSide('typical', START.x, START.z); R = makeSide('origin', START.x, START.z);
-  layout(); L.groundView.sync(); R.groundView.sync(); applyWeather();
+  layout(); L.groundView.sync(); R.groundView.sync(); applyWeather(); applyExec();
   running = true; startPhase();
   // Inspection handle for the benchmark harness and for debugging in devtools.
-  window.__origin = { K, B, L, R, camera, tour, probe };
+  window.__origin = { K, B, L, R, camera, tour, probe, POOL };
 }
 $('start').onclick = start;
 requestAnimationFrame(loop);

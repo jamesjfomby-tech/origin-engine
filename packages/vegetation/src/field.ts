@@ -41,6 +41,21 @@ export interface GrassFieldOptions {
   height: (x: number, z: number) => number;
   /** Return 0 to leave a spot bare (roads, rock, water). Default: always grow. */
   density?: (x: number, z: number) => number;
+  /** Generates cells off the main thread (see packages/workers). Optional. */
+  builder?: GrassBuilder;
+}
+
+/**
+ * Something that generates cells elsewhere (a worker pool). The field still decides which
+ * cells to fill and in what order, spends the same cell budget per frame, and keeps a cell
+ * only if it is still in range and was built at the current density when it arrives. Cells
+ * a builder loses, or every cell once it is unhealthy, go back to the main-thread queue.
+ */
+export interface GrassBuilder {
+  readonly healthy: boolean;
+  request(cx: number, cz: number, bladesPerCell: number, priority?: number): void;
+  collect(): { cx: number; cz: number; bladesPerCell: number; blades: Float32Array; count: number; matrices?: Float32Array; tints?: Float32Array }[];
+  failed(): { cx: number; cz: number }[];
 }
 
 export interface FillBudget {
@@ -52,6 +67,8 @@ export interface FieldStats {
   resident: number;
   wanted: number;
   queued: number;
+  /** Cells handed to a builder and not yet back. */
+  inflight: number;
   generatedThisUpdate: number;
   generatedTotal: number;
   evictedTotal: number;
@@ -143,11 +160,14 @@ export class GrassField {
   readonly cells = new Map<string, GrassCell>();
   private queue: { key: string; cx: number; cz: number }[] = [];
   private queued = new Set<string>();
+  private inflight = new Map<string, { cx: number; cz: number }>();
+  builder?: GrassBuilder;
+  generatedOffThread = 0;
   private generatedTotal = 0;
   private evictedTotal = 0;
   private born = 0;
   private lastStats: FieldStats = {
-    resident: 0, wanted: 0, queued: 0, generatedThisUpdate: 0, generatedTotal: 0, evictedTotal: 0, coverage: 0,
+    resident: 0, wanted: 0, queued: 0, inflight: 0, generatedThisUpdate: 0, generatedTotal: 0, evictedTotal: 0, coverage: 0,
   };
 
   constructor(options: GrassFieldOptions) {
@@ -158,6 +178,7 @@ export class GrassField {
     this.seed = options.seed ?? 1;
     this.height = options.height;
     this.density = options.density ?? (() => 1);
+    this.builder = options.builder;
   }
 
   static key(cx: number, cz: number): string {
@@ -201,8 +222,16 @@ export class GrassField {
     const ax = x + vx * lead;
     const az = z + vz * lead;
     const wanted = this.wantedAround(x, z, this.radius);
+    const offThread = !!this.builder?.healthy;
+    let made = 0;
+    if (this.builder) made += this.integrate(x, z);
+    if (!offThread && this.inflight.size) {
+      // The builder stopped: everything it held goes back to the main-thread queue.
+      for (const [key, c] of this.inflight) this.enqueue(key, c.cx, c.cz);
+      this.inflight.clear();
+    }
     for (const cell of wanted) {
-      if (!this.cells.has(cell.key) && !this.queued.has(cell.key)) {
+      if (!this.cells.has(cell.key) && !this.queued.has(cell.key) && !this.inflight.has(cell.key)) {
         this.queued.add(cell.key);
         this.queue.push({ key: cell.key, cx: cell.cx, cz: cell.cz });
       }
@@ -217,15 +246,21 @@ export class GrassField {
       return keep;
     });
     this.queue.sort((a, b) => dist2(b.cx, b.cz, ax, az) - dist2(a.cx, a.cz, ax, az)); // nearest last → pop()
-    let made = 0;
     const maxCells = budget.maxCells ?? Infinity;
     const maxMs = budget.maxMs ?? Infinity;
-    while (this.queue.length && made < maxCells) {
-      if (made > 0 && now() - start >= maxMs) break;
+    let started = 0;
+    while (this.queue.length && started < maxCells) {
+      if (started > 0 && now() - start >= maxMs) break;
       const next = this.queue.pop()!;
       this.queued.delete(next.key);
-      this.cells.set(next.key, this.generateCell(next.cx, next.cz));
-      made++;
+      if (offThread) {
+        this.inflight.set(next.key, { cx: next.cx, cz: next.cz });
+        this.builder!.request(next.cx, next.cz, this.bladesPerCell, dist2(next.cx, next.cz, ax, az));
+      } else {
+        this.cells.set(next.key, this.generateCell(next.cx, next.cz));
+        made++;
+      }
+      started++;
     }
     for (const [key, cell] of this.cells) {
       if (dist2(cell.cx, cell.cz, x, z) > keepR2) {
@@ -240,12 +275,47 @@ export class GrassField {
       resident: this.cells.size,
       wanted: wanted.length,
       queued: this.queue.length,
+      inflight: this.inflight.size,
       generatedThisUpdate: made,
       generatedTotal: this.generatedTotal,
       evictedTotal: this.evictedTotal,
       coverage: wanted.length ? ready / wanted.length : 1,
     };
     return this.lastStats;
+  }
+
+  private enqueue(key: string, cx: number, cz: number): void {
+    if (this.queued.has(key)) return;
+    this.queued.add(key);
+    this.queue.push({ key, cx, cz });
+  }
+
+  /** Take finished cells from the builder. Returns cells made resident. */
+  private integrate(x: number, z: number): number {
+    const b = this.builder!;
+    const s = this.cellSize;
+    const keepR2 = (this.radius + this.hysteresis) ** 2;
+    let made = 0;
+    const requeue = (cx: number, cz: number) => this.enqueue(GrassField.key(cx, cz), cx, cz);
+    for (const r of b.collect()) {
+      const key = GrassField.key(r.cx, r.cz);
+      if (!this.inflight.delete(key)) continue; // abandoned when the builder failed
+      if (((r.cx + 0.5) * s - x) ** 2 + ((r.cz + 0.5) * s - z) ** 2 > keepR2) continue;
+      if (r.bladesPerCell !== this.bladesPerCell) {
+        requeue(r.cx, r.cz);
+        continue;
+      }
+      const cell: GrassCell = { key, cx: r.cx, cz: r.cz, blades: r.blades, count: r.count, born: ++this.born };
+      if (r.matrices) cell.matrices = r.matrices;
+      if (r.tints) cell.tints = r.tints;
+      this.cells.set(key, cell);
+      this.generatedOffThread++;
+      made++;
+    }
+    for (const f of b.failed()) {
+      if (this.inflight.delete(GrassField.key(f.cx, f.cz))) requeue(f.cx, f.cz);
+    }
+    return made;
   }
 
   /** Fraction of wanted cells within `radius` of (x, z) that are resident. */

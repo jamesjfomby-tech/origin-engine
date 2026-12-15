@@ -43,7 +43,9 @@ test("bench summary counts stalls, streaming over budget and coverage holes", ()
 
 test("bench arguments name the run after its settings", () => {
   const o = parseArgs(["--backend", "webgpu", "--exec", "workers", "--throttle"]);
-  assert.equal(o.label, "webgpu-workers-adaptive-tight-throttle");
+  assert.equal(o.label, "webgpu-workers-adaptive-tight-throttle-on");
+  assert.equal(parseArgs(["--throttle", "mid"]).throttle, "mid");
+  assert.equal(parseArgs([]).throttle, "off");
   assert.deepEqual(o.viewport, [1280, 720]);
   assert.equal(parseArgs(["--label", "x", "--viewport", "800x600"]).viewport[0], 800);
 });

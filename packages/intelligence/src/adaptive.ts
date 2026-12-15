@@ -216,6 +216,41 @@ export class AdaptiveLearner {
     };
   }
 
+  /**
+   * The richest strategy predicted to fit a budget. `ranked` is ordered most detailed first.
+   * A strategy fits when its prediction plus `explore` standard deviations is inside the
+   * budget, so an uncertain model is not trusted with the frame. Strategies with too few
+   * samples are measured first. If nothing fits, the cheapest prediction wins. Quality bans
+   * and pins apply as in choose().
+   */
+  chooseWithin(workload: string, ranked: readonly string[], features: readonly number[], budgetMs: number): Choice {
+    const pinned = this.pins.get(workload);
+    if (pinned) return { strategyId: pinned, predictedMs: this.predict(workload, pinned, features).ms, reason: "Pinned by the caller.", explored: false };
+    const open = ranked.filter((id) => !this.isBanned(workload, id));
+    if (!open.length) throw new Error(`No qualified strategy for ${workload}.`);
+    const fresh = open.filter((id) => this.model(workload, id).n < this.options.minSamples);
+    if (fresh.length) {
+      const id = fresh.sort((a, b) => this.model(workload, a).n - this.model(workload, b).n)[0]!;
+      return { strategyId: id, predictedMs: NaN, reason: `Measuring ${id} (${this.model(workload, id).n}/${this.options.minSamples}).`, explored: true };
+    }
+    const scored = open.map((id) => {
+      const p = this.predict(workload, id, features);
+      return { id, ms: p.ms, upper: p.ms + this.options.explore * p.sd };
+    });
+    const fit = scored.find((s) => s.upper <= budgetMs);
+    if (fit) {
+      const richer = scored.slice(0, scored.indexOf(fit)).map((s) => `${s.id} ${s.ms.toFixed(2)} ms`).join(", ");
+      return {
+        strategyId: fit.id,
+        predictedMs: fit.ms,
+        reason: `${fit.id} predicted ${fit.ms.toFixed(2)} ms, inside ${budgetMs} ms${richer ? `; richer options did not fit (${richer})` : ""}.`,
+        explored: false,
+      };
+    }
+    const cheapest = scored.reduce((a, b) => (b.ms < a.ms ? b : a));
+    return { strategyId: cheapest.id, predictedMs: cheapest.ms, reason: `Nothing fits ${budgetMs} ms; ${cheapest.id} is cheapest at ${cheapest.ms.toFixed(2)} ms.`, explored: false };
+  }
+
   reset(): void {
     this.models.clear();
     this.banned.clear();

@@ -342,6 +342,8 @@ export class GrassView {
   private blade: any;
   private material: any;
   created = 0;
+  /** Blades the last sync would draw at full density (the thinning-independent load). */
+  lastFull = 0;
 
   constructor(b: ThreeBackend, world: ThreeWorld, source: { cells: Map<string, GrassCell> }, blade: any, material: any) {
     this.b = b;
@@ -368,6 +370,7 @@ export class GrassView {
       }
     }
     let visible = 0;
+    let full = 0;
     const r2 = thin ? thin.radius * thin.radius : Infinity;
     for (const [key, c] of cells) {
       if (!c.count) continue;
@@ -389,7 +392,9 @@ export class GrassView {
       const dz = (c.cz + 0.5) * cellSize - pz;
       m.count = dx * dx + dz * dz > r2 ? Math.max(1, (m.userData.full * thin!.keep) | 0) : m.userData.full;
       visible += m.count;
+      full += m.userData.full;
     }
+    this.lastFull = full;
     return visible;
   }
 }

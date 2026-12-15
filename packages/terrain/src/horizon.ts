@@ -26,6 +26,21 @@ export interface LadderOptions {
   baseSpacing?: number;
   height: (x: number, z: number) => number;
   color?: (x: number, y: number, z: number) => [number, number, number];
+  /** Builds whole levels off the main thread (see packages/workers). Optional. */
+  builder?: LadderBuilder;
+}
+
+/**
+ * Something that builds a complete level elsewhere (a worker pool). The ladder keeps every
+ * rule: it asks coarsest first, spends the same vertex budget per frame as the main-thread
+ * path, swaps a level only when its finished grid arrives, and if the builder stops being
+ * healthy or loses a job, the ladder builds that level itself.
+ */
+export interface LadderBuilder {
+  readonly healthy: boolean;
+  request(level: number, cx: number, cz: number, spacing: number, gridCells: number, levels: number): void;
+  collect(): { level: number; cx: number; cz: number; positions: Float32Array; colors: Float32Array; normals: Float32Array }[];
+  failed(): { level: number; cx: number; cz: number }[];
 }
 
 export interface LadderBudget {
@@ -51,6 +66,8 @@ interface Pending {
   cx: number;
   cz: number;
   row: number;
+  /** Handed to the builder; its rows are not filled here. */
+  requested?: boolean;
   positions: Float32Array;
   colors: Float32Array;
   normals: Float32Array;
@@ -128,6 +145,10 @@ export class HorizonLadder {
   private color: (x: number, y: number, z: number) => [number, number, number];
   swaps = 0;
   verticesBuilt = 0;
+  /** Vertices built off the main thread (included in verticesBuilt). */
+  verticesOffThread = 0;
+  builder?: LadderBuilder;
+  private credit = 0;
 
   constructor(x: number, z: number, options: LadderOptions) {
     this.levels = options.levels ?? 6;
@@ -136,6 +157,7 @@ export class HorizonLadder {
     this.baseSpacing = options.baseSpacing ?? 2;
     this.height = options.height;
     this.color = options.color ?? (() => [0.3, 0.5, 0.3]);
+    this.builder = options.builder;
     this.stride = this.gridCells + 1;
     const n = this.gridCells;
     this.indices = new Uint32Array(n * n * 6);
@@ -237,8 +259,10 @@ export class HorizonLadder {
     const order = [...Array(this.levels).keys()]
       .filter((l) => this.pending[l])
       .sort((a, b) => (a === top ? -1 : b === top ? 1 : this.staleness(b, x, z) - this.staleness(a, x, z)));
+    if (this.builder?.healthy) return this.updateOffThread(order, maxV, swapped);
     for (const l of order) {
       const p = this.pending[l]!;
+      p.requested = false; // a builder that died leaves its levels to the main thread
       while (p.row < this.stride) {
         if (spent + this.stride > maxV) return swapped;
         if (spent > 0 && now() - start >= maxMs) return swapped;
@@ -249,6 +273,47 @@ export class HorizonLadder {
       this.pending[l] = null;
       this.swaps++;
       swapped.push(l);
+    }
+    return swapped;
+  }
+
+  /**
+   * Off-thread path: integrate finished levels, hand back lost ones, then request levels in
+   * priority order as the per-frame vertex budget accrues (unspent budget carries over, so
+   * a level larger than one frame's budget is requested once enough has built up). The same
+   * vertex budget as the main-thread path, so coverage is comparable; only where the work
+   * runs differs.
+   */
+  private updateOffThread(order: number[], maxV: number, swapped: number[]): number[] {
+    const b = this.builder!;
+    const levelVerts = this.stride * this.stride;
+    for (const r of b.collect()) {
+      const p = this.pending[r.level];
+      if (!p || !p.requested || p.cx !== r.cx || p.cz !== r.cz) continue;
+      p.positions = r.positions;
+      p.colors = r.colors;
+      p.normals = r.normals;
+      p.row = this.stride;
+      this.displayed[r.level] = this.toLevel(r.level, p, this.displayed[r.level]!.version + 1);
+      this.pending[r.level] = null;
+      this.swaps++;
+      this.verticesBuilt += levelVerts;
+      this.verticesOffThread += levelVerts;
+      swapped.push(r.level);
+    }
+    for (const f of b.failed()) {
+      const p = this.pending[f.level];
+      if (p && p.cx === f.cx && p.cz === f.cz) p.requested = false;
+    }
+    this.credit = Math.min(this.credit + maxV, Math.max(maxV, levelVerts * 2));
+    for (const l of order) {
+      const p = this.pending[l];
+      if (!p || p.requested) continue;
+      if (this.credit < levelVerts) break;
+      if (!b.healthy) break;
+      b.request(l, p.cx, p.cz, this.spacing(l), this.gridCells, this.levels);
+      p.requested = true;
+      this.credit -= levelVerts;
     }
     return swapped;
   }

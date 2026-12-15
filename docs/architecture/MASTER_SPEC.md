@@ -1288,7 +1288,8 @@ OrigOath (slices 00, 29)
 OrigOath is a voxel game; the original spec assumes a heightfield. Required: chunked voxel storage, greedy or surface-nets meshing in workers, voxel LOD that applies the horizon-ladder rules (coarse first, swap only when complete), and voxel horizon impostors. Acceptance: no blank distance and no missing near chunks on qualified voxel routes under the streaming budget.
 
 37 Worker and off-main-thread execution
-All generation currently runs on the main thread. Required: terrain, grass and meshing in Web Workers with transferable buffers, a main-thread budget of 1–2 ms for streaming (section 14), and graceful fallback where workers or SharedArrayBuffer are unavailable.
+Phase 1 status: terrain (horizon ladder) and grass generation run in Web Workers through packages/workers with transferable buffers and a tested main-thread fallback; main-thread streaming in the browser is P95 0.3 ms, P99 0.4–0.5 ms, with 0.2–0.4% of frames over 2 ms (also without workers). Voxel meshing remains, with slice 36.
+Originally: all generation ran on the main thread. Required: terrain, grass and meshing in Web Workers with transferable buffers, a main-thread budget of 1–2 ms for streaming (section 14), and graceful fallback where workers or SharedArrayBuffer are unavailable.
 
 38 Gameplay foundations
 Audio (spatial, pooled), input mapping across keyboard, gamepad and touch, UI layer, save and load with versioned schemas, and an entity system for game logic. Each follows the universal service contract in section 5.

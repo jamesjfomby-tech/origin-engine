@@ -23,10 +23,13 @@ const entries = [
   "packages/webgpu/src/index.ts",
   "packages/renderer/src/three.ts",
   "packages/lighting/src/index.ts",
+  "packages/workers/src/jobs.ts",
+  "packages/workers/src/pool.ts",
   "packages/vegetation/src/field.ts",
   "packages/vegetation/src/baseline.ts",
   "packages/intelligence/src/index.ts",
   "packages/intelligence/src/adaptive.ts",
+  "packages/intelligence/src/controller.ts",
   "packages/intelligence/src/quality.ts",
   "packages/intelligence/src/global.ts",
   "packages/intelligence/src/collective.ts",
@@ -63,14 +66,24 @@ function load(file: string): void {
 for (const entry of entries) load(resolve(root, entry));
 
 const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
+// Section 14: the controller each workload uses is the one the browser comparison kept
+// (benchmarks/browser/section14.json). Without that file, nothing is decided yet.
+const decisionFile = resolve(root, "benchmarks/browser/section14.json");
+const decision = existsSync(decisionFile) ? JSON.parse(readFileSync(decisionFile, "utf8")).decision ?? null : null;
+
+// The kit keeps its own source (kit.source), so a worker pool can start workers from the
+// same code without another file. Loaded inside a Web Worker, it installs the job handler.
 const out = `/*! Origin Engine ${pkg.version} — browser kit. Apache-2.0. Built from packages/ by tools/build-browser. */
-(function () {
+(function originEngineKit() {
 "use strict";
 const __m = {};
 ${order.map((f) => code.get(f)).join("\n")}
 const kit = { version: ${JSON.stringify(pkg.version)} };
 for (const mod of Object.values(__m)) Object.assign(kit, mod);
+kit.source = "(" + originEngineKit.toString() + ")();";
+kit.controllerDecision = ${JSON.stringify(decision)};
 globalThis.OriginEngineKit = kit;
+if (typeof WorkerGlobalScope !== "undefined" && globalThis instanceof WorkerGlobalScope) kit.installWorker(globalThis);
 })();
 `;
 mkdirSync(resolve(root, "dist"), { recursive: true });

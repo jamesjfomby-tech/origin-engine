@@ -31,7 +31,8 @@ export interface BenchOptions {
   backend: string;
   exec: string;
   ctl: string;
-  throttle: boolean;
+  /** off | on (slow device all route) | mid (device slows from the Fly phase on) */
+  throttle: string;
   budget: string;
   viewport: [number, number];
   headed: boolean;
@@ -50,14 +51,14 @@ export function parseArgs(argv: string[]): BenchOptions {
     backend: get("backend", "webgl2"),
     exec: get("exec", "main"),
     ctl: get("ctl", "adaptive"),
-    throttle: argv.includes("--throttle"),
+    throttle: argv.includes("--throttle") ? (argv[argv.indexOf("--throttle") + 1] === "mid" ? "mid" : "on") : "off",
     budget: get("budget", "tight"),
     viewport: [w || 1280, h || 720],
     headed: argv.includes("--headed"),
     raw: argv.includes("--raw"),
     timeoutMs: Number(get("timeout", "900000")),
   };
-  if (!o.label) o.label = [o.backend, o.exec, o.ctl, o.budget, o.throttle ? "throttle" : ""].filter(Boolean).join("-");
+  if (!o.label) o.label = [o.backend, o.exec, o.ctl, o.budget, o.throttle !== "off" ? `throttle-${o.throttle}` : ""].filter(Boolean).join("-");
   return o;
 }
 
@@ -72,6 +73,24 @@ export function describe(values: readonly number[]) {
   const s = [...values].sort((a, b) => a - b);
   const sum = s.reduce((a, b) => a + b, 0);
   return { n: s.length, mean: r3(sum / (s.length || 1)), p50: r3(quantile(s, 0.5)), p95: r3(quantile(s, 0.95)), p99: r3(quantile(s, 0.99)), max: r3(s[s.length - 1] ?? NaN), min: r3(s[0] ?? NaN) };
+}
+
+/** Section 14: how well the grass controller kept detail inside its budget. */
+export function controlSummary(raw: any) {
+  const windows: [number, number, number, number][] = raw.rec.windows ?? [];
+  if (!windows.length) return {};
+  // Only windows with grass on screen say anything about the controller.
+  const active = windows.filter((w) => w[3] > 0);
+  const detail: number[] = raw.rec.detail ?? [];
+  return {
+    budgetMs: raw.grassBudgetMs,
+    throttle: raw.throttleMode,
+    windows: active.length,
+    overrunShare: r3(active.filter((w) => w[2]).length / (active.length || 1)),
+    costMs: describe(active.map((w) => w[1])),
+    detail: r3(detail.reduce((a, b) => a + b, 0) / (detail.length || 1)),
+    switches: windows.reduce((n, w, i) => n + (i && w[0] !== windows[i - 1]![0] ? 1 : 0), 0),
+  };
 }
 
 export function summarize(raw: any) {
@@ -93,6 +112,8 @@ export function summarize(raw: any) {
     mainThreadStreamingMs: {
       typical: { ...describe(rec.streamMsL), framesOver2ms: over(rec.streamMsL, 2) },
       origin: { ...describe(rec.streamMsR), framesOver2ms: over(rec.streamMsR, 2) },
+      originBreakdown: rec.genMsR ? { generation: describe(rec.genMsR), workerMessages: describe(rec.handlerMsR) } : undefined,
+      noiseFloor: rec.noiseMs ? { ...describe(rec.noiseMs), framesOver2ms: over(rec.noiseMs, 2) } : undefined,
     },
     groundCoverage: { typical: coverage(rec.groundL), origin: coverage(rec.groundR) },
     nearGrassCoverage: { typical: describe(rec.grassL), origin: describe(rec.grassR) },
@@ -103,8 +124,7 @@ export function summarize(raw: any) {
       amortizedMsPerFrame: r3(learnSum / (frames.length || 1)),
       decisionMs: describe(rec.learnerMs.filter((v: number) => v > 0)),
       choiceShare: Object.fromEntries(Object.entries(rec.choices as Record<string, number>).map(([k, v]) => [k, r3(v / choiceTotal)])),
-      grassCostMs: rec.grassCostMs ? describe(rec.grassCostMs) : undefined,
-      bladesDrawn: rec.blades ? describe(rec.blades) : undefined,
+      ...controlSummary(raw),
     },
     workers: raw.workers,
   };
@@ -157,7 +177,7 @@ export async function run(o: BenchOptions) {
       if (m.type() === "error") errors.push(m.text().slice(0, 500));
     });
     const q = new URLSearchParams({ bench: "1", backend: o.backend, exec: o.exec, ctl: o.ctl, budget: o.budget });
-    if (o.throttle) q.set("throttle", "1");
+    if (o.throttle !== "off") q.set("throttle", o.throttle === "mid" ? "mid" : "1");
     const started = Date.now();
     await page.goto(`${url}/dist/showcase.html?${q}`);
     await page.waitForFunction(() => (window as any).__originBench, null, { timeout: o.timeoutMs, polling: 1000 });
