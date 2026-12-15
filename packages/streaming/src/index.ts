@@ -63,11 +63,20 @@ export function refineTile(request: StreamRequest): StreamRequest[] {
   }));
 }
 
-export function tilesRuntime(): { bundled: false; reason: string } {
+export function tilesRuntime(): { bundled: true; optional: true; reason: string } {
   return {
-    bundled: false,
-    reason: "NASA 3D Tiles is not bundled. Hierarchical refine keeps the coarse horizon while detail loads.",
+    bundled: true,
+    optional: true,
+    reason:
+      "3d-tiles-renderer is bundled. A world opts in with tilesetUrl. OrigOath does not have to use it. The heightfield stays up when tiles are off or still loading.",
   };
+}
+
+interface TilesHandle {
+  setCamera(camera: unknown): void;
+  setResolutionFromRenderer(camera: unknown, renderer: unknown): void;
+  update(): void;
+  dispose(): void;
 }
 
 export class StreamingService implements EngineService {
@@ -83,12 +92,64 @@ export class StreamingService implements EngineService {
   };
   inflight: string[] = [];
   plan: StreamPlan = { keep: [], cancelled: [] };
+  tilesetUrl: string | null = null;
+  tilesDrawing = false;
+  private tiles: TilesHandle | null = null;
   private aborts = new Map<string, AbortController>();
   pose = { x: 0, z: 0, vx: 0, vz: 0 };
 
   async initialize(): Promise<void> {
     this.health = { status: "healthy" };
     this.refresh();
+  }
+
+  async openTileset(url: string | undefined): Promise<void> {
+    this.closeTiles();
+    this.tilesetUrl = url || null;
+    if (!this.tilesetUrl) return;
+    const mod = await import("3d-tiles-renderer");
+    this.tiles = new mod.TilesRenderer(this.tilesetUrl);
+  }
+
+  attachTilesRenderer(renderer: unknown, camera: unknown): void {
+    if (!this.tiles || !renderer || !camera) return;
+    this.tiles.setCamera(camera);
+    this.tiles.setResolutionFromRenderer(camera, renderer);
+    this.tilesDrawing = true;
+  }
+
+  tilesStatus(): { bundled: true; enabled: boolean; drawing: boolean; url: string | null; reason: string } {
+    if (!this.tilesetUrl) {
+      return {
+        bundled: true,
+        enabled: false,
+        drawing: false,
+        url: null,
+        reason: "tilesetUrl is not set. Heightfield streaming is the ground.",
+      };
+    }
+    if (!this.tilesDrawing) {
+      return {
+        bundled: true,
+        enabled: true,
+        drawing: false,
+        url: this.tilesetUrl,
+        reason: "Tileset is loaded in the bundled renderer and waits for a WebGL camera. The heightfield stays visible.",
+      };
+    }
+    return {
+      bundled: true,
+      enabled: true,
+      drawing: true,
+      url: this.tilesetUrl,
+      reason: "NASA-AMMOS 3D Tiles is drawing this tileset over the heightfield.",
+    };
+  }
+
+  private closeTiles(): void {
+    this.tiles?.dispose();
+    this.tiles = null;
+    this.tilesDrawing = false;
   }
 
   setMotion(x: number, z: number, vx: number, vz: number): void {
@@ -112,6 +173,7 @@ export class StreamingService implements EngineService {
   update(frame: FrameContext): void {
     if (frame.signal.aborted) return;
     this.refresh();
+    if (this.tilesDrawing) this.tiles?.update();
     this.metrics.invocations += 1;
     this.metrics.lastMs = 0.04;
   }
@@ -127,6 +189,7 @@ export class StreamingService implements EngineService {
   async dispose(): Promise<void> {
     for (const controller of this.aborts.values()) controller.abort();
     this.aborts.clear();
+    this.closeTiles();
     this.health = { status: "disposed" };
   }
 }

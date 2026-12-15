@@ -1,4 +1,4 @@
-# Slice status — 0.3.0
+# Slice status — 0.4.0
 
 A slice is verified when this repository contains a working implementation and an automated check. A row that names an external system says so. Those systems are not pretended.
 
@@ -11,7 +11,7 @@ A slice is verified when this repository contains a working implementation and a
 | 04 | Strategy registry | Verified, including the six-stage pipeline. |
 | 05 | Dynamic scheduling | Verified. Essential work is not starved. Streaming and vegetation have hard caps. |
 | 06 | Continuous terrain | Verified. Coverage stays 1. |
-| 07 | Predictive streaming | Verified for prediction, cancellation, and hierarchical refine. NASA 3D Tiles is not bundled. |
+| 07 | Predictive streaming | Verified for prediction, cancellation, and hierarchical refine. `3d-tiles-renderer` is a bundled optional dependency. It draws only when a world sets `tilesetUrl` and a WebGL camera is attached. The heightfield stays up otherwise. No planetary dataset is included. |
 | 08 | Seamless materials | Verified. |
 | 09 | Dungeon readiness | Verified as a gate. |
 | 10 | Vegetation | Verified for deterministic placement, instance packing, wind, and impostors. Node does not issue a GPU draw. |

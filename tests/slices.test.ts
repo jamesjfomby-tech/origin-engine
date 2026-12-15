@@ -37,7 +37,8 @@ test("streaming refines detail without dropping the coarse horizon", () => {
   const children = refineTile(parent);
   assert.equal(children.length, 4);
   assert.ok(children.every((child) => child.level === parent.level + 1));
-  assert.equal(tilesRuntime().bundled, false);
+  assert.equal(tilesRuntime().bundled, true);
+  assert.equal(tilesRuntime().optional, true);
 });
 
 test("vegetation packs an instance buffer, wind, and far impostors", () => {

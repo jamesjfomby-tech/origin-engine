@@ -21,7 +21,7 @@ await engine.loadWorld("./world.json");
 engine.start();
 ```
 
-This repository is version **0.3.0**. Slices 01–28 and 31 have working code and tests in this repo. Slice 07 does not bundle NASA 3D Tiles. Slices 00, 29, and 30 do not claim an OrigOath checkout or a physical device lab. See [docs/SLICE_STATUS.md](docs/SLICE_STATUS.md).
+This repository is version **0.4.0**. Slices 01–28 and 31 have working code and tests in this repo. NASA-AMMOS `3d-tiles-renderer` is bundled and stays off unless a world sets `tilesetUrl`. Slices 00, 29, and 30 do not claim an OrigOath checkout or a physical device lab. See [docs/SLICE_STATUS.md](docs/SLICE_STATUS.md).
 
 ## Requirements
 

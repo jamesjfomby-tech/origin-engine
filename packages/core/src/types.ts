@@ -181,6 +181,8 @@ export interface WorldDefinition {
   seed: number;
   biomes?: string[];
   dungeons?: WorldDungeon[];
+  /** Opt-in OGC 3D Tiles root. Omit it and the heightfield is the only scenery. */
+  tilesetUrl?: string;
 }
 
 export interface EventBusLike {

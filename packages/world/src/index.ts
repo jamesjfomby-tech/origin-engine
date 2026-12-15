@@ -49,6 +49,7 @@ export class WorldService implements EngineService {
       seed: definition.seed,
       biomes: definition.biomes ?? ["forest", "coast", "highland"],
       dungeons: definition.dungeons ?? [],
+      tilesetUrl: definition.tilesetUrl,
     };
     this.gate = {
       id: null,

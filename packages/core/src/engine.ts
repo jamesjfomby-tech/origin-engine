@@ -157,7 +157,16 @@ export class OriginEngine {
     this.materials.seed = definition.seed;
     this.vegetation.seed = definition.seed;
     this.terrain.setStrategy(this.terrain.strategyId);
+    await this.streaming.openTileset(definition.tilesetUrl);
     this.events.emit("world:loaded", definition);
+  }
+
+  tilesOption(): { bundled: true; enabled: boolean; drawing: boolean; url: string | null; reason: string } {
+    return this.streaming.tilesStatus();
+  }
+
+  attachTilesRenderer(renderer: unknown, camera: unknown): void {
+    this.streaming.attachTilesRenderer(renderer, camera);
   }
 
   setPose(pose: TravelerPose): void {
