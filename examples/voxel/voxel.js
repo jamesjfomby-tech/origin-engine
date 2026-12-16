@@ -574,17 +574,24 @@ function dipContext() {
     frame, phase: P.name, phaseT: +tour.t.toFixed(2), clock: Math.round(clock), level: G.level,
     camera: { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1), aboveVoxelSurface: surface === null || surface === undefined ? null : +(p.y - surface).toFixed(2), aboveField: +(p.y - F.height(p.x, p.z)).toFixed(2) },
     turnRate: +(lastTurn || 0).toFixed(2), sinceTeleportMs: tp && tp.arrivedAt !== null ? Math.round(clock - tp.arrivedAt) : null,
-    missingNear: O.vox.stats.missingNear, stale: O.vox.stats.stale, edits: O.vox.edits.length, sinceEditFrames: editSeen.frame === null ? null : frame - editSeen.frame, drive: drive.on, mp: MP.on,
+    missingNear: O.vox.stats.missingNear, stale: O.vox.stats.stale, staleVisible: O.vox.stats.staleVisible, edits: O.vox.edits.length, sinceEditFrames: editSeen.frame === null ? null : frame - editSeen.frame, drive: drive.on, mp: MP.on,
   };
 }
 let lastTurn = 0;
-// Edit-to-render lag: frames from an edit until no origin chunk is drawing a pre-edit mesh.
-const editSeen = { version: 0, frame: null };
+// Edit-to-render lag: frames from an edit until no origin chunk is drawing a pre-edit mesh
+// (visibleFrame), and until no chunk at all is waiting on the edit (frame).
+const editSeen = { version: 0, frame: null, visibleFrame: null };
 function trackEdits() {
-  if (O.vox.editVersion !== editSeen.version) { if (editSeen.frame === null) editSeen.frame = frame; editSeen.version = O.vox.editVersion; }
-  else if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
+  if (O.vox.editVersion !== editSeen.version) {
+    if (editSeen.frame === null) editSeen.frame = frame;
+    if (editSeen.visibleFrame === null) editSeen.visibleFrame = frame;
+    editSeen.version = O.vox.editVersion;
+    return;
+  }
+  if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
+  if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { editLagFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
+const rec = { staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -627,7 +634,7 @@ function loop(now) {
   if (drive.on && !tour.paused) { clock += dt * 1000; turn = driveStep(dt, inp); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: 'grass' }, dt); }
   else if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: PHASES[tour.i].dig ? 'dirt' : 'grass' }, dt); }
   lastTurn = turn;
-  if (BENCH) trackEdits();
+  if (BENCH) { trackEdits(); rec.staleAge.push(O.vox.stats.staleVisibleAge); }
   const y = camera.position.y;
   stream(tour.x, y, tour.z, BUDGET_MS, 6);
   GATE.tick(clock);

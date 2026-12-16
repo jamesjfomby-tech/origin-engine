@@ -78,6 +78,8 @@ export interface VoxelChunk extends ChunkJobSpec {
   buildingVersion: number;
   requested: number; // edit version requested from the builder, or −1
   mainOnly: boolean;
+  /** Edits this chunk does not show yet: [edit version, update count when it landed]. */
+  pendingEdits?: [number, number][];
 }
 
 export interface VoxelStats {
@@ -88,6 +90,10 @@ export interface VoxelStats {
   /** Level-0 chunks near the traveler whose area has no mesh at any level. */
   missingNear: number;
   stale: number;
+  /** Drawn chunks still showing a mesh from before an edit: what the player sees lag behind. */
+  staleVisible: number;
+  /** Updates since the oldest edit a drawn chunk does not show yet (0 when none). */
+  staleVisibleAge: number;
   builtMain: number;
   builtOffThread: number;
   inflight: number;
@@ -115,7 +121,9 @@ export class VoxelWorld {
   readonly chunks = new Map<string, VoxelChunk>();
   edits: VoxelEdit[] = [];
   editVersion = 0;
-  readonly stats: VoxelStats = { desired: 0, ready: 0, visible: 0, uncovered: 0, missingNear: 0, stale: 0, builtMain: 0, builtOffThread: 0, inflight: 0, lastMs: 0 };
+  /** Calls to update(), the clock for edit lag. */
+  updates = 0;
+  readonly stats: VoxelStats = { desired: 0, ready: 0, visible: 0, uncovered: 0, missingNear: 0, stale: 0, staleVisible: 0, staleVisibleAge: 0, builtMain: 0, builtOffThread: 0, inflight: 0, lastMs: 0 };
   private field;
   private columnBounds = new Map<string, [number, number]>();
   private focus: Focus = { id: "traveler", x: 0, y: 0, z: 0 };
@@ -296,6 +304,7 @@ export class VoxelWorld {
       ) {
         c.want = this.editVersion;
         c.building = null;
+        (c.pendingEdits ??= []).push([this.editVersion, this.updates]);
       }
     }
     return this.editVersion;
@@ -313,12 +322,14 @@ export class VoxelWorld {
     c.mesh = mesh;
     c.version = version;
     c.revision++;
+    if (c.pendingEdits) c.pendingEdits = c.pendingEdits.filter((e) => e[0] > version);
   }
 
   /** Advance streaming for a traveler at (x, y, z). Returns chunks whose mesh changed. */
   update(x: number, y: number, z: number, budget: VoxelBudget = { ms: 1.5 }): number {
     const t0 = clock();
     const deadline = t0 + budget.ms;
+    this.updates++;
     this.focus = { id: "traveler", x, y, z };
     const top = this.levels - 1;
 
@@ -402,9 +413,11 @@ export class VoxelWorld {
       }
     }
 
-    // 5. Build: uncovered areas coarse-first, then nearest (weighted by attention), and
-    //    edited chunks near the traveler before far ones.
-    const todo: { c: VoxelChunk; p: number }[] = [];
+    // 5. Build: uncovered areas coarse-first; then drawn chunks still showing a pre-edit
+    //    mesh, nearest first (collision already has the edit, so a player standing in a fresh
+    //    pit would see the old surface from below, which draws nothing); then the rest,
+    //    nearest first, weighted by attention.
+    const todo: { c: VoxelChunk; p: number; edited: boolean }[] = [];
     for (const c of this.chunks.values()) {
       if (!c.desired || (c.mesh && c.version >= c.want)) continue;
       const s = this.chunkSize(c.level);
@@ -417,8 +430,9 @@ export class VoxelWorld {
       // Build order ignores the impostor: voxel chunks with nothing coarser built go first.
       const uncovered = !c.mesh && !this.ancestorHasMesh(c);
       const weight = this.attention ? Math.max(0.05, this.attention(mx, my, mz)) : 1;
-      const p = uncovered ? -1e6 + (top - c.level) * 1e4 + dist : dist / weight + (c.mesh ? 0.5 : 0);
-      todo.push({ c, p });
+      const edited = !!c.mesh && c.visible;
+      const p = uncovered ? -1e6 + (top - c.level) * 1e4 + dist : edited ? -5e5 + dist : dist / weight + (c.mesh ? 0.5 : 0);
+      todo.push({ c, p, edited });
     }
     todo.sort((a, b) => a.p - b.p);
 
@@ -426,8 +440,9 @@ export class VoxelWorld {
     if (offThread) {
       const cap = budget.maxInFlight ?? 6;
       let inflight = this.builder!.inflight;
-      for (const { c, p } of todo) {
-        if (inflight >= cap) break;
+      for (const { c, p, edited } of todo) {
+        // Edited chunks on screen are few and each one is a visible error: they skip the cap.
+        if (inflight >= cap && !edited) continue;
         if (c.mainOnly || c.requested === c.want) continue;
         this.builder!.request(this.job(c), p);
         c.requested = c.want;
@@ -476,8 +491,17 @@ export class VoxelWorld {
         if (spec.level === this.minLevelNear(spec) && this.inRegion(spec.level, this.focus, spec.cx, spec.cz)) missingNear++;
       }
     }
-    for (const c of this.chunks.values()) if (c.visible) visible++;
-    Object.assign(this.stats, { desired: want.size, ready, visible, uncovered, missingNear, stale, inflight: this.builder?.inflight ?? 0, lastMs: clock() - t0 });
+    let staleVisible = 0, staleVisibleAge = 0;
+    for (const c of this.chunks.values()) {
+      if (!c.visible) continue;
+      visible++;
+      if (c.version < c.want) {
+        staleVisible++;
+        const oldest = c.pendingEdits?.[0];
+        if (oldest) staleVisibleAge = Math.max(staleVisibleAge, this.updates - oldest[1]);
+      }
+    }
+    Object.assign(this.stats, { desired: want.size, ready, visible, uncovered, missingNear, stale, staleVisible, staleVisibleAge, inflight: this.builder?.inflight ?? 0, lastMs: clock() - t0 });
     return changed;
   }
 

@@ -369,3 +369,48 @@ test("meshes near stacked digs and a built ball have no inward-facing triangles 
   // emitted both ways, so each half has a triangle that faces out.
   assert.ok(inward <= 2, `${inward} inward-facing triangles`);
 });
+
+// The rebuild gap: collision has an edit at once, but a drawn chunk keeps its pre-edit mesh
+// until rebuilt. A player standing in a fresh pit sees that old surface from below, where it
+// draws nothing (benchmarks: 0.597 ground coverage with 7 drawn chunks still pre-edit, and
+// edits that took up to 226 frames to reach the screen while new terrain was queued ahead).
+test("drawn chunks waiting on an edit are requested first, even past the in-flight cap", () => {
+  const requests: { key: string; level: number; p: number }[] = [];
+  let outstanding: { job: any }[] = [];
+  const builder = {
+    healthy: true,
+    get inflight() { return outstanding.length; },
+    request(job: any, p: number) { requests.push({ key: `${job.level}:${job.cx}:${job.cy}:${job.cz}`, level: job.level, p }); outstanding.push({ job }); },
+    collect() {
+      const done = outstanding.map(({ job }) => ({ ...meshChunk(SPEC, job, job.edits), level: job.level, cx: job.cx, cy: job.cy, cz: job.cz, version: job.version }));
+      outstanding = [];
+      return done as any;
+    },
+    failed: () => [],
+  };
+  const w = new VoxelWorld({ spec: SPEC, levels: 3, radius: 2, builder });
+  const y = F.height(4, 4);
+  for (let i = 0; i < 400; i++) { w.update(4, y + 3, 4, { ms: 0, maxInFlight: 6 }); if (w.stats.ready === w.stats.desired) break; }
+  assert.equal(w.stats.ready, w.stats.desired, "settled");
+  // Move one level-1 chunk over: new fine chunks are wanted, already covered by coarser ones.
+  // Fill the cap with them without finishing any (the builder holds them).
+  const hold = builder.collect;
+  builder.collect = () => [];
+  w.update(40, y + 3, 4, { ms: 0, maxInFlight: 2 });
+  assert.ok(builder.inflight >= 2, "the cap is full of ordinary requests");
+  const before = requests.length;
+  w.edit({ x: 40, y, z: 4, r: 3, op: "remove" });
+  w.update(40, y + 3, 4, { ms: 0, maxInFlight: 2 });
+  const after = requests.slice(before);
+  const drawnStale = [...w.chunks.values()].filter((c) => c.visible && c.mesh && c.version < c.want);
+  assert.ok(drawnStale.length > 0, "the dig touches drawn chunks");
+  for (const c of drawnStale) assert.ok(after.some((r) => r.key === c.key), `drawn edited chunk ${c.key} requested despite the full cap`);
+  const ordinary = requests.slice(0, before).filter((r) => r.p > -1e5);
+  for (const r of after.filter((r) => drawnStale.some((c) => c.key === r.key))) {
+    assert.ok(ordinary.every((o) => r.p < o.p), "edited chunks queue ahead of ordinary chunks");
+    assert.ok(r.p > -1e6 + 3e4, "but behind ground nothing covers yet");
+  }
+  builder.collect = hold;
+  for (let i = 0; i < 50 && w.stats.staleVisible > 0; i++) w.update(40, y + 3, 4, { ms: 0, maxInFlight: 2 });
+  assert.equal(w.stats.staleVisible, 0, "the pit is drawn");
+});
