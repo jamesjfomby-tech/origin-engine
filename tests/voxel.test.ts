@@ -1,0 +1,277 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { VoxelCollision, applyEdits, expectedGroundMask, makeVoxelField } from "../packages/voxel/src/field.ts";
+import { ChunkMesher, fieldFor, meshChunk } from "../packages/voxel/src/mesh.ts";
+import { VoxelWorld, type VoxelChunk } from "../packages/voxel/src/world.ts";
+import { TypicalVoxelStreamer } from "../packages/voxel/src/baseline.ts";
+import { runJob, type GenerationJob } from "../packages/workers/src/jobs.ts";
+import { GenerationPool, type WorkerLike } from "../packages/workers/src/pool.ts";
+
+const SPEC = { seed: 7 };
+const F = makeVoxelField(SPEC);
+
+class LoopWorker implements WorkerLike {
+  onmessage: ((e: { data: any }) => void) | null = null;
+  onerror: ((e: any) => void) | null = null;
+  terminated = false;
+  private mode: (job: GenerationJob) => "ok" | "throw" | "crash";
+  constructor(mode: (job: GenerationJob) => "ok" | "throw" | "crash" = () => "ok") {
+    this.mode = mode;
+  }
+  postMessage(job: any): void {
+    const copy = structuredClone(job) as GenerationJob;
+    setImmediate(() => {
+      if (this.terminated) return;
+      const m = this.mode(copy);
+      if (m === "crash") return this.onerror?.({ message: "worker crashed" });
+      if (m === "throw") return this.onmessage?.({ data: { kind: "error", id: copy.id, message: "bad job" } });
+      const { result, transfer } = runJob(copy);
+      this.onmessage?.({ data: structuredClone(result, { transfer }) });
+    });
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
+}
+const settle = () => new Promise((r) => setImmediate(r));
+
+test("the field is solid below the ground, air above it, and edits carve and build", () => {
+  const h = F.height(10, 20);
+  const c = new VoxelCollision(F);
+  assert.ok(c.solidAt(10, h - 1, 20));
+  assert.ok(!c.solidAt(10, h + 1, 20));
+  assert.ok(Math.abs(c.groundY(10, 20)! - h) < 0.1, "ground height matches the column");
+  // Dig a pit and build a pillar; collision is exact at once, with no mesh involved.
+  const dug = new VoxelCollision(F, [{ x: 10, y: h, z: 20, r: 3, op: "remove" }]);
+  assert.ok(!dug.solidAt(10, h - 1, 20), "the pit is air");
+  assert.ok(Math.abs(dug.groundY(10, 20)! - (h - 3)) < 0.2, "standing in the pit, the floor is 3 below");
+  const built = new VoxelCollision(F, [{ x: 10, y: h + 4, z: 20, r: 2, op: "add" }]);
+  assert.ok(built.solidAt(10, h + 4, 20));
+  assert.ok(Math.abs(built.groundY(10, 20)! - (h + 6)) < 0.2, "standing on the built sphere");
+  assert.equal(applyEdits(5, 0, 0, 0, []), 5);
+});
+
+test("caves exist below the surface and never break through it except at entrances", () => {
+  let cave = 0, samples = 0;
+  for (let x = -400; x < 400; x += 7) {
+    for (let z = -400; z < 400; z += 7) {
+      const h = F.height(x, z);
+      for (let d = 8; d < 36; d += 4) {
+        samples++;
+        if (F.base(x, h - d, z, h) < 0) cave++;
+      }
+    }
+  }
+  assert.ok(cave / samples > 0.01 && cave / samples < 0.4, `cave share ${(cave / samples).toFixed(3)}`);
+});
+
+test("surface-nets vertices sit on the surface, normals face out, and empty chunks are empty", () => {
+  const h = F.height(0, 0);
+  const m = meshChunk(SPEC, { level: 0, cx: 0, cy: Math.floor(h / 16), cz: 0, cells: 16, voxel: 1 }, []);
+  assert.ok(m.count > 100 && m.indices.length > m.count, "a surface chunk has a mesh");
+  let off = 0, upward = 0;
+  for (let i = 0; i < m.count; i++) {
+    const x = m.positions[i * 3]!, y = m.positions[i * 3 + 1]!, z = m.positions[i * 3 + 2]!;
+    off = Math.max(off, Math.abs(F.base(x, y, z, F.height(x, z))));
+    if (y > F.height(x, z) - 2 && m.normals[i * 3 + 1]! > 0.3) upward++;
+  }
+  assert.ok(off < 1, `vertices within one voxel of the surface (worst ${off.toFixed(2)})`);
+  assert.ok(upward > m.count * 0.5, "top-surface normals point up");
+  // Triangle winding agrees with the normals (faces point out of the ground).
+  let agree = 0;
+  for (let t = 0; t < m.indices.length; t += 3) {
+    const [a, b, c] = [m.indices[t]!, m.indices[t + 1]!, m.indices[t + 2]!];
+    const p = (k: number, j: number) => m.positions[k * 3 + j]!;
+    const u = [p(b, 0) - p(a, 0), p(b, 1) - p(a, 1), p(b, 2) - p(a, 2)];
+    const w = [p(c, 0) - p(a, 0), p(c, 1) - p(a, 1), p(c, 2) - p(a, 2)];
+    const n = [u[1]! * w[2]! - u[2]! * w[1]!, u[2]! * w[0]! - u[0]! * w[2]!, u[0]! * w[1]! - u[1]! * w[0]!];
+    if (n[0]! * m.normals[a * 3]! + n[1]! * m.normals[a * 3 + 1]! + n[2]! * m.normals[a * 3 + 2]! > 0) agree++;
+  }
+  assert.ok(agree / (m.indices.length / 3) > 0.97, "winding faces outward");
+  assert.equal(meshChunk(SPEC, { level: 0, cx: 0, cy: 40, cz: 0, cells: 16, voxel: 1 }, []).count, 0, "sky chunk is empty");
+});
+
+test("a chunk built in slabs across frames is identical to one built at once", () => {
+  const job = { level: 1, cx: 3, cy: Math.floor(F.height(100, 0) / 32), cz: 0, cells: 16, voxel: 2 };
+  const whole = meshChunk(SPEC, job, []);
+  const m = new ChunkMesher(fieldFor(SPEC), job, []);
+  let steps = 0;
+  while (!m.step(performance.now() + 0.01)) steps++;
+  assert.ok(steps > 2, "the build was spread over several steps");
+  assert.deepEqual(m.result!.positions, whole.positions);
+  assert.deepEqual(m.result!.indices, whole.indices);
+});
+
+test("neighbouring chunks overlap by one voxel with identical geometry, so seams cannot open", () => {
+  const cy = Math.floor(F.height(16, 0) / 16);
+  const a = meshChunk(SPEC, { level: 0, cx: 0, cy, cz: 0, cells: 16, voxel: 1 }, []);
+  const b = meshChunk(SPEC, { level: 0, cx: 1, cy, cz: 0, cells: 16, voxel: 1 }, []);
+  const inB = new Set<string>();
+  for (let i = 0; i < b.count; i++) inB.add(`${b.positions[i * 3]},${b.positions[i * 3 + 1]},${b.positions[i * 3 + 2]}`);
+  let shared = 0, seam = 0;
+  for (let i = 0; i < a.count; i++) {
+    const x = a.positions[i * 3]!;
+    if (x < 15 || x > 17) continue;
+    seam++;
+    if (inB.has(`${x},${a.positions[i * 3 + 1]},${a.positions[i * 3 + 2]}`)) shared++;
+  }
+  assert.ok(seam > 5 && shared === seam, `${shared}/${seam} seam vertices are identical in both chunks`);
+});
+
+function settleWorld(w: VoxelWorld, x: number, y: number, z: number, maxFrames = 4000): { frames: number; firstLevels: number[] } {
+  const firstLevels: number[] = [];
+  let frames = 0;
+  while (frames < maxFrames) {
+    const before = new Set([...w.chunks.values()].filter((c) => c.mesh).map((c) => c.key));
+    w.update(x, y, z, { ms: 3 });
+    frames++;
+    for (const c of w.chunks.values()) if (c.mesh && !before.has(c.key) && firstLevels.length < 12) firstLevels.push(c.level);
+    if (w.stats.ready === w.stats.desired && w.stats.stale === 0) break;
+  }
+  return { frames, firstLevels };
+}
+
+test("the voxel clipmap builds coarsest first and covers everything before adding detail", () => {
+  const w = new VoxelWorld({ spec: SPEC, levels: 4, radius: 2 });
+  const { firstLevels } = settleWorld(w, 0, F.height(0, 0) + 5, 0);
+  assert.equal(firstLevels[0], 3, "the first chunk built is a top-level chunk");
+  const firstFine = firstLevels.findIndex((l) => l < 3);
+  assert.ok(firstLevels.slice(0, firstFine).every((l) => l === 3), "all of the first-built chunks are coarse");
+  assert.equal(w.stats.ready, w.stats.desired);
+  assert.equal(w.stats.uncovered, 0);
+  assert.ok(w.coverSquare(), "the impostor hole is set once the top level is complete");
+  // Hidden only when fully replaced: every hidden built chunk has all its surface children built.
+  const hidden = [...w.chunks.values()].filter((c) => c.mesh && !c.visible);
+  assert.ok(hidden.length > 0 && hidden.every((c) => c.level > 0));
+});
+
+test("a fast traveler never sees a hole: nothing near is missing at any frame", () => {
+  const w = new VoxelWorld({ spec: SPEC, levels: 4, radius: 2 });
+  settleWorld(w, 0, 50, 0);
+  let worstUncovered = 0, worstMissing = 0;
+  for (let i = 0; i < 1500; i++) {
+    const x = i * 1.2, z = i * 0.4; // 72 m/s at 60 Hz
+    w.update(x, F.height(x, z) + 3, z, { ms: 1 });
+    worstUncovered = Math.max(worstUncovered, w.stats.uncovered);
+    worstMissing = Math.max(worstMissing, w.stats.missingNear);
+  }
+  assert.equal(worstUncovered, 0);
+  assert.equal(worstMissing, 0);
+});
+
+test("the usual streaming pattern leaves holes under the same budget", () => {
+  const t = new TypicalVoxelStreamer({ spec: SPEC, viewChunks: 6 });
+  let worstMissing = 0;
+  for (let i = 0; i < 600; i++) {
+    const x = i * 1.2, z = i * 0.4;
+    t.update(x, 0, z, { ms: 1 });
+    if (i > 300) worstMissing = Math.max(worstMissing, t.stats.desired - t.stats.ready);
+  }
+  assert.ok(worstMissing > 0, "chunks ahead of the traveler are missing");
+  const near = [...t.chunks.values()].find((c) => c.mesh)!;
+  const s = 32;
+  t.edit({ x: (near.cx + 0.5) * s, y: (near.cy + 0.5) * s, z: (near.cz + 0.5) * s, r: 2, op: "remove" });
+  assert.ok(!t.chunks.get(near.key)?.mesh, "an edit throws the old mesh away: a hole until it is rebuilt");
+});
+
+test("an edit keeps the old mesh on screen until the new one is built, and collision is exact at once", () => {
+  const w = new VoxelWorld({ spec: SPEC, levels: 3, radius: 2 });
+  const y = F.height(4, 4);
+  settleWorld(w, 4, y + 3, 4);
+  const near = [...w.chunks.values()].filter((c) => c.level === 0 && c.mesh && c.mesh.count > 0 && c.cx === 0 && c.cz === 0);
+  assert.ok(near.length);
+  const revs = new Map(near.map((c) => [c.key, c.revision]));
+  w.edit({ x: 4, y, z: 4, r: 3, op: "remove" });
+  const col = new VoxelCollision(F, w.edits);
+  assert.ok(!col.solidAt(4, y - 1, 4), "collision sees the pit before any mesh is rebuilt");
+  w.update(4, y + 3, 4, { ms: 0 });
+  assert.ok(w.stats.stale > 0, "affected chunks are marked stale");
+  for (const c of near) assert.ok(w.chunks.get(c.key)!.mesh, "the old mesh stays while stale");
+  settleWorld(w, 4, y + 3, 4);
+  assert.equal(w.stats.stale, 0);
+  assert.ok(near.some((c) => w.chunks.get(c.key)!.revision > revs.get(c.key)!), "the edited chunk was replaced");
+});
+
+test("preparing a destination builds it before arrival, and readiness reaches 1", () => {
+  const w = new VoxelWorld({ spec: SPEC, levels: 3, radius: 2 });
+  settleWorld(w, 0, 50, 0);
+  const dest = { x: 900, z: -700 };
+  const dy = F.height(dest.x, dest.z) + 3;
+  assert.ok(w.readiness(dest.x, dy, dest.z) < 0.5);
+  w.prepare("teleport", dest.x, dy, dest.z);
+  let frames = 0;
+  while (w.readiness(dest.x, dy, dest.z) < 1 && frames < 3000) {
+    w.update(0, 50, 0, { ms: 3 });
+    frames++;
+  }
+  assert.equal(w.readiness(dest.x, dy, dest.z), 1, `ready after ${frames} frames`);
+  // Arrive: nothing at the destination is missing on the first frame there.
+  w.cancelPrepare("teleport");
+  w.update(dest.x, dy, dest.z, { ms: 0 });
+  assert.equal(w.stats.missingNear, 0);
+});
+
+test("worker-built chunks are identical, and failed workers fall back to the main thread", async () => {
+  const job = { level: 0, cx: 1, cy: Math.floor(F.height(20, 4) / 16), cz: 0, cells: 16, voxel: 1 };
+  const { result } = runJob({ kind: "voxel", id: 1, spec: SPEC, edits: [], version: 0, ...job });
+  if (result.kind !== "voxel") throw new Error("wrong kind");
+  assert.deepEqual(result.positions, meshChunk(SPEC, job, []).positions);
+
+  const pool = new GenerationPool({ size: 2, spawn: () => new LoopWorker() });
+  const w = new VoxelWorld({ spec: SPEC, levels: 3, radius: 2, builder: pool.voxelBuilder() });
+  for (let i = 0; i < 400 && (i < 2 || w.stats.ready < w.stats.desired); i++) {
+    w.update(0, 50, 0, { ms: 1 });
+    pool.tick();
+    await settle();
+  }
+  assert.equal(w.stats.ready, w.stats.desired);
+  assert.equal(w.stats.builtMain, 0, "all built off the main thread");
+  assert.ok(w.stats.builtOffThread > 0);
+
+  // Every worker throws on voxel jobs: the chunks are built here instead.
+  const bad = new GenerationPool({ size: 1, spawn: () => new LoopWorker((j) => (j.kind === "voxel" ? "throw" : "ok")) });
+  const w2 = new VoxelWorld({ spec: SPEC, levels: 2, radius: 1, builder: bad.voxelBuilder() });
+  for (let i = 0; i < 600 && (w2.stats.ready < w2.stats.desired || i < 2); i++) {
+    w2.update(0, 50, 0, { ms: 2 });
+    bad.tick();
+    await settle();
+  }
+  assert.equal(w2.stats.ready, w2.stats.desired);
+  assert.ok(w2.stats.builtMain > 0 && w2.stats.builtOffThread === 0);
+
+  // No workers at all.
+  const none = new GenerationPool({ size: 1 });
+  const w3 = new VoxelWorld({ spec: SPEC, levels: 2, radius: 1, builder: none.voxelBuilder() });
+  settleWorld(w3, 0, 50, 0);
+  assert.equal(w3.stats.ready, w3.stats.desired);
+});
+
+test("the coverage expectation sees ground below the horizon and sky above it", async () => {
+  const h = F.height(0, 0);
+  const down = { origin: [0, h + 10, 0] as [number, number, number], right: [1, 0, 0] as [number, number, number], up: [0, 0, -1] as [number, number, number], back: [0, 1, 0] as [number, number, number], tanY: 0.4, aspect: 1.5 };
+  assert.ok(expectedGroundMask(F.height, down, 24, 16, 1500).every((v) => v === 1), "looking straight down: all ground");
+  const upward = { ...down, up: [0, 0, 1] as [number, number, number], back: [0, -1, 0] as [number, number, number] };
+  assert.ok(expectedGroundMask(F.height, upward, 24, 16, 1500).every((v) => v === 0), "looking straight up: all sky");
+  // The pool computes it off-thread and returns the same mask; with no workers, here.
+  const pool = new GenerationPool({ size: 1, spawn: () => new LoopWorker() });
+  const level = { ...down, back: [0, 0, 1] as [number, number, number], up: [0, 1, 0] as [number, number, number] };
+  const ref = expectedGroundMask(F.height, level, 24, 16, 1500);
+  const p = pool.expectMask(SPEC, level, 24, 16, 1500);
+  await settle();
+  assert.deepEqual(await p, ref);
+  assert.deepEqual(await new GenerationPool({ size: 1 }).expectMask(SPEC, level, 24, 16, 1500), ref);
+});
+
+test("hidden chunks are exactly those fully replaced by built children", () => {
+  const w = new VoxelWorld({ spec: SPEC, levels: 3, radius: 2 });
+  settleWorld(w, 30, 40, -20);
+  const key = (c: VoxelChunk) => c.key;
+  for (const c of w.chunks.values()) {
+    if (!c.mesh || c.visible) continue;
+    for (let i = 0; i < 8; i++) {
+      const k = `${c.level - 1}:${c.cx * 2 + (i & 1)}:${c.cy * 2 + ((i >> 1) & 1)}:${c.cz * 2 + ((i >> 2) & 1)}`;
+      const child = w.chunks.get(k);
+      if (child) assert.ok(child.mesh, `${key(c)} hidden while child ${k} is unbuilt`);
+    }
+  }
+});

@@ -266,8 +266,45 @@ export class ThreeBackend {
     return { calls: info.drawCalls ?? info.calls ?? 0, triangles: info.triangles ?? 0 };
   }
 
-  ladderView(world: ThreeWorld, ladder: { indices: Uint32Array; displayed: { positions: Float32Array; colors: Float32Array; normals: Float32Array; version: number }[] }): LadderView {
-    return new LadderView(this, world, ladder);
+  ladderView(world: ThreeWorld, ladder: { indices: Uint32Array; displayed: { positions: Float32Array; colors: Float32Array; normals: Float32Array; version: number }[] }, material?: any): LadderView {
+    return new LadderView(this, world, ladder, material);
+  }
+
+  /** Draws a VoxelWorld's (or a baseline streamer's) chunk meshes. */
+  voxelView(world: ThreeWorld, source: { chunks: Map<string, VoxelChunkLike> }): VoxelView {
+    return new VoxelView(this, world, source);
+  }
+
+  /**
+   * Ground material with a square hole: nothing inside [x0, z0, x1, z1] is drawn. The voxel
+   * horizon impostor uses it so it is drawn only beyond the voxel levels. null: no hole.
+   */
+  holedGroundMaterial(): { material: any; setHole(square: [number, number, number, number] | null): void } {
+    const T = this.THREE;
+    const material = this.groundMaterial();
+    const planes = [new T.Plane(new T.Vector3(-1, 0, 0), 0), new T.Plane(new T.Vector3(1, 0, 0), 0), new T.Plane(new T.Vector3(0, 0, -1), 0), new T.Plane(new T.Vector3(0, 0, 1), 0)];
+    material.clipIntersection = true;
+    if ("localClippingEnabled" in this.renderer) this.renderer.localClippingEnabled = true;
+    let last = "";
+    return {
+      material,
+      setHole: (sq) => {
+        const key = sq ? sq.join(",") : "";
+        if (key === last) return;
+        last = key;
+        if (!sq) {
+          material.clippingPlanes = null;
+        } else {
+          // A plane keeps points where n·p + c ≥ 0; with clipIntersection only points cut by all four are dropped.
+          planes[0]!.constant = sq[0];
+          planes[1]!.constant = -sq[2];
+          planes[2]!.constant = sq[1];
+          planes[3]!.constant = -sq[3];
+          material.clippingPlanes = planes;
+        }
+        material.needsUpdate = true;
+      },
+    };
   }
 
   grassView(world: ThreeWorld, source: { cells: Map<string, GrassCell> }): GrassView {
@@ -296,11 +333,10 @@ export class LadderView {
   uploads = 0;
   private ladder: ConstructorParameters<typeof LadderView>[2];
 
-  constructor(b: ThreeBackend, world: ThreeWorld, ladder: { indices: Uint32Array; displayed: { positions: Float32Array; colors: Float32Array; normals: Float32Array; version: number }[] }) {
+  constructor(b: ThreeBackend, world: ThreeWorld, ladder: { indices: Uint32Array; displayed: { positions: Float32Array; colors: Float32Array; normals: Float32Array; version: number }[] }, material = b.groundMaterial()) {
     const T = b.THREE;
     this.ladder = ladder;
     const index = new T.BufferAttribute(ladder.indices, 1);
-    const material = b.groundMaterial();
     this.meshes = ladder.displayed.map((d) => {
       const g = new T.BufferGeometry();
       g.setIndex(index);
@@ -483,25 +519,120 @@ export class ChunkView {
  * fog or grass, into a small target. A pixel whose view ray must hit land (it meets a plane
  * below the lowest terrain within maxDistance) but reads black is a hole.
  */
+export interface VoxelChunkLike {
+  key: string;
+  mesh: { positions: Float32Array; normals: Float32Array; colors: Float32Array; indices: Uint32Array; count: number } | null;
+  revision: number;
+  visible: boolean;
+}
+
+/**
+ * One three.js mesh per chunk. A chunk's mesh object is replaced only when the source has a
+ * complete new mesh (its revision changed), and removed only when the source drops the
+ * chunk, so the view never shows less than the source decided to draw.
+ */
+export class VoxelView {
+  readonly group: any;
+  private b: ThreeBackend;
+  private source: { chunks: Map<string, VoxelChunkLike> };
+  private meshes = new Map<string, any>();
+  private material: any;
+  uploads = 0;
+
+  constructor(b: ThreeBackend, world: ThreeWorld, source: { chunks: Map<string, VoxelChunkLike> }) {
+    this.b = b;
+    this.source = source;
+    this.material = b.groundMaterial();
+    this.group = new b.THREE.Group();
+    world.ground.add(this.group);
+  }
+
+  /** Returns chunk meshes uploaded this call. */
+  sync(): number {
+    const T = this.b.THREE;
+    let n = 0;
+    for (const [k, m] of this.meshes) {
+      const c = this.source.chunks.get(k);
+      if (!c || !c.mesh || !c.mesh.count) {
+        this.group.remove(m);
+        m.geometry.dispose();
+        this.meshes.delete(k);
+      }
+    }
+    for (const c of this.source.chunks.values()) {
+      if (!c.mesh || !c.mesh.count) continue;
+      let m = this.meshes.get(c.key);
+      if (!m || m.userData.revision !== c.revision) {
+        const g = new T.BufferGeometry();
+        g.setAttribute("position", new T.BufferAttribute(c.mesh.positions, 3));
+        g.setAttribute("normal", new T.BufferAttribute(c.mesh.normals, 3));
+        g.setAttribute("color", new T.BufferAttribute(c.mesh.colors, 3));
+        g.setIndex(new T.BufferAttribute(c.mesh.indices, 1));
+        g.computeBoundingSphere();
+        if (m) {
+          m.geometry.dispose();
+          m.geometry = g;
+        } else {
+          m = new T.Mesh(g, this.material);
+          this.group.add(m);
+          this.meshes.set(c.key, m);
+        }
+        m.userData.revision = c.revision;
+        n++;
+      }
+      m.visible = c.visible;
+    }
+    this.uploads += n;
+    return n;
+  }
+
+  get count(): number {
+    return this.meshes.size;
+  }
+}
+
 export class CoverageProbe {
   private b: ThreeBackend;
   private target: any = null;
   private width: number;
   private height = 0;
   private expect: number[] = [];
-  private white: any;
   private black: any;
   readonly planeY: number;
   readonly maxDistance: number;
   last = 1;
 
-  constructor(b: ThreeBackend, options: { width?: number; planeY?: number; maxDistance: number }) {
+  /** Optional exact expectation: does a ray from the camera hit ground within maxDistance? */
+  hits?: (ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, maxDistance: number) => boolean;
+  /**
+   * Optional expectation computed elsewhere (a worker): resolves to a width × height mask,
+   * row 0 at the bottom, 1 where the pixel must show ground. The mask is drawn meanwhile.
+   */
+  expectAsync?: (camera: { origin: [number, number, number]; right: [number, number, number]; up: [number, number, number]; back: [number, number, number]; tanY: number; aspect: number }, width: number, rows: number, maxDistance: number) => Promise<ArrayLike<number>>;
+
+  constructor(b: ThreeBackend, options: { width?: number; planeY?: number; maxDistance: number; hits?: CoverageProbe["hits"]; expectAsync?: CoverageProbe["expectAsync"] }) {
     this.b = b;
+    this.hits = options.hits;
+    this.expectAsync = options.expectAsync;
     this.width = options.width ?? 120;
     this.planeY = options.planeY ?? -60;
     this.maxDistance = options.maxDistance;
-    this.white = new b.THREE.MeshBasicMaterial({ color: 0xffffff });
     this.black = new b.THREE.Color(0x000000);
+  }
+
+  private whites = new Map<any, any>();
+  private whiteFor(material: any): any {
+    let w = this.whites.get(material);
+    if (!w) {
+      w = new this.b.THREE.MeshBasicMaterial({ color: 0xffffff });
+      this.whites.set(material, w);
+    }
+    if (w.clippingPlanes !== material.clippingPlanes || w.clipIntersection !== material.clipIntersection) {
+      w.clippingPlanes = material.clippingPlanes;
+      w.clipIntersection = material.clipIntersection;
+      w.needsUpdate = true;
+    }
+    return w;
   }
 
   resize(aspect: number): void {
@@ -519,6 +650,11 @@ export class CoverageProbe {
     for (let j = 0; j < this.height; j++) {
       for (let i = 0; i < this.width; i++) {
         v.set(((i + 0.5) / this.width) * 2 - 1, ((j + 0.5) / this.height) * 2 - 1, 0.5).unproject(camera).sub(camera.position).normalize();
+        if (this.hits) {
+          const p = camera.position;
+          if (this.hits(p.x, p.y, p.z, v.x, v.y, v.z, this.maxDistance)) this.expect.push(j * this.width + i);
+          continue;
+        }
         if (v.y >= 0) continue;
         const t = (camera.position.y - this.planeY) / -v.y;
         if (t * Math.hypot(v.x, v.z) <= this.maxDistance) this.expect.push(j * this.width + i);
@@ -529,8 +665,27 @@ export class CoverageProbe {
   /** Coverage in [0, 1]. Resolves at once on WebGL 2; WebGPU reads back asynchronously. */
   async measure(world: ThreeWorld, camera: any): Promise<number> {
     if (!this.target) this.resize(camera.aspect);
-    this.computeExpect(camera);
-    if (!this.expect.length) return (this.last = 1);
+    let expectation: Promise<ArrayLike<number>> | null = null;
+    if (this.expectAsync) {
+      camera.updateMatrixWorld();
+      const e = camera.matrixWorld.elements;
+      const axis = (k: number): [number, number, number] => {
+        const l = Math.hypot(e[k], e[k + 1], e[k + 2]);
+        return [e[k] / l, e[k + 1] / l, e[k + 2] / l];
+      };
+      const cam = {
+        origin: [camera.position.x, camera.position.y, camera.position.z] as [number, number, number],
+        right: axis(0),
+        up: axis(4),
+        back: axis(8),
+        tanY: Math.tan((camera.fov * Math.PI) / 360),
+        aspect: camera.aspect,
+      };
+      expectation = this.expectAsync(cam, this.width, this.height, this.maxDistance);
+    } else {
+      this.computeExpect(camera);
+      if (!this.expect.length) return (this.last = 1);
+    }
     const r = this.b.renderer;
     const scene = world.scene;
     const saved = { bg: scene.background, fog: scene.fog, sky: world.sky?.visible, grass: world.grass.visible };
@@ -538,7 +693,14 @@ export class CoverageProbe {
     scene.fog = null;
     if (world.sky) world.sky.visible = false;
     world.grass.visible = false;
-    scene.overrideMaterial = this.white;
+    // Every ground mesh is drawn plain white, keeping its own clipping (the voxel impostor
+    // has a hole), so the mask shows exactly what the frame shows.
+    const swapped: [any, any][] = [];
+    world.ground.traverse((o: any) => {
+      if (!o.isMesh) return;
+      swapped.push([o, o.material]);
+      o.material = this.whiteFor(o.material);
+    });
     r.setScissorTest(false);
     r.setRenderTarget(this.target);
     r.setViewport(0, 0, this.width, this.height);
@@ -560,9 +722,15 @@ export class CoverageProbe {
     scene.fog = saved.fog;
     if (world.sky) world.sky.visible = saved.sky;
     world.grass.visible = saved.grass;
-    scene.overrideMaterial = null;
+    for (const [o, m] of swapped) o.material = m;
     if (pending) pixels = await pending;
-    const expect = this.expect.slice();
+    let expect = this.expect.slice();
+    if (expectation) {
+      const mask = await expectation;
+      expect = [];
+      for (let k = 0; k < mask.length; k++) if (mask[k]) expect.push(k);
+      if (!expect.length) return (this.last = 1);
+    }
     const width = this.width;
     const height = this.height;
     // WebGPU rows run top to bottom and may be padded to 256 bytes.

@@ -1,0 +1,479 @@
+/**
+ * VoxelWorld: a voxel clipmap that applies the horizon-ladder rules to chunks.
+ *
+ * Levels 0..levels−1. Level L has voxels of baseVoxel × 2^L and chunks of `cells` voxels, and
+ * wants the chunks within `radius` chunks of the traveler (horizontally) whose height range
+ * can hold the surface. Rules, the same ones that keep the heightfield horizon whole:
+ *
+ *  1. Coarsest first. A chunk whose area nothing covers yet is built before anything else,
+ *     coarse levels before fine ones, so the distance is never blank.
+ *  2. Swap only when complete. A coarse chunk is hidden only when every child that holds
+ *     surface is built. A chunk that leaves its level's range stays drawn until the coarser
+ *     chunk over it is built. The top level moves as a whole: its old region stays until
+ *     the new one is complete.
+ *  3. Edits never open a hole. An edited chunk keeps its old mesh on screen until the new
+ *     one is built. Collision reads the field directly (VoxelCollision) and is exact at once.
+ *  4. Budgeted. On the main thread, meshing runs in slabs inside a per-frame time budget.
+ *     With a worker builder, whole chunks are meshed elsewhere and only integrated here.
+ *     If the workers fail, their chunks are built on the main thread instead.
+ *
+ * Beyond the top level, a horizon impostor (a HorizonLadder over the field's column height)
+ * draws the far distance; `coverSquare()` is the region the voxel levels cover, where the
+ * impostor is not drawn.
+ */
+import { editsInBox, type VoxelEdit, type VoxelSpec } from "./field.ts";
+import { ChunkMesher, fieldFor, type ChunkJobSpec, type ChunkMesh } from "./mesh.ts";
+
+export interface VoxelChunkJob extends ChunkJobSpec {
+  spec: VoxelSpec;
+  edits: VoxelEdit[];
+  version: number;
+}
+
+export interface VoxelChunkResult extends ChunkJobSpec, ChunkMesh {
+  version: number;
+  ms: number;
+}
+
+/** Builds whole chunks elsewhere (packages/workers). */
+export interface VoxelBuilder {
+  readonly healthy: boolean;
+  readonly inflight: number;
+  request(job: VoxelChunkJob, priority: number): void;
+  collect(): VoxelChunkResult[];
+  /** Jobs that could not be built off-thread. */
+  failed(): VoxelChunkJob[];
+  cancel?(keep: (job: VoxelChunkJob) => boolean): void;
+}
+
+export interface VoxelWorldOptions {
+  spec: VoxelSpec;
+  levels?: number;
+  cells?: number;
+  baseVoxel?: number;
+  radius?: number;
+  builder?: VoxelBuilder;
+  /** Importance of a point (≥ 0, 1 = normal). Higher is built sooner. See AttentionMap. */
+  attention?: (x: number, y: number, z: number) => number;
+}
+
+export interface VoxelBudget {
+  /** Main-thread meshing time this frame. */
+  ms: number;
+  /** Chunks a worker builder may hold at once. */
+  maxInFlight?: number;
+}
+
+export interface VoxelChunk extends ChunkJobSpec {
+  key: string;
+  mesh: ChunkMesh | null;
+  /** Edit version of the displayed mesh, and the version wanted. */
+  version: number;
+  want: number;
+  /** Bumped whenever `mesh` is replaced, for renderers. */
+  revision: number;
+  desired: boolean;
+  visible: boolean;
+  building: ChunkMesher | null;
+  buildingVersion: number;
+  requested: number; // edit version requested from the builder, or −1
+  mainOnly: boolean;
+}
+
+export interface VoxelStats {
+  desired: number;
+  ready: number;
+  visible: number;
+  uncovered: number;
+  /** Level-0 chunks near the traveler whose area has no mesh at any level. */
+  missingNear: number;
+  stale: number;
+  builtMain: number;
+  builtOffThread: number;
+  inflight: number;
+  lastMs: number;
+}
+
+const clock = () => (globalThis.performance ? performance.now() : Date.now());
+export const chunkKey = (level: number, cx: number, cy: number, cz: number) => `${level}:${cx}:${cy}:${cz}`;
+
+interface Focus {
+  id: string;
+  x: number;
+  y: number;
+  z: number;
+}
+
+export class VoxelWorld {
+  readonly spec: VoxelSpec;
+  readonly levels: number;
+  readonly cells: number;
+  readonly baseVoxel: number;
+  readonly radius: number;
+  builder?: VoxelBuilder;
+  attention?: (x: number, y: number, z: number) => number;
+  readonly chunks = new Map<string, VoxelChunk>();
+  edits: VoxelEdit[] = [];
+  editVersion = 0;
+  readonly stats: VoxelStats = { desired: 0, ready: 0, visible: 0, uncovered: 0, missingNear: 0, stale: 0, builtMain: 0, builtOffThread: 0, inflight: 0, lastMs: 0 };
+  private field;
+  private columnBounds = new Map<string, [number, number]>();
+  private focus: Focus = { id: "traveler", x: 0, y: 0, z: 0 };
+  private prepared = new Map<string, Focus>();
+  private topRegion: [number, number] | null = null;
+  private want = new Map<string, ChunkJobSpec>();
+  private wantSig = "";
+  private dirty = true;
+
+  constructor(options: VoxelWorldOptions) {
+    this.spec = options.spec;
+    this.levels = options.levels ?? 5;
+    this.cells = options.cells ?? 16;
+    this.baseVoxel = options.baseVoxel ?? 1;
+    this.radius = options.radius ?? 2;
+    this.builder = options.builder;
+    this.attention = options.attention;
+    this.field = fieldFor(this.spec);
+  }
+
+  voxel(level: number): number {
+    return this.baseVoxel * 2 ** level;
+  }
+
+  chunkSize(level: number): number {
+    return this.cells * this.voxel(level);
+  }
+
+  /** [x0, z0, x1, z1] the voxel levels cover completely, or null before the top level is built. */
+  coverSquare(): [number, number, number, number] | null {
+    if (!this.topRegion) return null;
+    const s = this.chunkSize(this.levels - 1);
+    const [cx, cz] = this.topRegion;
+    return [(cx - this.radius) * s, (cz - this.radius) * s, (cx + this.radius + 1) * s, (cz + this.radius + 1) * s];
+  }
+
+  private bounds(level: number, cx: number, cz: number): [number, number] {
+    const k = `${level}:${cx}:${cz}`;
+    let b = this.columnBounds.get(k);
+    if (!b) {
+      const s = this.chunkSize(level);
+      const v = this.voxel(level);
+      b = this.field.bounds(cx * s - v, cz * s - v, (cx + 1) * s + v, (cz + 1) * s + v);
+      this.columnBounds.set(k, b);
+      if (this.columnBounds.size > 20000) this.columnBounds.clear();
+    }
+    let [lo, hi] = b;
+    if (this.edits.length) {
+      const s = this.chunkSize(level);
+      for (const e of editsInBox(this.edits, [cx * s, -1e9, cz * s], [(cx + 1) * s, 1e9, (cz + 1) * s])) {
+        if (e.op === "add") hi = Math.max(hi, e.y + e.r);
+        else lo = Math.min(lo, e.y - e.r);
+      }
+    }
+    return [lo, hi];
+  }
+
+  /**
+   * Chunk range [cx0, cx1, cz0, cz1] a level covers around a focus. The top level covers
+   * ±radius chunks. Every finer level covers exactly the children of the 3 × 3 parent chunks
+   * around the focus, so levels nest on chunk boundaries: a coarse chunk is either fully
+   * replaced by its children or not at all, and the levels form clean rings.
+   */
+  region(level: number, f: { x: number; z: number }): [number, number, number, number] {
+    const top = this.levels - 1;
+    if (level === top) {
+      const s = this.chunkSize(top);
+      const cx = Math.floor(f.x / s), cz = Math.floor(f.z / s);
+      return [cx - this.radius, cx + this.radius, cz - this.radius, cz + this.radius];
+    }
+    const s = this.chunkSize(level + 1);
+    const px = Math.floor(f.x / s), pz = Math.floor(f.z / s);
+    return [2 * (px - 1), 2 * (px + 1) + 1, 2 * (pz - 1), 2 * (pz + 1) + 1];
+  }
+
+  /** Chunk keys a focus point wants at a level. */
+  private wanted(level: number, f: Focus, out: Map<string, ChunkJobSpec>): void {
+    const s = this.chunkSize(level);
+    const [x0, x1, z0, z1] = this.region(level, f);
+    const v = this.voxel(level);
+    for (let cz = z0; cz <= z1; cz++) {
+      for (let cx = x0; cx <= x1; cx++) {
+        const [lo, hi] = this.bounds(level, cx, cz);
+        const y0 = Math.floor((lo - v) / s), y1 = Math.floor((hi + v) / s);
+        for (let cy = y0; cy <= y1; cy++) out.set(chunkKey(level, cx, cy, cz), { level, cx, cy, cz, cells: this.cells, voxel: v });
+      }
+    }
+  }
+
+  private inRegion(level: number, f: { x: number; z: number }, cx: number, cz: number): boolean {
+    const [x0, x1, z0, z1] = this.region(level, f);
+    return cx >= x0 && cx <= x1 && cz >= z0 && cz <= z1;
+  }
+
+  /** Something else draws this chunk's area: a built coarser chunk, or the horizon impostor. */
+  private covered(c: ChunkJobSpec): boolean {
+    if (this.ancestorHasMesh(c)) return true;
+    const sq = this.coverSquare();
+    const s = this.chunkSize(c.level);
+    // The impostor is drawn everywhere outside the cover square.
+    return !sq || (c.cx + 1) * s <= sq[0] || c.cx * s >= sq[2] || (c.cz + 1) * s <= sq[1] || c.cz * s >= sq[3];
+  }
+
+  private ancestorHasMesh(c: ChunkJobSpec): boolean {
+    let { level, cx, cy, cz } = c;
+    while (level < this.levels - 1) {
+      level++;
+      cx = Math.floor(cx / 2);
+      cy = Math.floor(cy / 2);
+      cz = Math.floor(cz / 2);
+      const p = this.chunks.get(chunkKey(level, cx, cy, cz));
+      if (p?.mesh) return true;
+    }
+    return false;
+  }
+
+  /** Start preparing an area before the traveler gets there (teleport, boss arena, city). */
+  prepare(id: string, x: number, y: number, z: number): void {
+    this.prepared.set(id, { id, x, y, z });
+    this.dirty = true;
+  }
+
+  cancelPrepare(id: string): void {
+    this.prepared.delete(id);
+    this.dirty = true;
+  }
+
+  /** Share of the chunks an area wants that are built (1 = ready to arrive). */
+  readiness(x: number, y: number, z: number): number {
+    const want = new Map<string, ChunkJobSpec>();
+    for (let l = 0; l < this.levels; l++) this.wanted(l, { id: "probe", x, y, z }, want);
+    let ok = 0;
+    for (const k of want.keys()) {
+      const c = this.chunks.get(k);
+      if (c?.mesh && c.version >= c.want) ok++;
+    }
+    return want.size ? ok / want.size : 1;
+  }
+
+  /** Dig (remove) or build (add) a sphere. Chunks it touches rebuild; their old meshes stay until then. */
+  edit(e: VoxelEdit): number {
+    this.edits = [...this.edits, { ...e }];
+    this.editVersion++;
+    for (const c of this.chunks.values()) {
+      const s = this.chunkSize(c.level);
+      const v = c.voxel * 2;
+      if (
+        e.x + e.r >= c.cx * s - v && e.x - e.r <= (c.cx + 1) * s + v &&
+        e.y + e.r >= c.cy * s - v && e.y - e.r <= (c.cy + 1) * s + v &&
+        e.z + e.r >= c.cz * s - v && e.z - e.r <= (c.cz + 1) * s + v
+      ) {
+        c.want = this.editVersion;
+        c.building = null;
+      }
+    }
+    return this.editVersion;
+  }
+
+  private job(c: VoxelChunk): VoxelChunkJob {
+    const s = this.chunkSize(c.level);
+    const m = 2 * c.voxel;
+    const edits = editsInBox(this.edits, [c.cx * s - m, c.cy * s - m, c.cz * s - m], [(c.cx + 1) * s + m, (c.cy + 1) * s + m, (c.cz + 1) * s + m]);
+    return { spec: this.spec, edits, version: c.want, level: c.level, cx: c.cx, cy: c.cy, cz: c.cz, cells: c.cells, voxel: c.voxel };
+  }
+
+  private install(c: VoxelChunk, mesh: ChunkMesh, version: number): void {
+    if (version < c.version) return;
+    c.mesh = mesh;
+    c.version = version;
+    c.revision++;
+  }
+
+  /** Advance streaming for a traveler at (x, y, z). Returns chunks whose mesh changed. */
+  update(x: number, y: number, z: number, budget: VoxelBudget = { ms: 1.5 }): number {
+    const t0 = clock();
+    const deadline = t0 + budget.ms;
+    this.focus = { id: "traveler", x, y, z };
+    const top = this.levels - 1;
+
+    // 1. What every focus wants.
+    // The wanted set changes only when a region moves, an edit lands or a preparation
+    // starts or ends, so it is rebuilt only then.
+    const foci = [this.focus, ...this.prepared.values()];
+    let sig = `${this.editVersion}`;
+    for (const f of foci) for (let l = top; l >= 0; l--) sig += `|${this.region(l, f).join(",")}`;
+    let dirty = this.dirty;
+    if (sig !== this.wantSig) {
+      dirty = true;
+      this.wantSig = sig;
+      this.want = new Map();
+      for (let l = top; l >= 0; l--) for (const f of foci) this.wanted(l, f, this.want);
+    }
+    const want = this.want;
+    for (const c of this.chunks.values()) c.desired = false;
+    for (const [k, spec] of want) {
+      let c = this.chunks.get(k);
+      if (!c) {
+        c = { ...spec, key: k, mesh: null, version: -1, want: this.editVersion, revision: 0, desired: true, visible: false, building: null, buildingVersion: -1, requested: -1, mainOnly: false };
+        this.chunks.set(k, c);
+      }
+      c.desired = true;
+    }
+
+    // 2. Integrate finished off-thread builds; take back failed ones.
+    let changed = 0;
+    if (this.builder) {
+      for (const r of this.builder.collect()) {
+        const c = this.chunks.get(chunkKey(r.level, r.cx, r.cy, r.cz));
+        if (!c) continue;
+        if (c.requested === r.version) c.requested = -1;
+        if (r.version >= c.version) {
+          this.install(c, r, r.version);
+          this.stats.builtOffThread++;
+          changed++;
+        }
+      }
+      for (const j of this.builder.failed()) {
+        const c = this.chunks.get(chunkKey(j.level, j.cx, j.cy, j.cz));
+        if (c && c.requested === j.version) {
+          c.requested = -1;
+          // A chunk a worker could not build is built here instead, inside the budget.
+          c.mainOnly = true;
+        }
+      }
+    }
+
+    // 3. The top level moves as a whole: adopt the new region only when it is complete.
+    const sTop = this.chunkSize(top);
+    const region: [number, number] = [Math.floor(x / sTop), Math.floor(z / sTop)];
+    let topComplete = true;
+    for (const [k, spec] of want) {
+      if (spec.level !== top || !this.inRegion(top, this.focus, spec.cx, spec.cz)) continue;
+      if (!this.chunks.get(k)!.mesh) {
+        topComplete = false;
+        break;
+      }
+    }
+    if (topComplete && (!this.topRegion || this.topRegion[0] !== region[0] || this.topRegion[1] !== region[1])) {
+      this.topRegion = region;
+      dirty = true;
+    }
+
+    // 4. Drop chunks nothing needs: not wanted, and covered by a coarser built chunk (or, at
+    //    the top, outside the region the impostor is cut out of).
+    for (const [k, c] of this.chunks) {
+      if (c.desired) continue;
+      let drop: boolean;
+      if (c.level === top) {
+        const tr = this.topRegion;
+        drop = !tr || Math.abs(c.cx - tr[0]) > this.radius || Math.abs(c.cz - tr[1]) > this.radius;
+      } else drop = !c.mesh || this.ancestorHasMesh(c);
+      if (drop) {
+        this.chunks.delete(k);
+        dirty = true;
+      }
+    }
+
+    // 5. Build: uncovered areas coarse-first, then nearest (weighted by attention), and
+    //    edited chunks near the traveler before far ones.
+    const todo: { c: VoxelChunk; p: number }[] = [];
+    for (const c of this.chunks.values()) {
+      if (!c.desired || (c.mesh && c.version >= c.want)) continue;
+      const s = this.chunkSize(c.level);
+      const mx = (c.cx + 0.5) * s, my = (c.cy + 0.5) * s, mz = (c.cz + 0.5) * s;
+      let dist = Infinity;
+      for (const f of foci) {
+        const d = Math.hypot(mx - f.x, my - f.y, mz - f.z) / s + (f === this.focus ? 0 : 4);
+        if (d < dist) dist = d;
+      }
+      // Build order ignores the impostor: voxel chunks with nothing coarser built go first.
+      const uncovered = !c.mesh && !this.ancestorHasMesh(c);
+      const weight = this.attention ? Math.max(0.05, this.attention(mx, my, mz)) : 1;
+      const p = uncovered ? -1e6 + (top - c.level) * 1e4 + dist : dist / weight + (c.mesh ? 0.5 : 0);
+      todo.push({ c, p });
+    }
+    todo.sort((a, b) => a.p - b.p);
+
+    const offThread = this.builder?.healthy ?? false;
+    if (offThread) {
+      const cap = budget.maxInFlight ?? 6;
+      let inflight = this.builder!.inflight;
+      for (const { c, p } of todo) {
+        if (inflight >= cap) break;
+        if (c.mainOnly || c.requested === c.want) continue;
+        this.builder!.request(this.job(c), p);
+        c.requested = c.want;
+        inflight++;
+      }
+    }
+    for (const { c } of todo) {
+      if (offThread && !c.mainOnly) continue;
+      if (clock() >= deadline) break;
+      if (!c.building || c.buildingVersion !== c.want) {
+        c.building = new ChunkMesher(this.field, c, this.job(c).edits);
+        c.buildingVersion = c.want;
+      }
+      if (c.building.step(deadline)) {
+        this.install(c, c.building.result!, c.buildingVersion);
+        c.building = null;
+        this.stats.builtMain++;
+        changed++;
+      }
+    }
+
+    if (changed) dirty = true;
+    this.dirty = false;
+    if (!dirty) {
+      this.stats.lastMs = clock() - t0;
+      return 0;
+    }
+    // 6. Visibility: a chunk is hidden only when every child that holds surface is built
+    //    and the children's level covers its whole footprint.
+    for (const c of this.chunks.values()) {
+      if (!c.mesh) {
+        c.visible = false;
+        continue;
+      }
+      c.visible = !(c.desired && c.level > 0 && this.childrenCover(c, want));
+    }
+
+    // 7. Stats.
+    let ready = 0, visible = 0, uncovered = 0, missingNear = 0, stale = 0;
+    for (const [k, spec] of want) {
+      const c = this.chunks.get(k)!;
+      if (c.mesh) ready++;
+      if (c.mesh && c.version < c.want) stale++;
+      if (!c.mesh && !this.covered(c)) {
+        uncovered++;
+        if (spec.level === 0 && this.inRegion(0, this.focus, spec.cx, spec.cz)) missingNear++;
+      }
+    }
+    for (const c of this.chunks.values()) if (c.visible) visible++;
+    Object.assign(this.stats, { desired: want.size, ready, visible, uncovered, missingNear, stale, inflight: this.builder?.inflight ?? 0, lastMs: clock() - t0 });
+    return changed;
+  }
+
+  private childrenCover(c: VoxelChunk, want: Map<string, ChunkJobSpec>): boolean {
+    const l = c.level - 1;
+    for (let dz = 0; dz < 2; dz++) {
+      for (let dx = 0; dx < 2; dx++) {
+        const cx = c.cx * 2 + dx, cz = c.cz * 2 + dz;
+        let inside = this.inRegion(l, this.focus, cx, cz);
+        if (!inside) for (const f of this.prepared.values()) if (this.inRegion(l, f, cx, cz)) inside = true;
+        if (!inside) return false;
+        for (let dy = 0; dy < 2; dy++) {
+          const k = chunkKey(l, cx, c.cy * 2 + dy, cz);
+          if (!want.has(k)) continue;
+          if (!this.chunks.get(k)?.mesh) return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  /** Visible chunk meshes, for renderers. */
+  drawn(): VoxelChunk[] {
+    const out: VoxelChunk[] = [];
+    for (const c of this.chunks.values()) if (c.visible) out.push(c);
+    return out;
+  }
+}

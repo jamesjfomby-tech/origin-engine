@@ -1,0 +1,12 @@
+{
+  "name": "@origin-engine/voxel",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    "./field": "./src/field.ts",
+    "./mesh": "./src/mesh.ts",
+    "./world": "./src/world.ts",
+    "./baseline": "./src/baseline.ts"
+  }
+}

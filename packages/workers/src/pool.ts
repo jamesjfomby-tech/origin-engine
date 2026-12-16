@@ -15,7 +15,10 @@
  *
  * SharedArrayBuffer is not used, so the pool needs no cross-origin isolation.
  */
-import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderResult } from "./jobs.ts";
+import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderResult, MaskJob, VoxelJob, VoxelResult } from "./jobs.ts";
+import { expectedGroundMask, type RayCamera, type VoxelSpec } from "../../voxel/src/field.ts";
+import { fieldFor } from "../../voxel/src/mesh.ts";
+import type { VoxelChunkJob } from "../../voxel/src/world.ts";
 import type { SurfaceSpec } from "../../terrain/src/surface.ts";
 
 export interface WorkerLike {
@@ -54,6 +57,7 @@ export class GenerationPool {
   private inbox: GenerationResult[] = [];
   private lost: GenerationJob[] = [];
   private nextId = 1;
+  private waiters = new Map<number, (mask: Uint8Array) => void>();
   readonly stats = { submitted: 0, completed: 0, retried: 0, failed: 0, crashes: 0, respawned: 0, workerMs: 0, handlerMs: 0 };
   readonly events: { kind: "crash" | "timeout" | "error" | "spawn-failed" | "unavailable"; detail: string }[] = [];
 
@@ -121,7 +125,11 @@ export class GenerationPool {
       this.stats.completed++;
       this.stats.workerMs += data.ms;
       this.tries.delete(data.id);
-      this.inbox.push(data);
+      const waiter = data.kind === "mask" ? this.waiters.get(data.id) : undefined;
+      if (waiter) {
+        this.waiters.delete(data.id);
+        waiter((data as { mask: Uint8Array }).mask);
+      } else this.inbox.push(data);
     }
     this.dispatch();
     this.stats.handlerMs += clock() - t0;
@@ -164,11 +172,17 @@ export class GenerationPool {
   private lose(job: GenerationJob): void {
     this.stats.failed++;
     this.tries.delete(job.id);
+    const waiter = job.kind === "mask" ? this.waiters.get(job.id) : undefined;
+    if (waiter && job.kind === "mask") {
+      this.waiters.delete(job.id);
+      waiter(expectedGroundMask(fieldFor(job.spec).height, job.camera, job.width, job.rows, job.maxDistance));
+      return;
+    }
     this.lost.push(job);
   }
 
   /** Queue a job. Lower priority runs first. Returns the job id. */
-  submit(job: Omit<LadderJobInput, "id"> | Omit<GrassJob, "id">, priority = 0): number {
+  submit(job: Omit<LadderJobInput, "id"> | Omit<GrassJob, "id"> | Omit<VoxelJob, "id"> | Omit<MaskJob, "id">, priority = 0): number {
     const full = { ...job, id: this.nextId++ } as GenerationJob;
     this.stats.submitted++;
     if (!this.healthy) {
@@ -244,6 +258,21 @@ export class GenerationPool {
     return new GrassBuilderAdapter(this, surface, cellSize, seed, tints);
   }
 
+  /**
+   * Coverage expectation for a camera, computed in a worker (queued ahead of everything) or,
+   * with no worker, on this thread. Resolves to a mask with row 0 at the bottom.
+   */
+  expectMask(spec: VoxelSpec, camera: RayCamera, width: number, rows: number, maxDistance: number): Promise<Uint8Array> {
+    if (!this.healthy) return Promise.resolve(expectedGroundMask(fieldFor(spec).height, camera, width, rows, maxDistance));
+    const id = this.submit({ kind: "mask", spec, camera, width, rows, maxDistance }, -1e9);
+    return new Promise((resolve) => this.waiters.set(id, resolve));
+  }
+
+  /** Builder for VoxelWorld({ builder }). */
+  voxelBuilder(): VoxelBuilderAdapter {
+    return new VoxelBuilderAdapter(this);
+  }
+
   terminate(): void {
     for (const s of this.slots) {
       s.worker?.terminate();
@@ -302,5 +331,41 @@ export class GrassBuilderAdapter {
   }
   failed(): { cx: number; cz: number }[] {
     return this.pool.takeLost("grass");
+  }
+}
+
+/** Meshes voxel chunks in the pool's workers. Tracks its own jobs in flight. */
+export class VoxelBuilderAdapter {
+  private pool: GenerationPool;
+  private ids = new Set<number>();
+  constructor(pool: GenerationPool) {
+    this.pool = pool;
+  }
+  get healthy(): boolean {
+    return this.pool.healthy;
+  }
+  get inflight(): number {
+    return this.ids.size;
+  }
+  /** Lower priority runs first. Voxel chunks queue behind horizon levels. */
+  request(job: VoxelChunkJob, priority: number): void {
+    this.ids.add(this.pool.submit({ ...job, kind: "voxel" }, priority));
+  }
+  collect(): VoxelResult[] {
+    const out = this.pool.take("voxel");
+    for (const r of out) this.ids.delete(r.id);
+    return out;
+  }
+  failed(): VoxelJob[] {
+    const out = this.pool.takeLost("voxel");
+    for (const j of out) this.ids.delete(j.id);
+    return out;
+  }
+  cancel(keep: (job: VoxelChunkJob) => boolean): void {
+    this.pool.cancel((j) => {
+      if (j.kind !== "voxel" || keep(j)) return true;
+      this.ids.delete(j.id);
+      return false;
+    });
   }
 }

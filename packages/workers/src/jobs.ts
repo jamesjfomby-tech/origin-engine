@@ -12,6 +12,9 @@
 import { fillLadderRows, gridNormals } from "../../terrain/src/horizon.ts";
 import { makeSurface, type SurfaceSpec } from "../../terrain/src/surface.ts";
 import { bladeMatrices, bladeTints, generateGrassBlades } from "../../vegetation/src/field.ts";
+import { fieldFor, meshChunk } from "../../voxel/src/mesh.ts";
+import { expectedGroundMask, type RayCamera, type VoxelSpec } from "../../voxel/src/field.ts";
+import type { VoxelChunkJob, VoxelChunkResult } from "../../voxel/src/world.ts";
 
 export interface LadderJob {
   kind: "ladder";
@@ -37,7 +40,35 @@ export interface GrassJob {
   tints?: number[][];
 }
 
-export type GenerationJob = LadderJob | GrassJob;
+export interface VoxelJob extends VoxelChunkJob {
+  kind: "voxel";
+  id: number;
+}
+
+export interface VoxelResult extends VoxelChunkResult {
+  kind: "voxel";
+  id: number;
+}
+
+/** Coverage expectation: which probe pixels must show ground. */
+export interface MaskJob {
+  kind: "mask";
+  id: number;
+  spec: VoxelSpec;
+  camera: RayCamera;
+  width: number;
+  rows: number;
+  maxDistance: number;
+}
+
+export interface MaskResult {
+  kind: "mask";
+  id: number;
+  mask: Uint8Array;
+  ms: number;
+}
+
+export type GenerationJob = LadderJob | GrassJob | VoxelJob | MaskJob;
 
 export interface LadderResult {
   kind: "ladder";
@@ -64,7 +95,7 @@ export interface GrassResult {
   ms: number;
 }
 
-export type GenerationResult = LadderResult | GrassResult;
+export type GenerationResult = LadderResult | GrassResult | VoxelResult | MaskResult;
 
 const surfaces = new Map<string, ReturnType<typeof makeSurface>>();
 function surfaceFor(spec: SurfaceSpec) {
@@ -81,6 +112,32 @@ const clock = () => (globalThis.performance ? performance.now() : Date.now());
 
 export function runJob(job: GenerationJob): { result: GenerationResult; transfer: ArrayBuffer[] } {
   const t0 = clock();
+  if (job.kind === "mask") {
+    const mask = expectedGroundMask(fieldFor(job.spec).height, job.camera, job.width, job.rows, job.maxDistance);
+    return { result: { kind: "mask", id: job.id, mask, ms: clock() - t0 }, transfer: [mask.buffer as ArrayBuffer] };
+  }
+  if (job.kind === "voxel") {
+    const m = meshChunk(job.spec, job, job.edits);
+    const result: VoxelResult = {
+      kind: "voxel",
+      id: job.id,
+      level: job.level,
+      cx: job.cx,
+      cy: job.cy,
+      cz: job.cz,
+      cells: job.cells,
+      voxel: job.voxel,
+      version: job.version,
+      positions: m.positions,
+      normals: m.normals,
+      colors: m.colors,
+      indices: m.indices,
+      count: m.count,
+      ms: clock() - t0,
+    };
+    const transfer = [m.positions.buffer, m.normals.buffer, m.colors.buffer, m.indices.buffer] as ArrayBuffer[];
+    return { result, transfer };
+  }
   const surface = surfaceFor(job.surface);
   if (job.kind === "ladder") {
     const stride = job.gridCells + 1;
