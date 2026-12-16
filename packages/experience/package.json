@@ -8,6 +8,7 @@
     "./perceptual": "./src/perceptual.ts",
     "./moments": "./src/moments.ts",
     "./zones": "./src/zones.ts",
-    "./governor": "./src/governor.ts"
+    "./governor": "./src/governor.ts",
+    "./ambience": "./src/ambience.ts"
   }
 }

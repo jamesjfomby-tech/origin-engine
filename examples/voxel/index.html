@@ -48,6 +48,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 @media (max-width:760px),(orientation:portrait){.m b{font-size:16px}.tag .sub{display:none}}
 #moreBtn{display:none;align-items:center;flex:none}
 .head{display:flex;gap:8px;align-items:center;justify-content:space-between}
+#soundBtn{flex:none}
 @media (max-width:760px),(orientation:portrait){
   #dock{grid-template-columns:minmax(0,1fr);gap:6px;width:calc(100% - 16px);bottom:max(8px,env(safe-area-inset-bottom))}
   #dock>.card{padding:8px 10px}
@@ -100,7 +101,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 <div id="dock">
   <div class="card">
     <div class="head"><div class="lbl">Tour: the same path and the same per-frame budget for both sides</div></div>
-    <div class="head"><div id="phases"></div><button class="btn" id="moreBtn" type="button" aria-expanded="false" aria-controls="more">Controls</button></div>
+    <div class="head"><div id="phases"></div><button class="btn" id="soundBtn" type="button" aria-pressed="false">Sound</button><button class="btn" id="moreBtn" type="button" aria-expanded="false" aria-controls="more">Controls</button></div>
     <div id="more">
     <div class="row">
       <button class="btn" id="dig" type="button">Dig here</button>

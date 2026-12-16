@@ -1307,6 +1307,7 @@ Originally: all generation ran on the main thread. Required: terrain, grass and 
 
 38 Gameplay foundations
 Audio (spatial, pooled), input mapping across keyboard, gamepad and touch, UI layer, save and load with versioned schemas, and an entity system for game logic. Each follows the universal service contract in section 5.
+Status: audio started. Procedural ambience (packages/experience/src/ambience.ts) plays in both showcases: footsteps and hoofbeats from ground speed, wind and a flight drone from speed and height, rain and thunder from the weather, birds on calm clear days, and one-shots for digging and teleports. No audio files; gesture-started; silent fallback when no audio device exists. Spatial audio and the remaining foundations are not started.
 
 39 Origin Studio editor and control center
 A browser editor with the control center from section 11: live frame metrics, active strategies, learner predictions and events, bottlenecks, coverage overlays, and world editing. Every adaptive decision is explainable from the Studio (section 1).

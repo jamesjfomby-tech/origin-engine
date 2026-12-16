@@ -45,6 +45,7 @@ const entries = [
   "packages/experience/src/moments.ts",
   "packages/experience/src/zones.ts",
   "packages/experience/src/governor.ts",
+  "packages/experience/src/ambience.ts",
 ];
 
 const order: string[] = [];

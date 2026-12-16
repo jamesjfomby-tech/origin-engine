@@ -261,7 +261,7 @@ function dig(op) {
   const x = tour.x + fx * d, z = tour.z + fz * d;
   const g = col.groundY(x, z) ?? F.height(x, z);
   const e = op === 'add' ? { x, y: g + 2, z, r: 2.2, op } : { x, y: g, z, r: 2.6, op };
-  O.vox.edit(e); L.vox.edit(e);
+  O.vox.edit(e); L.vox.edit(e); SND.trigger('dig');
   col = new K.VoxelCollision(F, O.vox.edits);
   rec.edits.push({ t: Math.round(clock), op });
 }
@@ -281,7 +281,7 @@ function startPhase() {
     const x = tour.x + (fx * 0.8 - fz * 0.6) * 1800, z = tour.z + (fz * 0.8 + fx * 0.6) * 1800;
     const e = { id: 'teleport-' + tour.laps, kind: 'teleport', x, y: F.height(x, z) + 2, z, at: clock + p.dur * 1000 };
     tp = { e, scheduledAt: clock, waitMs: 0, arrivedAt: null, after: [], groundL: [], groundR: [], missingL: 0, missingR: 0 };
-    GATE.schedule(e, clock);
+    GATE.schedule(e, clock); SND.trigger('teleport');
   }
 }
 let stampT = 0;
@@ -303,7 +303,7 @@ function step(dt) {
       tp.arrivedAt = clock; tp.waitMs = Math.round(clock - tp.e.at);
       tour.x = tp.e.x; tour.z = tp.e.z; cut = true;
       ATT.targets = [{ x: tour.x, y: 0, z: tour.z, weight: 3, radius: 12 }];
-      stamp('Teleported', '#5ff0d0');
+      stamp('Teleported', '#5ff0d0'); SND.trigger('arrive');
     } else { tour.t = p.dur; }
   }
   if (tour.t >= p.dur && !(p.teleport && tp && tp.arrivedAt === null)) {
@@ -343,6 +343,13 @@ function zoneFrame(zone, frameMs) {
   if (clock - zoneVisit.at < 3000) zoneVisit.frames.push(+frameMs.toFixed(2));
 }
 
+
+// ---------- sound: procedural ambience (footsteps, wind, flight, rain, thunder, birds) ----------
+// Generated in code, no audio files. Starts with the Start button (a user gesture); off in benchmarks.
+const SND = new K.Ambience(BENCH ? { context: () => null } : {});
+function soundLabel() { const b = $('soundBtn'); b.textContent = !SND.enabled ? 'Sound' : SND.muted ? 'Sound' : 'Mute'; b.setAttribute('aria-pressed', String(SND.enabled && !SND.muted)); }
+$('soundBtn').onclick = () => { if (!SND.enabled) { if (!SND.start()) { $('soundBtn').textContent = 'No sound here'; return; } SND.setMuted(false); } else SND.setMuted(!SND.muted); soundLabel(); };
+
 // ---------- main loop ----------
 let last = 0, frame = 0, running = false, lastRender = 0;
 function nextZone(zone) {
@@ -360,7 +367,7 @@ function loop(now) {
   const f0 = performance.now();
   const dt = BENCH ? 1 / 60 : Math.min(0.05, realMs / 1000);
   let turn = 0;
-  if (!tour.paused) { clock += dt * 1000; turn = step(dt); }
+  if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: PHASES[tour.i].dig ? 'dirt' : 'grass' }, dt); }
   const y = camera.position.y;
   stream(tour.x, y, tour.z, BUDGET_MS, 6);
   GATE.tick(clock);
@@ -477,7 +484,7 @@ function start() {
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
-$('start').onclick = start;
+$('start').onclick = () => { SND.start(); soundLabel(); start(); };
 requestAnimationFrame(loop);
 if (BENCH) start();
 })();

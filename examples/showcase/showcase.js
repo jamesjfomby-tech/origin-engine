@@ -302,12 +302,19 @@ function step(dt) {
   }
   return grassMs;
 }
+
+// ---------- sound: procedural ambience (footsteps, wind, flight, rain, thunder, birds) ----------
+// Generated in code, no audio files. Starts with the Start button (a user gesture); off in benchmarks.
+const SND = new K.Ambience(BENCH ? { context: () => null } : {});
+function soundLabel() { const b = $('soundBtn'); b.textContent = !SND.enabled ? 'Sound' : SND.muted ? 'Sound' : 'Mute'; b.setAttribute('aria-pressed', String(SND.enabled && !SND.muted)); }
+$('soundBtn').onclick = () => { if (!SND.enabled) { if (!SND.start()) { $('soundBtn').textContent = 'No sound here'; return; } SND.setMuted(false); } else SND.setMuted(!SND.muted); soundLabel(); };
 function loop(now) {
   requestAnimationFrame(loop);
   const realDt = Math.min(0.05, (now - last) / 1000 || 0); last = now;
   if (!running) return;
   const stepping = !tour.paused;
   const grassMs = stepping ? step(BENCH ? 1 / 60 : realDt) : 0;
+  if (stepping) SND.update({ speed: tour.speed, altitude: tour.alt, weather }, BENCH ? 1 / 60 : realDt);
   const half = split === 'x' ? [[0, 0, W / 2, Hh], [W / 2, 0, W / 2, Hh]] : [[0, Hh / 2, W, Hh / 2], [0, 0, W, Hh / 2]];
   renderSide(L, half[0]);
   const r0 = performance.now(); renderSide(R, half[1]); const rRender = performance.now() - r0;
@@ -414,7 +421,7 @@ function start() {
   // Inspection handle for the benchmark harness and for debugging in devtools.
   window.__origin = { K, B, L, R, camera, tour, probe, POOL };
 }
-$('start').onclick = async () => { await remember(); start(); };
+$('start').onclick = async () => { SND.start(); soundLabel(); await remember(); start(); };
 requestAnimationFrame(loop);
 if (BENCH) start();
 })();
