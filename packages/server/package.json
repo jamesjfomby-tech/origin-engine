@@ -7,6 +7,9 @@
     ".": "./src/server.ts",
     "./realm": "./src/realm.ts",
     "./journal": "./src/journal.ts",
+    "./store": "./src/store.ts",
+    "./host": "./src/host.ts",
+    "./local": "./src/local.ts",
     "./faults": "./src/faults.ts"
   },
   "dependencies": {

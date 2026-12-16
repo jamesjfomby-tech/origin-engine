@@ -11,8 +11,8 @@
  *  - interest: each client gets only nearby players (tiered rates, nearest first, capped)
  *    and only edits in its area, with the backlog of an area when it arrives there.
  */
-import { createHash, randomBytes } from "node:crypto";
-import { EditIndex, MOVE, SimTerrain, TICK_HZ, sanitizeInput, stepPlayer, type CommittedEdit, type PlayerState, type StepInput } from "../../networking/src/sim.ts";
+import { randomHex, sha256Hex } from "./sha256.ts";
+import { MOVE, SimTerrain, TICK_HZ, sanitizeInput, stepPlayer, type CommittedEdit, type PlayerState, type StepInput } from "../../networking/src/sim.ts";
 import {
   ENTITY_BYTES,
   HEADER_BYTES,
@@ -29,7 +29,7 @@ import {
   type WireEdit,
 } from "../../networking/src/protocol.ts";
 import type { VoxelSpec } from "../../voxel/src/field.ts";
-import { MemoryStore, type PlayerRecord, type RealmImage, type Store } from "./journal.ts";
+import { MemoryStore, type PlayerRecord, type RealmImage, type Store } from "./store.ts";
 
 export interface RealmOptions {
   spec: VoxelSpec;
@@ -96,7 +96,7 @@ const areaKey = (x: number, z: number) => cellKey(Math.floor(x / AREA), Math.flo
 const cellX = (k: number) => Math.floor(k / 0x10000) - 0x8000;
 const cellZ = (k: number) => (k % 0x10000) - 0x8000;
 const NO_CELL = -1;
-const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
+const hashToken = (t: string) => sha256Hex(t);
 
 export interface EditVerdict {
   ok: boolean;
@@ -107,7 +107,7 @@ export class Realm {
   readonly options: Required<Omit<RealmOptions, "store">>;
   readonly terrain: SimTerrain;
   readonly store: Store;
-  readonly epoch = randomBytes(6).toString("hex");
+  readonly epoch = randomHex(6);
   tick = 0;
   private nextId: number;
   private editSeq: number;
@@ -181,7 +181,7 @@ export class Realm {
     if (!rec) {
       // A client may choose its own random token for its first hello, so that resending a
       // hello whose answer was lost resumes the same player instead of creating another.
-      token ??= randomBytes(16).toString("hex");
+      token ??= randomHex(16);
       resumed = false;
       rec = { id: this.nextId++, tokenHash: hashToken(token), name, progress: emptyProgression(), pos: null, results: [] };
       this.records.set(rec.id, rec);
@@ -645,9 +645,7 @@ export class Realm {
 }
 
 export function hashEdits(edits: readonly CommittedEdit[]): string {
-  const h = createHash("sha256");
-  for (const e of [...edits].sort((a, b) => a.seq - b.seq)) h.update(`${e.seq}|${e.op}|${e.x}|${e.y}|${e.z}|${e.r}|${e.author};`);
-  return h.digest("hex").slice(0, 16);
+  let text = "";
+  for (const e of [...edits].sort((a, b) => a.seq - b.seq)) text += `${e.seq}|${e.op}|${e.x}|${e.y}|${e.z}|${e.r}|${e.author};`;
+  return sha256Hex(text).slice(0, 16);
 }
-
-export { EditIndex };

@@ -7,7 +7,8 @@ import { SimTerrain, stepPlayer, type StepInput } from "../packages/networking/s
 import { ReliableChannel, decodeSnapshot, encodeSnapshot, toF32 } from "../packages/networking/src/protocol.ts";
 import { RealmClient } from "../packages/networking/src/client.ts";
 import { Realm, hashEdits } from "../packages/server/src/realm.ts";
-import { FileStore, MemoryStore } from "../packages/server/src/journal.ts";
+import { FileStore } from "../packages/server/src/journal.ts";
+import { MemoryStore } from "../packages/server/src/store.ts";
 import { RealmServer } from "../packages/server/src/server.ts";
 import { FaultProxy } from "../packages/server/src/faults.ts";
 
@@ -392,4 +393,33 @@ test("a player standing still stays exactly still (ground detection does not dep
       assert.deepEqual(s, settled);
     }
   }
+});
+
+test("the in-page realm runs the same host and protocol: clients converge over a lossy simulated link and survive a cut", async () => {
+  const { LocalRealm } = await import("../packages/server/src/local.ts");
+  const local = new LocalRealm({ spec: SPEC, allowSpawnHint: true, protectRadius: 0 }, 9);
+  local.link = { latencyMs: 40, jitterMs: 30, loss: 0.05 };
+  local.start();
+  const clients = [0, 1].map((i) => new RealmClient({ url: "local", name: `l${i}`, spawn: [600 + i * 3, 600], socket: local.socket }));
+  clients.forEach((c) => c.connect());
+  assert.ok(await until(() => clients.every((c) => c.status === "online"), 5000, clients));
+  await drive(clients, 1200, (c, i) => {
+    if (i === 10) c.edit("remove", c.state!.x + 1.5, c.state!.y - 0.5, c.state!.z, 1);
+    return { mx: Math.cos(i / 15 + c.id), mz: Math.sin(i / 15) };
+  });
+  local.cut();
+  assert.ok(await until(() => clients.every((c) => c.status === "online" && c.stats.reconnects === 1), 6000, clients), "both reconnected");
+  const ok = await until(
+    () => clients.every((c) => hashEdits(c.terrain!.edits.all()) === local.realm.worldHash() && c.tentativeEdits === 0) && clients.every((c) => {
+      const s = local.realm.player(c.id)!.state;
+      return Math.hypot(s.x - c.state!.x, s.y - c.state!.y, s.z - c.state!.z) < 1e-6;
+    }),
+    6000,
+    clients,
+  );
+  assert.ok(ok, "converged after the cut");
+  assert.equal(local.realm.counts.records, 2);
+  assert.ok(clients.every((c) => c.players().length === 1), "each sees the other");
+  clients.forEach((c) => c.close());
+  local.stop();
 });

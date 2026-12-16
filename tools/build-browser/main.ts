@@ -46,6 +46,14 @@ const entries = [
   "packages/experience/src/zones.ts",
   "packages/experience/src/governor.ts",
   "packages/experience/src/ambience.ts",
+  "packages/networking/src/sim.ts",
+  "packages/networking/src/protocol.ts",
+  "packages/networking/src/client.ts",
+  "packages/server/src/sha256.ts",
+  "packages/server/src/store.ts",
+  "packages/server/src/realm.ts",
+  "packages/server/src/host.ts",
+  "packages/server/src/local.ts",
 ];
 
 const order: string[] = [];

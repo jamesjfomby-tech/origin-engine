@@ -5,47 +5,40 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import { TICK_HZ } from "../../networking/src/sim.ts";
-import { decodeInput, type ClientMessage } from "../../networking/src/protocol.ts";
-import { Realm, type RealmOptions } from "./realm.ts";
+import { RealmHost, type HostConn, type HostOptions } from "./host.ts";
+import type { Realm } from "./realm.ts";
 
-export interface ServerOptions extends RealmOptions {
+export interface ServerOptions extends HostOptions {
   port?: number;
   host?: string;
   /** Largest message accepted from a client, in bytes. */
   maxPayload?: number;
-  /** Messages per second a client may send before it is disconnected. */
-  maxMessageRate?: number;
-}
-
-interface Conn {
-  ws: WebSocket;
-  id: number;
-  session: number;
-  msgs: number;
-  windowAt: number;
-  bytesIn: number;
 }
 
 const quantile = (s: number[], q: number) => (s.length ? s[Math.min(s.length - 1, Math.floor(q * s.length))]! : 0);
 
 export class RealmServer {
+  readonly host: RealmHost;
   readonly realm: Realm;
   readonly options: ServerOptions;
   private http: Server;
   private wss: WebSocketServer;
-  private conns = new Set<Conn>();
-  private bySession = new Map<number, Conn>();
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private sockets = new Set<WebSocket>();
+  private timer: ReturnType<typeof setTimeout> | null = null;
   private startedAt = Date.now();
   port = 0;
-  readonly counters = { connections: 0, closed: 0, kicked: 0, malformed: 0, bytesIn: 0, bytesOut: 0, lateTicks: 0, peakConnected: 0 };
 
   constructor(o: ServerOptions) {
     this.options = o;
-    this.realm = new Realm(o);
+    this.host = new RealmHost(o);
+    this.realm = this.host.realm;
     this.http = createServer((req, res) => this.httpRequest(req, res));
     this.wss = new WebSocketServer({ server: this.http, maxPayload: o.maxPayload ?? 16 * 1024, perMessageDeflate: false });
     this.wss.on("connection", (ws) => this.connection(ws));
+  }
+
+  get counters(): RealmHost["counters"] {
+    return this.host.counters;
   }
 
   async listen(): Promise<number> {
@@ -64,116 +57,35 @@ export class RealmServer {
     // A drift-free schedule: each tick is due at a fixed time; a late tick is counted.
     const loop = () => {
       const now = performance.now();
-      if (now - next > period) this.counters.lateTicks++;
-      this.tickOnce(Date.now());
+      if (now - next > period) this.host.counters.lateTicks++;
+      this.host.tick(Date.now());
       next += period;
       if (next < performance.now() - period * 4) next = performance.now() + period;
-      this.timer = setTimeout(loop, Math.max(0, next - performance.now())) as unknown as ReturnType<typeof setInterval>;
+      this.timer = setTimeout(loop, Math.max(0, next - performance.now()));
     };
-    this.timer = setTimeout(loop, period) as unknown as ReturnType<typeof setInterval>;
-  }
-
-  tickOnce(now: number): void {
-    const out = this.realm.step(now);
-    for (const [session, o] of out) {
-      const c = this.bySession.get(session);
-      if (!c || c.ws.readyState !== 1) continue;
-      for (const m of o.json) this.sendJson(c, m);
-      if (o.snapshot) {
-        c.ws.send(o.snapshot, { binary: true });
-        this.counters.bytesOut += o.snapshot.byteLength;
-      }
-    }
-    const connected = this.realm.counts.connected;
-    if (connected > this.counters.peakConnected) this.counters.peakConnected = connected;
-  }
-
-  private sendJson(c: Conn, m: unknown): void {
-    const s = JSON.stringify(m);
-    c.ws.send(s);
-    this.counters.bytesOut += s.length;
+    this.timer = setTimeout(loop, period);
   }
 
   private connection(ws: WebSocket): void {
-    const c: Conn = { ws, id: -1, session: -1, msgs: 0, windowAt: Date.now(), bytesIn: 0 };
-    this.conns.add(c);
-    this.counters.connections++;
-    ws.on("message", (data, isBinary) => this.message(c, data as Buffer, isBinary));
-    ws.on("close", () => this.closed(c));
-    ws.on("error", () => this.closed(c));
-  }
-
-  private closed(c: Conn): void {
-    if (!this.conns.delete(c)) return;
-    this.counters.closed++;
-    if (c.session >= 0) {
-      this.bySession.delete(c.session);
-      this.realm.disconnect(c.id, c.session, Date.now());
-    }
-  }
-
-  private kick(c: Conn, reason: string): void {
-    this.counters.kicked++;
-    try {
-      this.sendJson(c, { t: "refuse", reason });
-      c.ws.close(1008, reason.slice(0, 100));
-    } catch {
-      /* closing */
-    }
-  }
-
-  private message(c: Conn, data: Buffer, isBinary: boolean): void {
-    const now = Date.now();
-    c.bytesIn += data.length;
-    this.counters.bytesIn += data.length;
-    if (now - c.windowAt > 1000) {
-      c.windowAt = now;
-      c.msgs = 0;
-    }
-    if (++c.msgs > (this.options.maxMessageRate ?? 120)) return this.kick(c, "too many messages");
-    if (isBinary) return void this.counters.malformed++;
-    let m: ClientMessage;
-    try {
-      m = JSON.parse(data.toString("utf8"));
-    } catch {
-      this.counters.malformed++;
-      return;
-    }
-    if (!m || typeof m !== "object") return void this.counters.malformed++;
-    if (m.t === "hello") {
-      const j = this.realm.join(m, now);
-      if ("refuse" in j) return this.kick(c, j.refuse);
-      // A newer connection for the same player replaces the old one.
-      for (const other of this.conns) if (other !== c && other.id === j.id) {
-        other.session = -1;
-        try { other.ws.close(4000, "replaced"); } catch { /* closing */ }
-      }
-      if (c.session >= 0) this.bySession.delete(c.session);
-      c.id = j.id;
-      c.session = j.session;
-      this.bySession.set(j.session, c);
-      this.sendJson(c, j.welcome);
-      return;
-    }
-    if (c.session < 0 || !this.realm.isCurrent(c.id, c.session)) return;
-    switch (m.t) {
-      case "in": {
-        if (!Array.isArray(m.i) || m.i.length > 8) return void this.counters.malformed++;
-        const inputs = m.i.map(decodeInput).filter((i): i is NonNullable<typeof i> => i !== null);
-        this.realm.inputs(c.id, c.session, inputs, Number(m.ack) || 0, Number(m.ping) || 0, now);
-        return;
-      }
-      case "ack":
-        return this.realm.ack(c.id, c.session, Number(m.ack) || 0);
-      case "rel":
-        if (typeof m.r !== "number" || !m.m || m.m.k !== "edit") return void this.counters.malformed++;
-        return this.realm.reliable(c.id, c.session, m.r, m.m, now);
-      case "bye":
-        c.ws.close(1000, "bye");
-        return;
-      default:
-        this.counters.malformed++;
-    }
+    this.sockets.add(ws);
+    const c: HostConn = this.host.open(
+      {
+        sendText: (t) => ws.readyState === 1 && ws.send(t),
+        sendBinary: (b) => ws.readyState === 1 && ws.send(b, { binary: true }),
+        close: (code, reason) => ws.close(code, reason),
+      },
+      Date.now(),
+    );
+    ws.on("message", (data, isBinary) => {
+      const buf = data as Buffer;
+      this.host.message(c, isBinary ? null : buf.toString("utf8"), buf.length, Date.now());
+    });
+    const closed = () => {
+      this.sockets.delete(ws);
+      this.host.closed(c, Date.now());
+    };
+    ws.on("close", closed);
+    ws.on("error", closed);
   }
 
   metrics() {
@@ -215,7 +127,7 @@ export class RealmServer {
     this.realm.stats.commitMs.length = 0;
     this.realm.stats.inputServerMs.length = 0;
     this.realm.stats.editServerMs.length = 0;
-    this.counters.lateTicks = 0;
+    this.host.counters.lateTicks = 0;
   }
 
   private httpRequest(req: IncomingMessage, res: ServerResponse): void {
@@ -234,9 +146,9 @@ export class RealmServer {
 
   /** Graceful stop: everything flushed and fsynced. */
   async close(): Promise<void> {
-    if (this.timer) clearTimeout(this.timer as unknown as number);
+    if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    for (const c of this.conns) try { c.ws.close(1001, "server stopping"); } catch { /* closing */ }
+    this.host.closeAll(1001, "server stopping");
     this.realm.close();
     await new Promise<void>((r) => this.wss.close(() => r()));
     await new Promise<void>((r) => this.http.close(() => r()));
@@ -244,9 +156,9 @@ export class RealmServer {
 
   /** Crash-like stop for failure tests: sockets cut, nothing flushed beyond what was committed. */
   async kill(): Promise<void> {
-    if (this.timer) clearTimeout(this.timer as unknown as number);
+    if (this.timer) clearTimeout(this.timer);
     this.timer = null;
-    for (const c of this.conns) c.ws.terminate();
+    for (const ws of this.sockets) ws.terminate();
     this.http.closeAllConnections?.();
     await new Promise<void>((r) => this.wss.close(() => r()));
     await new Promise<void>((r) => this.http.close(() => r()));
