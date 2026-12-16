@@ -53,8 +53,16 @@ export class LocalRealm {
   link: LinkSettings = { latencyMs: 0, jitterMs: 0, loss: 0 };
   private sockets = new Set<LocalSocket>();
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private timerAt = Infinity;
+  private running = false;
+  private nextTick = 0;
+  /** Messages in flight, delivered when due (by pump() or the fallback timer). */
+  private queue: { at: number; n: number; fn: () => void }[] = [];
+  private sent = 0;
   private random: () => number;
-  readonly counters = { carried: 0, dropped: 0, cuts: 0, ticks: 0, tickMs: 0 };
+  readonly counters = { carried: 0, dropped: 0, cuts: 0, ticks: 0, tickMs: 0, lateTicks: 0, skippedTicks: 0 };
+  /** Most ticks run in one pump when the page fell behind; beyond that, time is skipped (and counted). */
+  maxCatchUp = 4;
 
   constructor(o: HostOptions, seed = 1) {
     this.host = new RealmHost(o);
@@ -66,33 +74,84 @@ export class LocalRealm {
     return this.host.realm;
   }
 
-  /** Start ticking at 20 Hz. */
+  /**
+   * Start ticking at 20 Hz. A page that renders should also call pump() once a frame: timers
+   * in a busy or throttled page fire late or rarely, and the realm must not fall behind its
+   * clients (it applies at most one input per player per tick).
+   */
   start(): void {
-    if (this.timer) return;
+    if (this.running) return;
+    this.running = true;
+    this.nextTick = performance.now() + 1000 / TICK_HZ;
+    this.schedule();
+  }
+
+  stop(): void {
+    this.running = false;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    this.timerAt = Infinity;
+  }
+
+  /** Deliver every message that is due and run every tick that is due. Returns the ticks run. */
+  pump(now = performance.now()): number {
     const period = 1000 / TICK_HZ;
-    let next = performance.now() + period;
-    const loop = () => {
+    let ticks = 0;
+    for (;;) {
+      this.deliver(now);
+      if (!this.running || this.nextTick > now) break;
+      if (ticks >= this.maxCatchUp) {
+        // Too far behind: skip ahead rather than run a burst of ticks.
+        const skipped = Math.floor((now - this.nextTick) / period) + 1;
+        this.counters.skippedTicks += skipped;
+        this.nextTick += skipped * period;
+        break;
+      }
+      if (now - this.nextTick > period) this.counters.lateTicks++;
       const t0 = performance.now();
       this.host.tick(Date.now());
       this.counters.ticks++;
       this.counters.tickMs += performance.now() - t0;
-      next += period;
-      if (next < performance.now() - period * 4) next = performance.now() + period;
-      this.timer = setTimeout(loop, Math.max(0, next - performance.now()));
-    };
-    this.timer = setTimeout(loop, period);
+      this.nextTick += period;
+      ticks++;
+    }
+    this.deliver(now);
+    this.schedule();
+    return ticks;
   }
 
-  stop(): void {
+  private deliver(now: number): void {
+    // In due order; a message sent while delivering waits for its own time.
+    for (;;) {
+      let best = -1;
+      for (let i = 0; i < this.queue.length; i++) {
+        const q = this.queue[i]!;
+        if (q.at <= now && (best < 0 || q.at < this.queue[best]!.at || (q.at === this.queue[best]!.at && q.n < this.queue[best]!.n))) best = i;
+      }
+      if (best < 0) return;
+      const [q] = this.queue.splice(best, 1);
+      q!.fn();
+    }
+  }
+
+  private schedule(): void {
+    let at = this.running ? this.nextTick : Infinity;
+    for (const q of this.queue) if (q.at < at) at = q.at;
+    if (at === Infinity || (this.timer && at >= this.timerAt)) return;
     if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
+    this.timerAt = at;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.timerAt = Infinity;
+      this.pump();
+    }, Math.max(0, at - performance.now()));
   }
 
   /** A socket for RealmClient's `socket` option. */
   socket = (_url: string): SocketLike => {
     const s = new LocalSocket(this);
     this.sockets.add(s);
-    setTimeout(() => {
+    this.later(this.link.latencyMs, () => {
       if (s.readyState !== 0) return;
       s.readyState = 1;
       s.conn = this.host.open(
@@ -104,7 +163,7 @@ export class LocalRealm {
         Date.now(),
       );
       s.onopen?.({});
-    }, this.link.latencyMs);
+    });
     return s;
   };
 
@@ -115,9 +174,12 @@ export class LocalRealm {
       return;
     }
     this.counters.carried++;
-    const delay = this.link.latencyMs + this.random() * this.link.jitterMs;
-    if (delay <= 0) queueMicrotask(fn);
-    else setTimeout(fn, delay);
+    this.later(this.link.latencyMs + this.random() * this.link.jitterMs, fn);
+  }
+
+  private later(delayMs: number, fn: () => void): void {
+    this.queue.push({ at: performance.now() + delayMs, n: this.sent++, fn });
+    this.schedule();
   }
 
   /** Drop one connection, or all of them, abruptly (as if the network went away). */
@@ -129,7 +191,7 @@ export class LocalRealm {
       s.readyState = 3;
       this.counters.cuts++;
       if (s.conn) this.host.closed(s.conn, Date.now());
-      setTimeout(() => s.onclose?.({}), 0);
+      this.later(0, () => s.onclose?.({}));
     }
   }
 

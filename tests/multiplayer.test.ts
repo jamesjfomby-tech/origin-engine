@@ -424,6 +424,41 @@ test("the in-page realm runs the same host and protocol: clients converge over a
   local.stop();
 });
 
+test("the in-page realm keeps time when the page starves its timers: pump() delivers and ticks from the frame loop", async () => {
+  const { LocalRealm } = await import("../packages/server/src/local.ts");
+  const local = new LocalRealm({ spec: SPEC, allowSpawnHint: true, protectRadius: 0 }, 3);
+  local.link = { latencyMs: 30, jitterMs: 10, loss: 0 };
+  local.start();
+  const clients = [0, 1, 2].map((i) => new RealmClient({ url: "local", name: `p${i}`, spawn: [700 + i * 4, 700], socket: local.socket }));
+  clients.forEach((c) => c.connect());
+  // A page busy rendering: 33 ms frames that never yield, so no timer can fire. Only pump() runs the realm.
+  const frames = 120;
+  const t0 = performance.now();
+  for (let f = 0; f < frames; f++) {
+    const w0 = performance.now();
+    while (performance.now() - w0 < 33) {}
+    local.pump();
+    clients.forEach((c, i) => c.update(33, { mx: Math.cos(f / 20 + i), mz: Math.sin(f / 20) }));
+    local.pump();
+  }
+  const seconds = (performance.now() - t0) / 1000;
+  assert.ok(clients.every((c) => c.status === "online"), "joined without a timer firing");
+  const expected = seconds * 20;
+  assert.ok(Math.abs(local.counters.ticks - expected) <= 3, `ticks ${local.counters.ticks}, expected ${expected.toFixed(1)}`);
+  assert.equal(local.counters.skippedTicks, 0);
+  // The server keeps up with every client: few inputs in flight, no correction.
+  for (const c of clients) {
+    assert.ok(c.pendingInputs <= 6, `pending ${c.pendingInputs}`);
+    assert.equal(c.stats.corrections, 0);
+    // A round trip is the link both ways plus at most a tick and a frame of waiting.
+    const rtt = [...c.stats.rtt].sort((a, b) => a - b);
+    assert.ok(rtt.length > 20 && rtt[rtt.length >> 1]! < 60 + 20 + 50 + 66, `RTT median ${rtt[rtt.length >> 1]}`);
+  }
+  clients.forEach((c) => c.close());
+  local.pump(performance.now() + 100);
+  local.stop();
+});
+
 test("a reliable message that overtakes its welcome is not consumed: the server resends it and the session's channel stays in step", async () => {
   const { RealmHost } = await import("../packages/server/src/host.ts");
   const host = new RealmHost({ spec: SPEC, allowSpawnHint: true, protectRadius: 0 });
