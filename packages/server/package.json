@@ -1,0 +1,15 @@
+{
+  "name": "@origin-engine/server",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    ".": "./src/server.ts",
+    "./realm": "./src/realm.ts",
+    "./journal": "./src/journal.ts",
+    "./faults": "./src/faults.ts"
+  },
+  "dependencies": {
+    "ws": "^8.23.2"
+  }
+}

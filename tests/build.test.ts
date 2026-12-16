@@ -39,7 +39,7 @@ test("the single-file showcases embed three.js for both backends and load nothin
 
 test("bundled third-party code carries a licence the project allows", () => {
   const allowed = new Set(["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC"]);
-  for (const dep of ["three", "esbuild", "3d-tiles-renderer"]) {
+  for (const dep of ["three", "esbuild", "3d-tiles-renderer", "ws"]) {
     const pkg = JSON.parse(readFileSync(`node_modules/${dep}/package.json`, "utf8"));
     assert.ok(allowed.has(pkg.license), `${dep} is ${pkg.license}`);
   }
