@@ -77,18 +77,25 @@ interface Player {
   ping: number;
   channel: ReliableChannel<ServerReliable, ClientReliable>;
   out: ServerMessage[];
-  cell: string;
+  cell: number;
   /** Per 32 m area: highest edit sequence already sent to this client. */
-  sentEdits: Map<string, number>;
+  sentEdits: Map<number, number>;
   editTokens: number;
   editTokensAt: number;
   results: Map<number, { ok: boolean; seq?: number; reason?: string }>;
   dirty: boolean;
   posSavedAt: number;
+  /** When the newest unanswered input arrived (performance.now), for the latency metric. */
+  inputAt: number;
 }
 
 const AREA = 32;
-const areaKey = (x: number, z: number) => `${Math.floor(x / AREA)},${Math.floor(z / AREA)}`;
+/** Area cell key as one number (cells within ±1,000 km of the origin). */
+const cellKey = (cx: number, cz: number) => (cx + 0x8000) * 0x10000 + (cz + 0x8000);
+const areaKey = (x: number, z: number) => cellKey(Math.floor(x / AREA), Math.floor(z / AREA));
+const cellX = (k: number) => Math.floor(k / 0x10000) - 0x8000;
+const cellZ = (k: number) => (k % 0x10000) - 0x8000;
+const NO_CELL = -1;
 const hashToken = (t: string) => createHash("sha256").update(t).digest("hex");
 
 export interface EditVerdict {
@@ -107,9 +114,9 @@ export class Realm {
   private records = new Map<number, PlayerRecord>();
   private byToken = new Map<string, number>();
   private live = new Map<number, Player>();
-  private grid = new Map<string, Set<number>>();
-  private areaEdits = new Map<string, CommittedEdit[]>();
-  private pendingEdits: { id: number; m: ClientReliable; session: number }[] = [];
+  private grid = new Map<number, Set<Player>>();
+  private areaEdits = new Map<number, CommittedEdit[]>();
+  private pendingEdits: { id: number; m: ClientReliable; session: number; at: number }[] = [];
   private entityBuf = new Uint8Array(0);
   private entityIndex = new Map<number, number>();
   private session = 0;
@@ -125,6 +132,10 @@ export class Realm {
     reconnects: 0,
     resumedAfterRestart: 0,
     visible: [] as number[],
+    /** Server side: from an input's arrival to the snapshot that carries its result. */
+    inputServerMs: [] as number[],
+    /** Server side: from an edit's arrival to its durable result being sent. */
+    editServerMs: [] as number[],
   };
 
   constructor(o: RealmOptions) {
@@ -202,13 +213,14 @@ export class Realm {
         ping: 0,
         channel: new ReliableChannel(this.options.resendMs),
         out: [],
-        cell: "",
+        cell: NO_CELL,
         sentEdits: new Map(),
         editTokens: this.options.editRate,
         editTokensAt: now,
         results: new Map(rec.results),
         dirty: false,
         posSavedAt: now,
+        inputAt: 0,
       };
       this.live.set(rec.id, p);
     }
@@ -228,8 +240,8 @@ export class Realm {
     p.queue = [];
     p.lastInput = 0;
     p.sentEdits.clear();
-    if (p.cell) this.grid.get(p.cell)?.delete(p.rec.id);
-    p.cell = "";
+    if (p.cell !== NO_CELL) this.grid.get(p.cell)?.delete(p);
+    p.cell = NO_CELL;
     this.place(p);
     this.sendReliable(p, { k: "progress", p: rec.progress, reason: resumed ? "Resumed" : "New player" }, now);
     const welcome: ServerMessage = {
@@ -273,6 +285,7 @@ export class Realm {
     if (!p || p.session !== session) return;
     p.lastSeen = now;
     p.ping = ping;
+    if (!p.inputAt) p.inputAt = performance.now();
     p.channel.onAck(ack);
     // Redundant copies of already applied inputs are ignored; new ones queue in order.
     for (const i of list) {
@@ -295,7 +308,7 @@ export class Realm {
     const p = this.live.get(id);
     if (!p || p.session !== session) return;
     p.lastSeen = now;
-    for (const msg of p.channel.receive(r, m)) this.pendingEdits.push({ id, m: msg, session });
+    for (const msg of p.channel.receive(r, m)) this.pendingEdits.push({ id, m: msg, session, at: performance.now() });
   }
 
   // ---------- edits ----------
@@ -340,8 +353,8 @@ export class Realm {
 
   private processEdits(now: number): void {
     const committed: CommittedEdit[] = [];
-    const answered: { p: Player; id: number }[] = [];
-    for (const { id, m, session } of this.pendingEdits) {
+    const answered: { p: Player; id: number; at: number }[] = [];
+    for (const { id, m, session, at } of this.pendingEdits) {
       const p = this.live.get(id);
       if (!p || p.session !== session) continue;
       const known = p.results.get(m.id);
@@ -381,14 +394,16 @@ export class Realm {
       if (p.results.size > 256) p.results.delete(p.results.keys().next().value!);
       p.rec.results = [...p.results];
       this.store.append({ k: "player", p: p.rec }, true);
-      answered.push({ p, id: m.id });
+      answered.push({ p, id: m.id, at });
     }
     this.pendingEdits = [];
     if (!answered.length) return;
 
     // Group commit: everything decided this tick becomes durable before anyone hears of it.
     this.stats.commitMs.push(this.store.commit());
-    for (const { p, id } of answered) {
+    const sentAt = performance.now();
+    for (const { p, id, at } of answered) {
+      this.stats.editServerMs.push(sentAt - at);
       const res = p.results.get(id)!;
       this.sendReliable(p, { k: "result", id, ...res }, now);
       if (res.ok) this.sendReliable(p, { k: "progress", p: p.rec.progress, reason: "Edit committed" }, now);
@@ -426,18 +441,18 @@ export class Realm {
   private place(p: Player): void {
     const k = areaKey(p.state.x, p.state.z);
     if (k === p.cell) return;
-    if (p.cell) this.grid.get(p.cell)?.delete(p.rec.id);
+    if (p.cell !== NO_CELL) this.grid.get(p.cell)?.delete(p);
     let set = this.grid.get(k);
     if (!set) this.grid.set(k, (set = new Set()));
-    set.add(p.rec.id);
+    set.add(p);
     p.cell = k;
     // Arriving in new areas: send their edit backlog.
-    const [cx, cz] = k.split(",").map(Number) as [number, number];
+    const cx = cellX(k), cz = cellZ(k);
     const w = this.areaWindow();
     const backlog: WireEdit[] = [];
     for (let dx = -w; dx <= w; dx++)
       for (let dz = -w; dz <= w; dz++) {
-        const a = `${cx + dx},${cz + dz}`;
+        const a = cellKey(cx + dx, cz + dz);
         const list = this.areaEdits.get(a);
         if (!list?.length) continue;
         const sent = p.sentEdits.get(a) ?? 0;
@@ -448,29 +463,30 @@ export class Realm {
     if (backlog.length) this.queueEdits(p, backlog);
   }
 
-  private *playersNearArea(k: string): Iterable<Player> {
-    const [cx, cz] = k.split(",").map(Number) as [number, number];
+  private playersNearArea(k: number): Player[] {
+    const cx = cellX(k), cz = cellZ(k);
     const w = this.areaWindow();
+    const out: Player[] = [];
     for (let dx = -w; dx <= w; dx++)
       for (let dz = -w; dz <= w; dz++) {
-        const set = this.grid.get(`${cx + dx},${cz + dz}`);
-        if (!set) continue;
-        for (const id of set) {
-          const p = this.live.get(id);
-          if (p?.connected) yield p;
-        }
+        const set = this.grid.get(cellKey(cx + dx, cz + dz));
+        if (set) for (const p of set) if (p.connected) out.push(p);
       }
+    return out;
   }
 
   /** Players a client should see this tick: in radius, nearest first, capped, at the rate of their tier. */
   visibleTo(p: Player): Player[] {
-    const R = this.options.interestRadius;
+    const R2 = this.options.interestRadius ** 2;
     const [near, mid] = this.options.tiers;
+    const near2 = near * near, mid2 = mid * mid;
     const cand: { q: Player; d: number }[] = [];
+    const px = p.state.x, pz = p.state.z;
     for (const q of this.playersNearArea(p.cell)) {
       if (q === p) continue;
-      const d = Math.hypot(q.state.x - p.state.x, q.state.z - p.state.z);
-      if (d <= R) cand.push({ q, d });
+      const dx = q.state.x - px, dz = q.state.z - pz;
+      const d = dx * dx + dz * dz; // squared distance
+      if (d <= R2) cand.push({ q, d });
     }
     if (cand.length > this.options.visibleCap) {
       cand.sort((a, b) => a.d - b.d);
@@ -478,13 +494,22 @@ export class Realm {
     }
     const out: Player[] = [];
     for (const { q, d } of cand) {
-      const every = d <= near ? 1 : d <= mid ? 2 : 4;
+      const every = d <= near2 ? 1 : d <= mid2 ? 2 : 4;
       if ((this.tick + q.rec.id) % every === 0) out.push(q);
     }
     this.lastVisibleCount.set(p.rec.id, cand.length);
     return out;
   }
   private lastVisibleCount = new Map<number, number>();
+
+  /** Interest-set sizes over connected players, as of the last tick. */
+  visibleStats(): { n: number; min: number; p5: number; p50: number; max: number } {
+    const v: number[] = [];
+    for (const p of this.live.values()) if (p.connected) v.push(this.lastVisibleCount.get(p.rec.id) ?? 0);
+    v.sort((a, b) => a - b);
+    const q = (f: number) => (v.length ? v[Math.min(v.length - 1, Math.floor(f * v.length))]! : 0);
+    return { n: v.length, min: v[0] ?? 0, p5: q(0.05), p50: q(0.5), max: v[v.length - 1] ?? 0 };
+  }
 
   /** How many players are in a client's interest set (all tiers), as of the last tick. */
   visibleCount(id: number): number {
@@ -521,7 +546,7 @@ export class Realm {
     for (const p of [...this.live.values()]) {
       if (!p.connected && now - p.lastSeen > this.options.graceMs) {
         this.savePos(p, now, true);
-        this.grid.get(p.cell)?.delete(p.rec.id);
+        this.grid.get(p.cell)?.delete(p);
         this.live.delete(p.rec.id);
         continue;
       }
@@ -564,12 +589,17 @@ export class Realm {
         snap.set(this.entityBuf.subarray(at, at + ENTITY_BYTES), HEADER_BYTES + i * ENTITY_BYTES);
       });
       out.set(p.session, { json: p.out, snapshot: snap });
+      if (p.inputAt) {
+        this.stats.inputServerMs.push(performance.now() - p.inputAt);
+        p.inputAt = 0;
+      }
       p.out = [];
       this.stats.snapshotsSent++;
       this.stats.bytesOut += snap.byteLength;
     }
     this.pendingWire.clear();
     if (this.stats.tickMs.length >= 72000) this.stats.tickMs.splice(0, 36000);
+    if (this.stats.inputServerMs.length >= 400000) this.stats.inputServerMs.splice(0, 200000);
     this.stats.tickMs.push(performance.now() - t0);
     return out;
   }

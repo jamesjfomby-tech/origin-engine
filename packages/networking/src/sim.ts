@@ -34,7 +34,7 @@ export interface CommittedEdit extends VoxelEdit {
  */
 export class EditIndex {
   static readonly CELL = 8;
-  private cells = new Map<string, CommittedEdit[]>();
+  private cells = new Map<number, CommittedEdit[]>();
   private bySeq = new Map<number, CommittedEdit>();
   /** Highest sequence number held. */
   maxSeq = 0;
@@ -65,7 +65,7 @@ export class EditIndex {
     for (let cx = Math.floor((e.x - e.r) / C); cx <= Math.floor((e.x + e.r) / C); cx++)
       for (let cy = Math.floor((e.y - e.r) / C); cy <= Math.floor((e.y + e.r) / C); cy++)
         for (let cz = Math.floor((e.z - e.r) / C); cz <= Math.floor((e.z + e.r) / C); cz++) {
-          const k = `${cx},${cy},${cz}`;
+          const k = editCell(cx, cy, cz);
           let list = this.cells.get(k);
           if (!list) this.cells.set(k, (list = []));
           let i = list.length;
@@ -78,7 +78,8 @@ export class EditIndex {
   /** Edits that can affect the density at a point, in sequence order. */
   at(x: number, y: number, z: number): readonly CommittedEdit[] {
     const C = EditIndex.CELL;
-    return this.cells.get(`${Math.floor(x / C)},${Math.floor(y / C)},${Math.floor(z / C)}`) ?? NONE;
+    if (!this.bySeq.size) return NONE;
+    return this.cells.get(editCell(Math.floor(x / C), Math.floor(y / C), Math.floor(z / C))) ?? NONE;
   }
 
   /** Edits whose sphere reaches into a box, in sequence order. */
@@ -89,7 +90,7 @@ export class EditIndex {
     for (let cx = Math.floor(min[0] / C); cx <= Math.floor(max[0] / C); cx++)
       for (let cy = Math.floor(min[1] / C); cy <= Math.floor(max[1] / C); cy++)
         for (let cz = Math.floor(min[2] / C); cz <= Math.floor(max[2] / C); cz++)
-          for (const e of this.cells.get(`${cx},${cy},${cz}`) ?? NONE) {
+          for (const e of this.cells.get(editCell(cx, cy, cz)) ?? NONE) {
             if (seen.has(e.seq)) continue;
             if (e.x + e.r < min[0] || e.x - e.r > max[0] || e.y + e.r < min[1] || e.y - e.r > max[1] || e.z + e.r < min[2] || e.z - e.r > max[2]) continue;
             seen.add(e.seq);
@@ -99,6 +100,8 @@ export class EditIndex {
   }
 }
 const NONE: readonly CommittedEdit[] = [];
+/** 8 m cell key as one number: x and z within ±262 km, y within ±16 km. */
+const editCell = (cx: number, cy: number, cz: number) => ((cx + 0x8000) * 0x10000 + (cz + 0x8000)) * 0x1000 + (cy + 0x800);
 
 /** Terrain the simulation collides with: the voxel field plus committed edits (plus, on a client, its own tentative edits). */
 export class SimTerrain {
@@ -111,8 +114,27 @@ export class SimTerrain {
     this.field = "height" in spec ? spec : makeVoxelField(spec);
   }
 
-  density(x: number, y: number, z: number): number {
+  // Column heights recently asked for. A step queries the same few columns many times
+  // (a body is checked at several heights); the cache is exact (same x and z), so it
+  // never changes a result.
+  private hx = new Float64Array(16).fill(NaN);
+  private hz = new Float64Array(16);
+  private hv = new Float64Array(16);
+  private hNext = 0;
+
+  height(x: number, z: number): number {
+    for (let i = 0; i < 16; i++) if (this.hx[i] === x && this.hz[i] === z) return this.hv[i]!;
     const h = this.field.height(x, z);
+    const i = this.hNext;
+    this.hx[i] = x;
+    this.hz[i] = z;
+    this.hv[i] = h;
+    this.hNext = (i + 1) & 15;
+    return h;
+  }
+
+  density(x: number, y: number, z: number): number {
+    const h = this.height(x, z);
     let d = applyEdits(this.field.base(x, y, z, h), x, y, z, this.edits.at(x, y, z));
     if (this.tentative.length) d = applyEdits(d, x, y, z, this.tentative);
     return d;

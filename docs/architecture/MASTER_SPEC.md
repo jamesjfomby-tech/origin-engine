@@ -1276,6 +1276,7 @@ Physics and navigation (slice 17)
 
 Multiplayer (slice 20; section 14)
 * An authoritative server, interest management, prediction and reconciliation over real sockets, and k6 load tests. Targets: raid 20, world boss 100, capital city 250 visible players, 1,000 concurrent connections per realm, 10,000 distributed.
+* Phase 3 status: packages/server (authoritative Realm over WebSocket with a durable journal) and RealmClient (prediction, reconciliation, interpolation, tentative digs, reconnect), with failure tests for datagram loss, TCP stalls, a latency spike, a cut connection and a crashed server. k6 load tests (benchmarks/load, server and k6 on one 4-core Xeon VM over loopback, not reference hardware): raid 20, world boss 100 and capital city 250 visible players meet every check (capital: each player sees the other 249, server tick P99 23.4 ms of a 50 ms budget, end-to-end input-to-snapshot P95 70 ms). 1,000 concurrent connections all stayed connected with tick P99 33–35 ms, but missed three checks: 12–12.5% of ticks started late (target ≤ 1%), and end-to-end P95 was about 195 ms for input and 185 ms for digs, measured while the load generator used 2.4 of the 4 cores. Next: run k6 from a separate machine to separate the generator's load from the server's, and cut per-message cost. 10,000 distributed connections not attempted.
 
 Intelligence (slices 22–24, 26)
 * Global coordination across services with rollback limits (slice 23).

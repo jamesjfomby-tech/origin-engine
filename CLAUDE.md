@@ -76,6 +76,11 @@ by side with the baseline. Then:
 - `npm run bench:voxel -- --label name [--exec workers|main] [--warm] [--visits n]`: runs the
   voxel showcase over n visits (default 2) in one browser profile and writes
   `benchmarks/browser/<name>.json` (slice 36 and 41–44 measurements).
+- `npm run server -- [--port 8787] [--data dir] [--load-test]`: runs a realm server (slice 20);
+  metrics at `/metrics`.
+- `npm run bench:load -- [--only raid,world-boss,capital-city,realm-1000] [--hold s]`: k6 load
+  tests against the section 14 capacity targets; writes `benchmarks/load/`. Needs k6 on the
+  PATH or `K6=/path/to/k6` (k6 is AGPL-3.0 and is not bundled).
 - `npm run bench:section14`: the controller comparison (static, rule, learner) on three
   device scenarios. Writes `benchmarks/browser/section14.json`; the next browser build uses
   the controller it kept.

@@ -1,0 +1,171 @@
+{
+  "date": "2026-12-16T04:44:23.310Z",
+  "env": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cores": 4,
+    "memoryGB": 16,
+    "node": "v22.23.5",
+    "k6": "k6 v1.4.2 (commit/5b725e8a6a, go1.25.4, linux/amd64)",
+    "note": "Server and k6 run on the same machine over loopback; k6's own CPU use competes with the server's."
+  },
+  "scenario": {
+    "name": "raid",
+    "target": "Raid qualification: 20 participants",
+    "players": 20,
+    "spread": 12,
+    "center": [
+      1200,
+      400
+    ],
+    "rampS": 5,
+    "holdS": 30,
+    "digEveryS": 4,
+    "allVisible": true
+  },
+  "k6Exit": 0,
+  "connections": {
+    "expected": 20,
+    "peak": 20,
+    "minDuringHold": 20,
+    "welcomedRate": 1,
+    "closedEarly": 0,
+    "wsErrors": 0,
+    "kicked": 0
+  },
+  "serverTickMs": {
+    "n": 521,
+    "p50": 0.37549699999908626,
+    "p95": 0.6768449999981385,
+    "p99": 1.2840949999990698,
+    "max": 1.7751889999999548,
+    "budget": 50,
+    "lateTicks": 0,
+    "lateShare": 0
+  },
+  "commitMs": {
+    "n": 161,
+    "p50": 0,
+    "p99": 0,
+    "max": 0
+  },
+  "visible": {
+    "serverInterestP5Min": 19,
+    "serverInterestLast": {
+      "n": 20,
+      "min": 19,
+      "p5": 19,
+      "p50": 19,
+      "max": 19
+    },
+    "clientUniqueOver4Snapshots": {
+      "p5": 19,
+      "med": 19,
+      "p95": 19,
+      "p99": 19,
+      "max": 19,
+      "n": 260
+    }
+  },
+  "inputToSnapshotMs": {
+    "p5": 4,
+    "med": 28,
+    "p95": 50,
+    "p99": 52,
+    "max": 56,
+    "n": 12892
+  },
+  "serverInputToSnapshotMs": {
+    "n": 10256,
+    "p50": 26.578342000000703,
+    "p95": 48.709092999997665,
+    "p99": 50.163330999999744,
+    "max": 52.1752579999993
+  },
+  "serverEditCommitMs": {
+    "n": 204,
+    "p50": 25.480525000000853,
+    "p95": 48.31584599999951,
+    "p99": 50.284145999998145,
+    "max": 50.626893000000564
+  },
+  "edits": {
+    "committed": 244,
+    "rejected": 0,
+    "rejectedByReason": {},
+    "commitLatencyMs": {
+      "p5": 4,
+      "med": 27,
+      "p95": 49,
+      "p99": 51.57,
+      "max": 53,
+      "n": 244
+    }
+  },
+  "traffic": {
+    "snapshotsPerClientPerS": 19.87,
+    "downKBPerClientPerS": 7.48,
+    "serverBytesOut": 5324955
+  },
+  "cpu": {
+    "serverCores": 0.04,
+    "k6Cores": 0.11,
+    "loadavg1m": 0.77
+  },
+  "serverMemoryMB": {
+    "rss": 109,
+    "heapUsed": 17
+  },
+  "atRampEnd": {
+    "connected": 20
+  },
+  "checks": {
+    "allConnected": {
+      "pass": true,
+      "measured": {
+        "minConnected": 20,
+        "closedEarly": 0,
+        "errors": 0
+      },
+      "target": "20 connected through the hold, none dropped"
+    },
+    "tickP99": {
+      "pass": true,
+      "measured": 1.28,
+      "target": "server tick P99 ≤ 50 ms (20 Hz)"
+    },
+    "lateTicks": {
+      "pass": true,
+      "measured": 0,
+      "target": "≤ 1% of ticks late"
+    },
+    "serverInputP95": {
+      "pass": true,
+      "measured": 48.71,
+      "target": "server side: input arrival to snapshot P95 ≤ 60 ms (one 50 ms tick plus processing)"
+    },
+    "inputLatencyP95": {
+      "pass": true,
+      "measured": 50,
+      "target": "end to end in k6: input sent to snapshot received P95 ≤ 100 ms on loopback (includes the load generator's own queuing)"
+    },
+    "allVisible": {
+      "pass": true,
+      "measured": {
+        "serverP5": 19,
+        "clientP5": 19
+      },
+      "target": "every player sees the other 19"
+    },
+    "serverEditCommitP95": {
+      "pass": true,
+      "measured": 48.32,
+      "target": "server side: dig arrival to durable result P95 ≤ 60 ms"
+    },
+    "editCommitP95": {
+      "pass": true,
+      "measured": 49,
+      "target": "end to end in k6: dig sent to durable result P95 ≤ 150 ms"
+    }
+  },
+  "pass": true
+}

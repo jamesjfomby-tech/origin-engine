@@ -1,0 +1,233 @@
+{
+  "date": "2026-12-16T04:50:38.510Z",
+  "env": {
+    "cpu": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+    "cores": 4,
+    "memoryGB": 16,
+    "node": "v22.23.5",
+    "k6": "k6 v1.4.2 (commit/5b725e8a6a, go1.25.4, linux/amd64)",
+    "note": "Server and k6 run on the same machine over loopback; k6's own CPU use competes with the server's."
+  },
+  "scenarios": {
+    "raid": {
+      "pass": true,
+      "checks": {
+        "allConnected": {
+          "pass": true,
+          "measured": {
+            "minConnected": 20,
+            "closedEarly": 0,
+            "errors": 0
+          },
+          "target": "20 connected through the hold, none dropped"
+        },
+        "tickP99": {
+          "pass": true,
+          "measured": 1.28,
+          "target": "server tick P99 ≤ 50 ms (20 Hz)"
+        },
+        "lateTicks": {
+          "pass": true,
+          "measured": 0,
+          "target": "≤ 1% of ticks late"
+        },
+        "serverInputP95": {
+          "pass": true,
+          "measured": 48.71,
+          "target": "server side: input arrival to snapshot P95 ≤ 60 ms (one 50 ms tick plus processing)"
+        },
+        "inputLatencyP95": {
+          "pass": true,
+          "measured": 50,
+          "target": "end to end in k6: input sent to snapshot received P95 ≤ 100 ms on loopback (includes the load generator's own queuing)"
+        },
+        "allVisible": {
+          "pass": true,
+          "measured": {
+            "serverP5": 19,
+            "clientP5": 19
+          },
+          "target": "every player sees the other 19"
+        },
+        "serverEditCommitP95": {
+          "pass": true,
+          "measured": 48.32,
+          "target": "server side: dig arrival to durable result P95 ≤ 60 ms"
+        },
+        "editCommitP95": {
+          "pass": true,
+          "measured": 49,
+          "target": "end to end in k6: dig sent to durable result P95 ≤ 150 ms"
+        }
+      },
+      "cpu": {
+        "serverCores": 0.04,
+        "k6Cores": 0.11,
+        "loadavg1m": 0.77
+      }
+    },
+    "world-boss": {
+      "pass": true,
+      "checks": {
+        "allConnected": {
+          "pass": true,
+          "measured": {
+            "minConnected": 100,
+            "closedEarly": 0,
+            "errors": 0
+          },
+          "target": "100 connected through the hold, none dropped"
+        },
+        "tickP99": {
+          "pass": true,
+          "measured": 5.94,
+          "target": "server tick P99 ≤ 50 ms (20 Hz)"
+        },
+        "lateTicks": {
+          "pass": true,
+          "measured": 0,
+          "target": "≤ 1% of ticks late"
+        },
+        "serverInputP95": {
+          "pass": true,
+          "measured": 47.97,
+          "target": "server side: input arrival to snapshot P95 ≤ 60 ms (one 50 ms tick plus processing)"
+        },
+        "inputLatencyP95": {
+          "pass": true,
+          "measured": 53,
+          "target": "end to end in k6: input sent to snapshot received P95 ≤ 100 ms on loopback (includes the load generator's own queuing)"
+        },
+        "allVisible": {
+          "pass": true,
+          "measured": {
+            "serverP5": 99,
+            "clientP5": 99
+          },
+          "target": "every player sees the other 99"
+        },
+        "serverEditCommitP95": {
+          "pass": true,
+          "measured": 46.84,
+          "target": "server side: dig arrival to durable result P95 ≤ 60 ms"
+        },
+        "editCommitP95": {
+          "pass": true,
+          "measured": 53,
+          "target": "end to end in k6: dig sent to durable result P95 ≤ 150 ms"
+        }
+      },
+      "cpu": {
+        "serverCores": 0.15,
+        "k6Cores": 0.43,
+        "loadavg1m": 0.79
+      }
+    },
+    "capital-city": {
+      "pass": true,
+      "checks": {
+        "allConnected": {
+          "pass": true,
+          "measured": {
+            "minConnected": 250,
+            "closedEarly": 0,
+            "errors": 0
+          },
+          "target": "250 connected through the hold, none dropped"
+        },
+        "tickP99": {
+          "pass": true,
+          "measured": 23.4,
+          "target": "server tick P99 ≤ 50 ms (20 Hz)"
+        },
+        "lateTicks": {
+          "pass": true,
+          "measured": 0,
+          "target": "≤ 1% of ticks late"
+        },
+        "serverInputP95": {
+          "pass": true,
+          "measured": 46.05,
+          "target": "server side: input arrival to snapshot P95 ≤ 60 ms (one 50 ms tick plus processing)"
+        },
+        "inputLatencyP95": {
+          "pass": true,
+          "measured": 70,
+          "target": "end to end in k6: input sent to snapshot received P95 ≤ 100 ms on loopback (includes the load generator's own queuing)"
+        },
+        "allVisible": {
+          "pass": true,
+          "measured": {
+            "serverP5": 249,
+            "clientP5": 249
+          },
+          "target": "every player sees the other 249"
+        },
+        "serverEditCommitP95": {
+          "pass": true,
+          "measured": 39.71,
+          "target": "server side: dig arrival to durable result P95 ≤ 60 ms"
+        },
+        "editCommitP95": {
+          "pass": true,
+          "measured": 70,
+          "target": "end to end in k6: dig sent to durable result P95 ≤ 150 ms"
+        }
+      },
+      "cpu": {
+        "serverCores": 0.44,
+        "k6Cores": 1.15,
+        "loadavg1m": 1.14
+      }
+    },
+    "realm-1000": {
+      "pass": false,
+      "checks": {
+        "allConnected": {
+          "pass": true,
+          "measured": {
+            "minConnected": 1000,
+            "closedEarly": 0,
+            "errors": 0
+          },
+          "target": "1000 connected through the hold, none dropped"
+        },
+        "tickP99": {
+          "pass": true,
+          "measured": 32.83,
+          "target": "server tick P99 ≤ 50 ms (20 Hz)"
+        },
+        "lateTicks": {
+          "pass": false,
+          "measured": 0.125,
+          "target": "≤ 1% of ticks late"
+        },
+        "serverInputP95": {
+          "pass": true,
+          "measured": 42.02,
+          "target": "server side: input arrival to snapshot P95 ≤ 60 ms (one 50 ms tick plus processing)"
+        },
+        "inputLatencyP95": {
+          "pass": false,
+          "measured": 199,
+          "target": "end to end in k6: input sent to snapshot received P95 ≤ 100 ms on loopback (includes the load generator's own queuing)"
+        },
+        "serverEditCommitP95": {
+          "pass": true,
+          "measured": 35.97,
+          "target": "server side: dig arrival to durable result P95 ≤ 60 ms"
+        },
+        "editCommitP95": {
+          "pass": false,
+          "measured": 187,
+          "target": "end to end in k6: dig sent to durable result P95 ≤ 150 ms"
+        }
+      },
+      "cpu": {
+        "serverCores": 0.78,
+        "k6Cores": 2.44,
+        "loadavg1m": 2.95
+      }
+    }
+  }
+}

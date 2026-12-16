@@ -179,14 +179,20 @@ export class RealmServer {
   metrics() {
     const t = [...this.realm.stats.tickMs].sort((a, b) => a - b);
     const commit = [...this.realm.stats.commitMs].sort((a, b) => a - b);
+    const inputLat = [...this.realm.stats.inputServerMs].sort((a, b) => a - b);
+    const editLat = [...this.realm.stats.editServerMs].sort((a, b) => a - b);
+    const dist = (v: number[]) => ({ n: v.length, p50: quantile(v, 0.5), p95: quantile(v, 0.95), p99: quantile(v, 0.99), max: v[v.length - 1] ?? 0 });
     const mem = process.memoryUsage();
     return {
       uptimeS: Math.round((Date.now() - this.startedAt) / 1000),
       tick: this.realm.tick,
       epoch: this.realm.epoch,
       counts: this.realm.counts,
+      visible: this.realm.visibleStats(),
       tickMs: { n: t.length, p50: quantile(t, 0.5), p95: quantile(t, 0.95), p99: quantile(t, 0.99), max: t[t.length - 1] ?? 0 },
       commitMs: { n: commit.length, p50: quantile(commit, 0.5), p99: quantile(commit, 0.99), max: commit[commit.length - 1] ?? 0 },
+      inputToSnapshotServerMs: dist(inputLat),
+      editCommitServerMs: dist(editLat),
       counters: { ...this.counters },
       realm: {
         snapshotsSent: this.realm.stats.snapshotsSent,
@@ -207,6 +213,8 @@ export class RealmServer {
   resetStats(): void {
     this.realm.stats.tickMs.length = 0;
     this.realm.stats.commitMs.length = 0;
+    this.realm.stats.inputServerMs.length = 0;
+    this.realm.stats.editServerMs.length = 0;
     this.counters.lateTicks = 0;
   }
 
