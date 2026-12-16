@@ -6,6 +6,14 @@ Founded by Dr. James Fomby. Developed by AIPOSTLE.
 
 **Players never open a graphics menu again.** Origin Engine starts tuned for each device, adapts to the moment, remembers each player and place, and explains its choices (see section 24 of the spec).
 
+## Documentation
+
+- **[Getting started](docs/guide/getting-started.md)**: what the engine does, how to run it, and your first integration in a three.js scene.
+- **[Integration guide](docs/guide/integration.md)**: every capability, one section each (horizon, grass, voxels, workers, zero settings, memory, sound, multiplayer).
+- **[Architecture](docs/architecture/README.md)**: how the systems connect, with diagrams.
+- **[Package reference](docs/reference/packages.md)** and **[glossary](docs/glossary.md)**.
+- Live demos: [side-by-side showcase](https://jamesjfomby-tech.github.io/origin-engine/) · [voxel world](https://jamesjfomby-tech.github.io/origin-engine/voxel.html).
+
 Origin Engine measures its own frame, refuses optimizations that break visual completeness or gameplay correctness, and switches only among qualified strategies. It runs with no cloud connection. Collective learning is a later, opt-in slice and is not applied at runtime in this release.
 
 ```ts
