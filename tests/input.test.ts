@@ -321,3 +321,30 @@ test("attached to a page with no gamepad, the Gamepad API is not polled until a 
   for (let i = 0; i < 100; i++) m.sample();
   assert.equal(calls, 0, "polling stops once no pad is left");
 });
+
+test("an axis key pressed and let go between two frames still moves for one frame", () => {
+  const m = new InputMap({ gamepads: () => [] });
+  m.keyDown("ArrowDown"); m.keyUp("ArrowDown");
+  let f = m.sample();
+  assert.equal(f.actions.pitch!.value, -1);
+  assert.equal(f.actions.pitch!.pressed, true);
+  f = m.sample();
+  assert.equal(f.actions.pitch!.value, 0, "only for that frame");
+  assert.equal(f.actions.pitch!.released, true);
+  // Held keys are not doubled by the tap.
+  m.keyDown("KeyW");
+  f = m.sample();
+  assert.equal(f.actions["move-z"]!.value, 1);
+});
+
+test("keys typed into a text field are ignored, but keys on a slider or button still act", () => {
+  const win = fakeTarget();
+  const m = new InputMap({ gamepads: () => [] });
+  m.attach(win as any);
+  win.fire("keydown", { code: "KeyW", target: { tagName: "INPUT", type: "text" } });
+  assert.equal(m.sample().actions["move-z"]!.value, 0, "typing W in a text field does not move");
+  win.fire("keydown", { code: "ArrowDown", target: { tagName: "INPUT", type: "range" } });
+  assert.equal(m.sample().actions.pitch!.value, -1, "arrows on a slider still reach the menu");
+  win.fire("keydown", { code: "Space", target: { tagName: "BUTTON" } });
+  assert.equal(m.sample().actions.jump!.pressed, true);
+});

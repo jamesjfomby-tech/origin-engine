@@ -279,7 +279,10 @@ function startPhase() {
   const p = PHASES[tour.i];
   [...$('phases').children].forEach((b, i) => b.classList.toggle('on', i === tour.i));
   stamp(p.name, '#fff');
-  $('menu').style.display = p.menu ? 'flex' : 'none';
+  // The Menu phase opens the real menu; the plain overlay is the fallback without a view.
+  $('menu').style.display = p.menu && !UI.hasView ? 'flex' : 'none';
+  if (p.menu && !UI.isOpen) { UI.open(pauseMenu); menuByTour = true; }
+  else if (!p.menu && menuByTour) { if (UI.top?.id === 'pause') UI.close(); menuByTour = false; }
   tour.digs = 0;
   if (p.together) mpStart(); else if (MP.on) mpStop();
   if (p.combat) {
@@ -301,7 +304,7 @@ function startPhase() {
 // measure what input costs per frame without changing the route.
 const INPUT = new K.InputService({ target: window, surface: $('c'), storage: BENCH ? null : (() => { try { return localStorage; } catch { return null; } })(), storageKey: 'origin.voxel.input' });
 INPUT.initialize();
-const drive = { on: false, pitch: -0.06 };
+const drive = { on: false, pitch: -0.06, lookSpeed: 1 };
 function wantsControl(f) {
   const a = f.actions;
   return a['move-x'].value || a['move-z'].value || a.turn.value || a.pitch.value || a.jump.down || a.dig.pressed || a.build.pressed || f.look.dx || f.look.dy;
@@ -310,8 +313,9 @@ function driveStep(dt, f) {
   const a = f.actions;
   const prevYaw = tour.yaw + tour.look;
   tour.look = 0;
-  tour.yaw -= a.turn.value * 1.8 * dt + f.look.dx * 0.004;
-  drive.pitch = Math.max(-1.2, Math.min(0.9, drive.pitch + a.pitch.value * 1.2 * dt - f.look.dy * 0.003));
+  const ls = drive.lookSpeed;
+  tour.yaw -= (a.turn.value * 1.8 * dt + f.look.dx * 0.004) * ls;
+  drive.pitch = Math.max(-1.2, Math.min(0.9, drive.pitch + (a.pitch.value * 1.2 * dt - f.look.dy * 0.003) * ls));
   const fx = -Math.sin(tour.yaw), fz = -Math.cos(tour.yaw);
   const top = (a.sprint.down ? 14 : 6) * (tour.alt > 10 ? 6 : 1);
   const vx = (fx * a['move-z'].value - fz * a['move-x'].value) * top, vz = (fz * a['move-z'].value + fx * a['move-x'].value) * top;
@@ -329,13 +333,30 @@ function driveStep(dt, f) {
 }
 function handInput(f) {
   const P = PHASES[tour.i];
-  if (drive.on && f.actions.menu.pressed) { drive.on = false; stamp('Back to the tour', '#fff'); return; }
+  if (f.actions.menu.pressed) { UI.open(pauseMenu); return; }
   // The Together phase is driven by the realm and the teleport by its gate: input waits for them.
   if (!drive.on && !P.together && !P.teleport && !P.menu && wantsControl(f)) {
     drive.on = true; drive.pitch = -0.06;
-    stamp(`You have control (${f.device}) · Esc returns to the tour`, '#5ff0d0');
+    stamp(`You have control (${f.device}) · Esc for the menu`, '#5ff0d0');
   }
 }
+// ---------- UI layer (slice 38): menus on the same actions, so keys, a gamepad and touch all work ----------
+// Real buttons, switches and sliders with ARIA. While a menu is open the game gets no input, and
+// the press that opens or closes it does not also act. The tour's Menu phase opens it too.
+const UI = new K.UiLayer({ host: document.body });
+const pauseMenu = {
+  id: 'pause', title: 'Menu',
+  build: () => [
+    { kind: 'label', id: 'where', text: drive.on ? 'You have control. The world keeps streaming behind this menu.' : 'The tour keeps running behind this menu.', tone: 'dim' },
+    { kind: 'button', id: 'resume', label: 'Resume', onActivate: () => UI.close() },
+    { kind: 'button', id: 'controls', label: 'Controls', detail: 'Change keys and gamepad buttons', onActivate: () => UI.push(K.controlsScreen(UI, INPUT.map, { persist: () => INPUT.persist() })) },
+    { kind: 'toggle', id: 'sound', label: 'Sound', value: SND.enabled && !SND.muted, onChange: (v) => { if (v && !SND.enabled && !SND.start()) throw new Error('there is no sound device here'); SND.setMuted(!v); soundLabel(); } },
+    { kind: 'slider', id: 'look', label: 'Look speed', value: drive.lookSpeed, min: 0.4, max: 2, step: 0.1, format: (v) => v.toFixed(1) + '×', onChange: (v) => { drive.lookSpeed = v; } },
+    ...(drive.on ? [{ kind: 'button', id: 'tour', label: 'Hand back to the tour', onActivate: () => { drive.on = false; UI.close(); stamp('Back to the tour', '#fff'); } }] : []),
+  ],
+};
+let menuByTour = false;
+$('menuBtn').onclick = () => UI.open(pauseMenu);
 // Bench: a key pattern through the real DOM path, every 30 frames (W held for 3 frames, F tapped).
 function benchKeys() {
   const k = frame % 30;
@@ -591,7 +612,7 @@ function trackEdits() {
   if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
   if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
+const rec = { uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -630,10 +651,18 @@ function loop(now) {
   if (BENCH) benchKeys();
   INPUT.update();
   const inp = INPUT.last;
-  if (BENCH) rec.inputMs.push(+INPUT.map.stats.sampleMs.toFixed(4)); else handInput(inp);
-  if (drive.on && !tour.paused) { clock += dt * 1000; turn = driveStep(dt, inp); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: 'grass' }, dt); }
+  const u0 = performance.now();
+  UI.handle(inp, dt);
+  const uiHandleMs = performance.now() - u0;
+  const menuHas = UI.captures;
+  if (BENCH) rec.inputMs.push(+INPUT.map.stats.sampleMs.toFixed(4)); else if (!menuHas) handInput(inp);
+  if (drive.on && (tour.paused || menuHas)) { /* in control and in a menu: hold still */ }
+  else if (drive.on) { clock += dt * 1000; turn = driveStep(dt, inp); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: 'grass' }, dt); }
   else if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: PHASES[tour.i].dig ? 'dirt' : 'grass' }, dt); }
   lastTurn = turn;
+  const u1 = performance.now();
+  UI.update();
+  if (BENCH) { const ms = +(uiHandleMs + performance.now() - u1).toFixed(4); rec.uiMs.push(ms); if (UI.isOpen) rec.uiMenuMs.push(ms); }
   if (BENCH) { trackEdits(); rec.staleAge.push(O.vox.stats.staleVisibleAge); }
   const y = camera.position.y;
   stream(tour.x, y, tour.z, BUDGET_MS, 6);
@@ -720,6 +749,7 @@ async function finish() {
     gate: GATE.log, teleports, zonesLearned: ZM.state.zones, pool: { ...POOL.stats, healthy: POOL.healthy },
     origin: { ...O.vox.stats }, typical: { ...L.vox.stats },
     input: { ...INPUT.map.stats, health: INPUT.getHealth() },
+    ui: { ...UI.stats, open: UI.isOpen, screen: UI.top?.id ?? null, focused: UI.focused, hasView: UI.hasView },
     phases: PHASES.map((p) => p.name), net: { mode: netMode, laps: MP.laps, log: MP.log.map((l) => ({ t: Math.round(l.t), s: l.s })) },
   };
 }

@@ -225,6 +225,8 @@ export class InputMap {
   private readonly deadZone: number;
   private readonly stickRadius: number;
   private readonly maxQueue: number;
+  /** A pending capture(): the next raw key, pad button or stick push becomes a binding. */
+  private capturing: { done: (b: Binding | null) => void; until: number; keys: Set<string>; pads: Set<string> } | null = null;
   readonly stats: InputStats = { frames: 0, events: 0, sampleMs: 0, maxSampleMs: 0, latencyMs: 0, maxLatencyMs: 0, forcedReleases: 0, dropped: 0 };
 
   constructor(o: InputOptions = {}) {
@@ -272,6 +274,11 @@ export class InputMap {
       if (e.t < oldest) oldest = e.t;
       switch (e.kind) {
         case "key":
+          if (e.down && this.capturing && !this.capturing.keys.has(e.code)) {
+            this.finishCapture(e.code === "Escape" ? null : { device: "key", code: e.code });
+            this.keys.add(e.code); // held, but not tapped: the press that was captured does not act
+            break;
+          }
           if (e.down) { this.keys.add(e.code); this.tapped.add("k:" + e.code); } else this.keys.delete(e.code);
           this.device = "keyboard";
           break;
@@ -291,17 +298,33 @@ export class InputMap {
     this.queue.length = 0;
 
     const pads = this.readPads();
+    if (this.capturing) {
+      const c = this.capturing;
+      for (const p of pads) {
+        p.buttons.forEach((b, i) => { if (this.capturing === c && buttonValue(b) >= 0.5 && !c.pads.has(`${p.index}b${i}`)) this.finishCapture({ device: "pad-button", index: i }); });
+        p.axes.forEach((v, i) => { if (this.capturing === c && Math.abs(v) >= 0.5 && !c.pads.has(`${p.index}a${i}`)) this.finishCapture({ device: "pad-axis", index: i, sign: v < 0 ? -1 : 1 }); });
+      }
+      if (this.capturing === c && t0 >= c.until) this.finishCapture(null);
+    }
+    // While capturing, and after it until every key and pad input is let go, actions read idle,
+    // so the press that was captured does not also act when the frame after it reads it held.
+    if (this.hush && this.keys.size === 0 && this.virtuals.size === 0 && !this.touch && [...this.padsDown.values()].every((h) => h.size === 0)) this.hush = false;
+    const quiet = this.capturing !== null || this.hush;
     const actions: Record<string, ActionState> = {};
     for (const a of this.actions) {
       let value = 0;
       let tapped = false;
+      // A key pressed and let go between two samples still moves an axis for one frame.
+      let tapAxis = 0;
       for (const b of this.bindings[a.id] ?? []) {
         const v = this.read(b, pads);
         if (a.kind === "button") { if (v > value) value = v; } else value += v;
-        if (b.device === "key" && this.tapped.has("k:" + b.code)) tapped = true;
+        if (b.device === "key" && this.tapped.has("k:" + b.code)) { tapped = true; if (!this.keys.has(b.code)) tapAxis += b.sign ?? 1; }
         if (b.device === "virtual" && this.tapped.has("v:" + b.id)) tapped = true;
       }
-      value = a.kind === "axis" ? clamp1(value) : value >= 0.5 ? 1 : 0;
+      if (a.kind === "axis" && value === 0) value = tapAxis;
+      value = quiet ? 0 : a.kind === "axis" ? clamp1(value) : value >= 0.5 ? 1 : 0;
+      if (quiet) tapped = false;
       const down = a.kind === "button" ? value === 1 : value !== 0;
       const was = this.prev[a.id]!.down;
       actions[a.id] = { value, down, pressed: (down && !was) || (tapped && !was), released: !down && (was || tapped) };
@@ -402,6 +425,57 @@ export class InputMap {
     this.bindings[action] = list;
     const why = moved.length ? `${reason} It was taken from ${moved.map((m) => `"${m}"`).join(", ")}.` : reason;
     return this.pinRecord(action, why);
+  }
+
+  /**
+   * Wait for the next key, gamepad button or stick push and hand it over as a binding (stick
+   * pushes carry the direction as sign). Escape or the timeout hands over null. Keys and pad
+   * inputs already held when capture starts are ignored. Until it ends, and then until every
+   * input is let go, every action reads idle, so the captured press does not also act.
+   * Returns a cancel function.
+   */
+  capture(done: (b: Binding | null) => void, timeoutMs = 10000): () => void {
+    this.finishCapture(null);
+    const pads = new Set<string>();
+    let list: readonly (GamepadLike | null)[] = [];
+    try { list = this.gamepads() ?? []; } catch { list = []; }
+    for (const p of list) {
+      if (!p || !p.connected) continue;
+      p.buttons.forEach((b, i) => { if (buttonValue(b) >= 0.5) pads.add(`${p.index}b${i}`); });
+      p.axes.forEach((v, i) => { if (Math.abs(v) >= 0.5) pads.add(`${p.index}a${i}`); });
+    }
+    this.pollPads = true; // a pad that connects mid-capture must be seen
+    const c = { done, until: this.now() + timeoutMs, keys: new Set(this.keys), pads };
+    this.capturing = c;
+    return () => { if (this.capturing === c) this.finishCapture(null); };
+  }
+
+  get isCapturing(): boolean {
+    return this.capturing !== null;
+  }
+
+  private hush = false;
+  private finishCapture(b: Binding | null): void {
+    const c = this.capturing;
+    if (!c) return;
+    this.capturing = null;
+    this.hush = true;
+    try { c.done(b); } catch { /* a failing callback must not break input */ }
+  }
+
+  /**
+   * Replace this action's bindings of the same kind and direction (keys, gamepad buttons, a
+   * stick axis, touch or on-screen) with `binding`. Changing Jump from Space to J keeps the
+   * gamepad's A button.
+   */
+  replace(action: string, binding: Binding, reason = "Changed by the player."): BindingPin {
+    if (!this.bindings[action]) throw new Error(`Unknown action "${action}".`);
+    if (!isBinding(binding)) throw new Error("That is not a valid binding.");
+    const sign = binding.sign ?? 1;
+    // A stick axis drives both directions of an axis action, so it replaces the old axis whatever its sign.
+    const bothWays = binding.device === "pad-axis";
+    this.bindings[action] = this.bindings[action]!.filter((b) => b.device !== binding.device || (!bothWays && (b.sign ?? 1) !== sign));
+    return this.rebind(action, binding, reason);
   }
 
   /** Remove one binding from an action. */
@@ -529,10 +603,14 @@ function buttonValue(b: { pressed: boolean; value: number } | number): number {
   return b.pressed ? Math.max(1, b.value) : b.value;
 }
 
+const NOT_TEXT = new Set(["range", "checkbox", "radio", "button", "submit", "reset", "color"]);
+
 function isTyping(target: any): boolean {
   if (!target) return false;
   const tag = String(target.tagName ?? "").toUpperCase();
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!target.isContentEditable;
+  // Sliders, checkboxes and buttons take no text: keys on them still drive actions (and menus).
+  if (tag === "INPUT") return !NOT_TEXT.has(String(target.type ?? "text").toLowerCase());
+  return tag === "TEXTAREA" || tag === "SELECT" || !!target.isContentEditable;
 }
 
 function structuredCloneBindings(src: Record<string, readonly Binding[]>): Record<string, Binding[]> {
