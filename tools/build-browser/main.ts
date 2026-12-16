@@ -125,21 +125,27 @@ const threeSources: Record<string, string> = {
 };
 for (const [name, src] of Object.entries(threeSources)) writeFileSync(resolve(root, `dist/three-${name}.js`), src);
 
-// A single-file copy of the showcase, with everything inlined, for hosting anywhere.
-// Libraries the page loads on demand are inlined as inert text blocks it can execute later.
-const showcase = readFileSync(resolve(root, "examples/showcase/index.html"), "utf8");
+// Single-file copies of the showcases, with everything inlined, for hosting anywhere.
+// Libraries a page loads on demand are inlined as inert text blocks it can execute later.
 const tag = '<script src="../../dist/origin-engine.browser.js"></script>';
-if (!showcase.includes(tag)) throw new Error("examples/showcase/index.html no longer loads the kit");
 const inert = (id: string, src: string) => `<script type="text/plain" id="${id}">${src.replace(/<\/(script)/gi, "<\\/$1")}</script>`;
 const embedded = Object.entries(threeSources).map(([name, src]) => inert(`src-three-${name}`, src)).join("\n");
-const appTag = '<script src="./showcase.js"></script>';
-if (!showcase.includes(appTag)) throw new Error("examples/showcase/index.html no longer loads showcase.js");
-const app = readFileSync(resolve(root, "examples/showcase/showcase.js"), "utf8");
-const single = showcase
-  .replace(tag, () => `<script>\n${out}</script>\n${embedded}`)
-  .replace(appTag, () => `<script>\n${app}</script>`);
-if (/src="https?:/.test(single)) throw new Error("dist/showcase.html would load a script from the network");
-writeFileSync(resolve(root, "dist/showcase.html"), single);
+const pages = [
+  { dir: "examples/showcase", app: "showcase.js", out: "dist/showcase.html" },
+  { dir: "examples/voxel", app: "voxel.js", out: "dist/voxel.html" },
+];
+const sizes: string[] = [];
+for (const page of pages) {
+  const html = readFileSync(resolve(root, page.dir, "index.html"), "utf8");
+  if (!html.includes(tag)) throw new Error(`${page.dir}/index.html no longer loads the kit`);
+  const appTag = `<script src="./${page.app}"></script>`;
+  if (!html.includes(appTag)) throw new Error(`${page.dir}/index.html no longer loads ${page.app}`);
+  const app = readFileSync(resolve(root, page.dir, page.app), "utf8");
+  const single = html.replace(tag, () => `<script>\n${out}</script>\n${embedded}`).replace(appTag, () => `<script>\n${app}</script>`);
+  if (/src="https?:/.test(single)) throw new Error(`${page.out} would load a script from the network`);
+  writeFileSync(resolve(root, page.out), single);
+  sizes.push(`${page.out} ${(single.length / 1024).toFixed(0)} KB`);
+}
 console.log(`dist/origin-engine.browser.js — ${order.length} modules, ${(out.length / 1024).toFixed(1)} KB`);
 console.log(`dist/three-webgl2.js ${(threeSources.webgl2!.length / 1024).toFixed(0)} KB, dist/three-webgpu.js ${(threeSources.webgpu!.length / 1024).toFixed(0)} KB (three ${threeVersion})`);
-console.log(`dist/showcase.html ${(single.length / 1024).toFixed(0)} KB, no network scripts`);
+console.log(`${sizes.join(", ")}, no network scripts`);

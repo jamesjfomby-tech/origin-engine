@@ -236,15 +236,16 @@ export class GenerationPool {
     return before - this.queue.length;
   }
 
-  take<K extends GenerationResult["kind"]>(kind: K): Extract<GenerationResult, { kind: K }>[] {
+  /** Finished results of a kind, optionally only those `mine` accepts (by job id). */
+  take<K extends GenerationResult["kind"]>(kind: K, mine?: (id: number) => boolean): Extract<GenerationResult, { kind: K }>[] {
     const out: any[] = [];
-    this.inbox = this.inbox.filter((r) => (r.kind === kind ? (out.push(r), false) : true));
+    this.inbox = this.inbox.filter((r) => (r.kind === kind && (!mine || mine(r.id)) ? (out.push(r), false) : true));
     return out;
   }
 
-  takeLost<K extends GenerationJob["kind"]>(kind: K): Extract<GenerationJob, { kind: K }>[] {
+  takeLost<K extends GenerationJob["kind"]>(kind: K, mine?: (id: number) => boolean): Extract<GenerationJob, { kind: K }>[] {
     const out: any[] = [];
-    this.lost = this.lost.filter((j) => (j.kind === kind ? (out.push(j), false) : true));
+    this.lost = this.lost.filter((j) => (j.kind === kind && (!mine || mine(j.id)) ? (out.push(j), false) : true));
     return out;
   }
 
@@ -352,12 +353,13 @@ export class VoxelBuilderAdapter {
     this.ids.add(this.pool.submit({ ...job, kind: "voxel" }, priority));
   }
   collect(): VoxelResult[] {
-    const out = this.pool.take("voxel");
+    // Several voxel worlds can share a pool: each adapter takes only its own jobs.
+    const out = this.pool.take("voxel", (id) => this.ids.has(id));
     for (const r of out) this.ids.delete(r.id);
     return out;
   }
   failed(): VoxelJob[] {
-    const out = this.pool.takeLost("voxel");
+    const out = this.pool.takeLost("voxel", (id) => this.ids.has(id));
     for (const j of out) this.ids.delete(j.id);
     return out;
   }

@@ -132,7 +132,7 @@ export function summarize(raw: any) {
 
 // ---------- static server ----------
 const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".css": "text/css" };
-function serve(): Promise<{ url: string; close: () => void }> {
+export function serve(): Promise<{ url: string; close: () => void }> {
   const server = createServer(async (req, res) => {
     const path = normalize(join(root, decodeURIComponent((req.url ?? "/").split("?")[0]!)));
     if (!path.startsWith(root)) {

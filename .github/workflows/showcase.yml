@@ -36,6 +36,7 @@ jobs:
           mkdir -p _site
           cp dist/showcase.html _site/index.html
           cp dist/showcase.html _site/showcase.html
+          cp dist/voxel.html _site/voxel.html
           cp dist/origin-engine.browser.js _site/
       - uses: actions/configure-pages@v5
         if: github.event_name != 'pull_request'

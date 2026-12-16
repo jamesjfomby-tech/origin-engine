@@ -20,7 +20,7 @@ export class TypicalVoxelStreamer {
   readonly chunks = new Map<string, VoxelChunk>();
   edits: VoxelEdit[] = [];
   editVersion = 0;
-  readonly stats = { desired: 0, ready: 0, lastMs: 0 };
+  readonly stats = { desired: 0, ready: 0, missingNear: 0, lastMs: 0 };
   private field;
   private bounds = new Map<string, [number, number]>();
 
@@ -125,6 +125,10 @@ export class TypicalVoxelStreamer {
     }
     let ready = 0;
     for (const c of this.chunks.values()) if (c.mesh) ready++;
+    // Chunks within two chunks of the traveler that hold no mesh yet: visible holes.
+    let missingNear = 0;
+    for (const t of todo) if (t.d <= 4 && !this.chunks.get(t.k)?.mesh) missingNear++;
+    this.stats.missingNear = missingNear;
     this.stats.desired = want.size;
     this.stats.ready = ready;
     this.stats.lastMs = performance.now() - t0;

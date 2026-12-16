@@ -244,3 +244,19 @@ test("a zone's settled level is remembered for the next visit", () => {
   for (let i = 0; i < 300; i++) g.frame({ t: i * 16.7, frameMs: 16.7, workMs: 9, zone: "5,5" });
   assert.equal(zones.arrivalLevel("5,5"), g.level);
 });
+
+test("heat is detected from fixed work slowing down, not from a heavier scene", async () => {
+  const { referenceKernel } = await import("../packages/experience/src/zones.ts");
+  const ms = referenceKernel();
+  assert.ok(ms > 0 && ms < 50);
+  const g = new ZeroSettings({ length: 5, start: 2, thermal: new ThermalEstimator(0.25, 5000) });
+  let t = 0;
+  // The scene gets twice as heavy; the reference kernel stays at 0.2 ms: not warm.
+  for (let i = 0; i < 1200; i++) g.frame({ t: (t += 16.7), frameMs: 16.7, workMs: i < 600 ? 6 : 12, zone: "a", referenceMs: i % 12 ? undefined : 0.2 });
+  assert.ok(!g.thermal.warm);
+  // The kernel slows by 60% and stays slow: warm, and the target becomes 30 FPS.
+  for (let i = 0; i < 1200; i++) g.frame({ t: (t += 16.7), frameMs: 16.7, workMs: 6, zone: "a", referenceMs: i % 12 ? undefined : 0.32 });
+  assert.ok(g.thermal.warm);
+  g.frame({ t: (t += 16.7), frameMs: 16.7, workMs: 6, zone: "a" });
+  assert.equal(g.target.targetMs, 33.3);
+});

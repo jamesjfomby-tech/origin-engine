@@ -160,9 +160,24 @@ export class ZoneMemory {
 }
 
 /**
- * Watches the cost of the same work over time. A device that throttles runs the same level
- * of detail slower and slower; when the cost at a level stays `rise` above its first
- * settled cost for `holdMs`, the device is warm. It cools when the cost returns.
+ * A fixed piece of CPU work, timed. A throttling device runs it slower; a heavier scene
+ * does not, so its timing separates heat from workload. About 0.1–0.3 ms on a laptop.
+ */
+let kernelSink = 0;
+export function referenceKernel(repeat = 1): number {
+  const t0 = globalThis.performance ? performance.now() : Date.now();
+  let acc = 0;
+  for (let r = 0; r < repeat; r++) for (let i = 1; i < 60000; i++) acc += Math.sqrt(i) * 1.0000001;
+  kernelSink = acc;
+  return (globalThis.performance ? performance.now() : Date.now()) - t0;
+}
+export const kernelResult = () => kernelSink;
+
+/**
+ * Watches the cost of the same work over time. A device that throttles runs the same work
+ * slower and slower; when the cost of a key (a reference kernel, or one level of detail on
+ * a fixed scene) stays `rise` above its settled cost for `holdMs`, the device is warm. It
+ * cools when the cost returns. Feed it work whose size does not change with the scene.
  */
 export class ThermalEstimator {
   readonly rise: number;

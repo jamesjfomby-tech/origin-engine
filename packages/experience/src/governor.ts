@@ -49,6 +49,8 @@ export interface FrameInput {
   /** The zone the traveler is heading into and when it will arrive. */
   nextZone?: { zone: string; etaMs: number } | null;
   power?: PowerState;
+  /** Timing of referenceKernel() this frame, if it ran. Drives heat detection. */
+  referenceMs?: number;
   workload?: WorkloadSignals;
 }
 
@@ -112,6 +114,9 @@ export class ZeroSettings {
       this.masker.propose(this.ruled, f.t, `Moment is ${m}: ${profile.summary}`, shift > 0);
     }
 
+    // Heat: the same fixed work getting slower (not the scene getting heavier).
+    if (f.referenceMs !== undefined) this.thermal.observe(f.t, -1, f.referenceMs);
+
     // Frame-time rule over windows. A frame that missed its slot counts at its full
     // length; otherwise the CPU work is the cost (vsync hides headroom in the delta).
     const cost = f.frameMs > this.target.targetMs * 1.15 ? f.frameMs : f.workMs;
@@ -120,7 +125,6 @@ export class ZeroSettings {
       const sorted = [...this.costs].sort((a, b) => a - b);
       const c = sorted[Math.floor(sorted.length / 2)]!;
       this.costs.length = 0;
-      this.thermal.observe(f.t, this.level, c);
       const budget = this.target.targetMs * this.target.headroom;
       if (c > budget && this.level === this.ruled) {
         if (this.justStepped) {

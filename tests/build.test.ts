@@ -17,18 +17,20 @@ test("the browser kit builds without a bundler and exposes the engine", () => {
   const ladder = new K.HorizonLadder(0, 0, { height: K.sampleHeight, levels: 3, gridCells: 8 });
   assert.equal(ladder.covers(0, 0), true);
   for (const name of ["ThreeBackend", "CoverageProbe", "decideBackend", "makeSurface", "lightPlan"]) assert.ok(K[name], name);
+  for (const name of ["VoxelWorld", "TypicalVoxelStreamer", "VoxelCollision", "ZeroSettings", "Calibrator", "ZoneMemory", "EventReadiness"]) assert.ok(K[name], name);
   const html = readFileSync("dist/showcase.html", "utf8");
   assert.ok(html.includes("OriginEngineKit") && !html.includes("../../dist/origin-engine.browser.js"));
 });
 
-test("the single-file showcase embeds three.js for both backends and loads nothing from the network", () => {
-  const html = readFileSync("dist/showcase.html", "utf8");
-  assert.ok(html.includes('id="src-three-webgl2"') && html.includes('id="src-three-webgpu"'));
-  assert.ok(!/<script[^>]+src="https?:/i.test(html), "no script is fetched from a CDN");
-  assert.ok(!html.includes('src="./showcase.js"'), "the showcase script is inlined");
-  // Inert blocks must not close early: the only </script> inside them is escaped.
-  const blocks = html.split('<script type="text/plain"').length - 1;
-  assert.equal(blocks, 2);
+test("the single-file showcases embed three.js for both backends and load nothing from the network", () => {
+  for (const [page, app] of [["dist/showcase.html", "showcase.js"], ["dist/voxel.html", "voxel.js"]]) {
+    const html = readFileSync(page!, "utf8");
+    assert.ok(html.includes('id="src-three-webgl2"') && html.includes('id="src-three-webgpu"'), page);
+    assert.ok(!/<script[^>]+src="https?:/i.test(html), `${page}: no script is fetched from a CDN`);
+    assert.ok(!html.includes(`src="./${app}"`), `${page}: the page script is inlined`);
+    // Inert blocks must not close early: the only </script> inside them is escaped.
+    assert.equal(html.split('<script type="text/plain"').length - 1, 2, page);
+  }
   for (const name of ["webgl2", "webgpu"]) {
     const src = readFileSync(`dist/three-${name}.js`, "utf8");
     assert.match(src.slice(0, 200), /three\.js 0\.\d+\.\d+, MIT/);

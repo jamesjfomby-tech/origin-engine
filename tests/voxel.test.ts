@@ -295,3 +295,20 @@ test("reducing detail drops the finest levels in the periphery only, and the gro
   settleWorld(w, 0, 50, 0);
   assert.equal(w.stats.desired, full, "reversible");
 });
+
+test("two voxel worlds sharing one worker pool each get only their own chunks", async () => {
+  const pool = new GenerationPool({ size: 2, spawn: () => new LoopWorker() });
+  const a = new VoxelWorld({ spec: SPEC, levels: 2, radius: 1, builder: pool.voxelBuilder() });
+  const b = new TypicalVoxelStreamer({ spec: SPEC, viewChunks: 2, voxel: 2, builder: pool.voxelBuilder() });
+  for (let i = 0; i < 400; i++) {
+    a.update(0, 50, 0, { ms: 1 });
+    b.update(0, 50, 0, { ms: 1 });
+    pool.tick();
+    await settle();
+    if (i > 2 && a.stats.ready === a.stats.desired && b.stats.ready === b.stats.desired) break;
+  }
+  assert.equal(a.stats.ready, a.stats.desired);
+  assert.equal(b.stats.ready, b.stats.desired);
+  for (const c of a.chunks.values()) assert.equal(c.mesh && c.mesh.count ? Math.round((c.mesh.positions[0]! - c.cx * c.cells * c.voxel) / c.voxel) >= -1 : true, true);
+  for (const c of b.chunks.values()) if (c.mesh?.count) assert.ok(Math.abs(c.mesh.positions[0]! - c.cx * 32) <= 34, "a baseline chunk holds its own mesh");
+});

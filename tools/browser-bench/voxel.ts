@@ -1,0 +1,239 @@
+/**
+ * Voxel and zero-settings benchmark (slices 36, 41–44). Drives dist/voxel.html in
+ * Chromium twice in one browser profile: visit 1 starts with no memory, visit 2 starts
+ * from what visit 1 learned (signed zone memory in localStorage, key in IndexedDB).
+ * Writes benchmarks/browser/<label>.json.
+ *
+ *   npm run bench:voxel -- [--label voxel-workers] [--exec workers|main] [--warm] [--backend webgl2] [--visits 2]
+ */
+import { mkdir, writeFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { join, resolve, dirname } from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+import os from "node:os";
+import { describe, quantile, serve } from "./main.ts";
+import { perceptualScore } from "../../packages/experience/src/perceptual.ts";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const require = createRequire(import.meta.url);
+const PHASES = ["Walk", "Dig", "Gallop", "Teleport", "Combat", "Fly", "Land", "Menu"];
+const r3 = (v: number) => Math.round(v * 1000) / 1000;
+
+export interface VoxelBenchOptions {
+  label: string;
+  exec: "workers" | "main";
+  backend: string;
+  warm: boolean;
+  visits: number;
+  viewport: [number, number];
+  timeoutMs: number;
+}
+
+export function parseVoxelArgs(argv: string[]): VoxelBenchOptions {
+  const get = (k: string, d: string) => {
+    const i = argv.indexOf(`--${k}`);
+    return i >= 0 && argv[i + 1] && !argv[i + 1]!.startsWith("--") ? argv[i + 1]! : d;
+  };
+  const exec = get("exec", "workers") === "main" ? "main" : "workers";
+  const warm = argv.includes("--warm");
+  return {
+    exec,
+    warm,
+    backend: get("backend", "webgl2"),
+    visits: Math.max(1, Number(get("visits", "2"))),
+    label: get("label", `voxel-${exec}${warm ? "-warm" : ""}`),
+    viewport: [1280, 720],
+    timeoutMs: Number(get("timeout", "900000")),
+  };
+}
+
+/** Summary of one visit's raw record. */
+export function summarizeVisit(raw: any) {
+  const rec = raw.rec;
+  const frames: number[] = rec.frameMs;
+  const sorted = [...frames].sort((a, b) => a - b);
+  const over = (a: number[], v: number) => a.filter((x) => x > v).length;
+  const cov = (pairs: [number, number][]) => {
+    const v = pairs.map((p) => p[1]);
+    const byPhase: Record<string, number> = {};
+    for (const [f, c] of pairs) {
+      const name = PHASES[rec.phase[f] ?? 0]!;
+      byPhase[name] = Math.min(byPhase[name] ?? 1, c);
+    }
+    return { ...describe(v), mean: r3(v.reduce((a, b) => a + b, 0) / Math.max(1, v.length)), shareAtLeast995: r3(v.filter((x) => x >= 0.995).length / Math.max(1, v.length)), minByPhase: byPhase };
+  };
+  // 24.1: first interactive minute. A tuning stall is a frame over 50 ms within two frames
+  // of a detail change.
+  const minute = Math.min(frames.length, 3600);
+  const changeFrames = new Set<number>();
+  for (let i = 1; i < rec.level.length; i++) if (rec.level[i] !== rec.level[i - 1]) changeFrames.add(i);
+  let tuningStalls = 0;
+  for (let i = 0; i < minute; i++) if (frames[i]! > 50 && (changeFrames.has(i) || changeFrames.has(i - 1) || changeFrames.has(i - 2))) tuningStalls++;
+  const byLevel: Record<string, number[]> = {};
+  rec.level.forEach((l: number, i: number) => (byLevel[l] ??= []).push(rec.workMs[i]));
+  const levelCost = Object.fromEntries(Object.entries(byLevel).map(([l, v]) => [`level${+l + 1}`, { frames: v.length, workMsP50: r3(quantile([...v].sort((a, b) => a - b), 0.5)) }]));
+  const lastLevels = rec.level.slice(-600);
+  const settled = [...lastLevels].sort((a: number, b: number) => a - b)[Math.floor(lastLevels.length / 2)];
+  const changes: any[] = raw.changes;
+  const maskedBy: Record<string, number> = {};
+  for (const c of changes) maskedBy[c.maskedBy] = (maskedBy[c.maskedBy] ?? 0) + 1;
+  const p95 = quantile(sorted, 0.95), p99 = quantile(sorted, 0.99);
+  const groundR = rec.groundR.map((p: [number, number]) => p[1]);
+  const detail = rec.level.reduce((a: number, l: number) => a + (1 - l / 4), 0) / Math.max(1, rec.level.length);
+  const zones = (rec.zones as any[]).map((z) => {
+    const s = [...z.frames].sort((a: number, b: number) => a - b);
+    return { zone: z.zone, remembered: z.remembered, level: z.level, arrivalP99: s.length ? r3(quantile(s, 0.99)) : null, frames: s.length };
+  });
+  return {
+    frames: frames.length,
+    fps: r3(1000 / (frames.reduce((a, b) => a + b, 0) / Math.max(1, frames.length))),
+    frameMs: describe(frames),
+    stallsOver50ms: over(frames, 50),
+    mainThreadStreamingMs: {
+      typical: { ...describe(rec.streamMsL), framesOver2ms: over(rec.streamMsL, 2) },
+      origin: { ...describe(rec.streamMsR), framesOver2ms: over(rec.streamMsR, 2), workerMessages: describe(rec.handlerMs) },
+    },
+    groundCoverage: { typical: cov(rec.groundL), origin: cov(rec.groundR) },
+    nearChunksMissing: {
+      typical: { max: Math.max(0, ...rec.missingL), framesWithAny: rec.missingL.filter((v: number) => v > 0).length },
+      origin: { max: Math.max(0, ...rec.missingR), framesWithAny: rec.missingR.filter((v: number) => v > 0).length },
+    },
+    edits: rec.edits.length,
+    slice41: {
+      deviceClass: raw.deviceClass,
+      start: raw.calibration.start,
+      calibration: { level: raw.calibration.level + 1, costsMs: raw.calibration.costs.map((c: number | null) => (c === null ? null : r3(c))), probeFrames: raw.calibration.frames, loadMs: raw.calibration.loadMs, reason: raw.calibration.reason },
+      firstMinute: { frames: minute, over50ms: over(frames.slice(0, minute), 50), tuningStalls },
+      settledLevel: settled + 1,
+      workMsByLevel: levelCost,
+    },
+    slice42: {
+      changes: changes.length,
+      maskedBy,
+      quickReversals10s: raw.flips10s,
+      perceptualScore: r3(perceptualScore({ p95, p99, targetMs: 16.7, coverage: groundR.length ? Math.min(...groundR) : 1, detail })),
+    },
+    slice43: {
+      moments: raw.moments,
+      teleports: (raw.teleports as any[]).map((t) => ({
+        waitAfterCastMs: t.waitMs,
+        readyAtMs: raw.gate.find((g: any) => g.id === t.e.id && g.phase === "ready")?.t - t.scheduledAt,
+        castMs: t.e.at - t.scheduledAt,
+        framesAfterArrival: t.after.length,
+        over50msAfterArrival: t.after.filter((v: number) => v > 50).length,
+        p99AfterArrival: t.after.length ? quantile([...t.after].sort((a: number, b: number) => a - b), 0.99) : null,
+        nearChunksMissingAfterArrival: { typical: t.missingL, origin: t.missingR },
+      })),
+      gate: raw.gate,
+    },
+    slice44: {
+      zonesVisited: zones,
+      zonesLearned: raw.zonesLearned,
+      memory: raw.memory,
+      targetsMs: [...new Set(rec.targetMs)],
+      warmFrames: rec.warmMs.filter((v: number) => v > 0).length,
+      events: (raw.events as any[]).filter((e) => e.kind !== "remember"),
+    },
+    pool: raw.pool,
+    streamingSpikesOver4ms: rec.spikes,
+  };
+}
+
+/** 24.4 acceptance: on a second visit, arrival P99 in a zone is no worse than visit 1's settled P99 there. */
+export function compareVisits(first: ReturnType<typeof summarizeVisit>, second: ReturnType<typeof summarizeVisit>) {
+  const learned = first.slice44.zonesLearned as Record<string, { p99: number; level: number }>;
+  const rows = second.slice44.zonesVisited
+    .filter((z) => z.zone !== "*" && learned[z.zone] && z.arrivalP99 !== null && z.frames >= 30)
+    .map((z) => {
+      const firstArrival = first.slice44.zonesVisited.find((f) => f.zone === z.zone);
+      return {
+        zone: z.zone,
+        visit1ArrivalP99: firstArrival?.arrivalP99 ?? null,
+        visit1SettledP99: r3(learned[z.zone]!.p99),
+        visit2ArrivalP99: z.arrivalP99,
+        visit2StartLevel: z.level + 1,
+        remembered: z.remembered === null ? null : z.remembered + 1,
+        pass: z.arrivalP99! <= learned[z.zone]!.p99 * 1.001,
+      };
+    });
+  return { zones: rows, passed: rows.filter((r) => r.pass).length, of: rows.length, startLevel: { visit1: first.slice41.start, visit2: second.slice41.start } };
+}
+
+export async function runVoxel(o: VoxelBenchOptions) {
+  if (!existsSync(join(root, "dist/voxel.html"))) throw new Error("dist/voxel.html is missing. Run npm run build:browser first.");
+  const { chromium } = require("playwright");
+  const { url, close } = await serve();
+  const profile = join(os.tmpdir(), `origin-voxel-bench-${process.pid}`);
+  await rm(profile, { recursive: true, force: true });
+  const context = await chromium.launchPersistentContext(profile, {
+    headless: true,
+    viewport: { width: o.viewport[0], height: o.viewport[1] },
+    args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"],
+  });
+  const visits: any[] = [];
+  const errors: string[] = [];
+  const started = Date.now();
+  try {
+    for (let v = 0; v < o.visits; v++) {
+      const page = await context.newPage();
+      page.on("pageerror", (e: Error) => errors.push(`visit ${v + 1}: ${e.message}`));
+      page.on("console", (m: any) => {
+        if (m.type() === "error" && !/GPU stall due to ReadPixels/.test(m.text())) errors.push(`visit ${v + 1}: ${m.text().slice(0, 300)}`);
+      });
+      const q = new URLSearchParams({ bench: "1", memory: "1", exec: o.exec, backend: o.backend });
+      if (o.warm) q.set("warm", "1");
+      await page.goto(`${url}/dist/voxel.html?${q}`);
+      try {
+        await page.waitForFunction(() => (window as any).__originBench, null, { timeout: o.timeoutMs, polling: 1000 });
+      } catch (e) {
+        throw new Error(`visit ${v + 1} did not finish: ${(e as Error).message}. Page errors: ${errors.join(" | ") || "none"}`);
+      }
+      const raw = await page.evaluate(() => (window as any).__originBench);
+      if (raw.error) throw new Error(`The voxel showcase could not run: ${raw.error}`);
+      visits.push(raw);
+      await page.close();
+    }
+  } finally {
+    await context.close();
+    close();
+    await rm(profile, { recursive: true, force: true });
+  }
+  const summaries = visits.map(summarizeVisit);
+  const first = visits[0];
+  const result = {
+    label: o.label,
+    date: new Date().toISOString(),
+    engine: first.version,
+    params: { backend: first.backend, backendReason: first.backendReason, exec: first.exec, warm: o.warm, visits: o.visits, viewport: first.viewport },
+    env: {
+      browser: `Chromium (Playwright), headless`,
+      gpu: first.renderer,
+      softwareRendering: /swiftshader|llvmpipe|software/i.test(String(first.renderer)),
+      cpu: os.cpus()[0]?.model ?? "unknown",
+      cores: os.cpus().length,
+      platform: `${os.platform()} ${os.release()}`,
+      node: process.version,
+      wallSeconds: Math.round((Date.now() - started) / 1000),
+    },
+    visits: summaries,
+    secondVisit: summaries.length > 1 ? compareVisits(summaries[0]!, summaries[1]!) : null,
+    consoleErrors: errors,
+  };
+  await mkdir(join(root, "benchmarks/browser"), { recursive: true });
+  await writeFile(join(root, `benchmarks/browser/${o.label}.json`), JSON.stringify(result, null, 2) + "\n");
+  return result;
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const o = parseVoxelArgs(process.argv.slice(2));
+  const r = await runVoxel(o);
+  for (const [i, s] of r.visits.entries()) {
+    console.log(`visit ${i + 1}: ${s.frames} frames, FPS ${s.fps}, P95 ${s.frameMs.p95} P99 ${s.frameMs.p99}, stalls>50 ${s.stallsOver50ms}`);
+    console.log(`  ground min typical ${s.groundCoverage.typical.min} origin ${s.groundCoverage.origin.min}; near missing max typical ${s.nearChunksMissing.typical.max} origin ${s.nearChunksMissing.origin.max}`);
+    console.log(`  streaming P95/max typical ${s.mainThreadStreamingMs.typical.p95}/${s.mainThreadStreamingMs.typical.max} origin ${s.mainThreadStreamingMs.origin.p95}/${s.mainThreadStreamingMs.origin.max}`);
+    console.log(`  start ${s.slice41.start.source} L${s.slice41.start.level + 1}, calibrated L${s.slice41.calibration.level}, settled L${s.slice41.settledLevel}, changes ${s.slice42.changes} ${JSON.stringify(s.slice42.maskedBy)}`);
+  }
+  if (r.secondVisit) console.log(`second visit: ${r.secondVisit.passed}/${r.secondVisit.of} zones arrive at or under visit 1's settled P99`);
+  console.log(`wrote benchmarks/browser/${r.label}.json; console errors: ${r.consoleErrors.length}`);
+}

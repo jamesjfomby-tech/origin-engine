@@ -15,7 +15,8 @@
     "example": "node --experimental-strip-types examples/hello-world/main.ts",
     "build:browser": "node --experimental-strip-types tools/build-browser/main.ts",
     "bench:browser": "node --experimental-strip-types --no-warnings tools/browser-bench/main.ts",
-    "bench:section14": "node --experimental-strip-types --no-warnings tools/browser-bench/section14.ts"
+    "bench:section14": "node --experimental-strip-types --no-warnings tools/browser-bench/section14.ts",
+    "bench:voxel": "node --experimental-strip-types --no-warnings tools/browser-bench/voxel.ts"
   },
   "engines": {
     "node": ">=22"

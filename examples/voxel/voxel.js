@@ -1,0 +1,481 @@
+// Origin Engine voxel showcase: a diggable voxel world and the zero-settings player layer.
+// Two halves, one camera path, one per-frame budget: left is the usual voxel streaming,
+// right is Origin Engine (voxel clipmap + horizon impostor). There is no settings menu:
+// the engine calibrates during loading, adapts to the moment, masks every change, and
+// remembers each zone on this device.
+//
+// URL parameters (all optional):
+//   backend=webgl2|webgpu   render backend
+//   exec=workers|main       where voxel chunks are meshed (default workers)
+//   warm=1                  simulate a device that heats up and throttles (from the Fly phase)
+//   bench=1                 benchmark mode: steps the tour at a fixed 1/60 s per frame, records
+//                           every frame, publishes window.__originBench after one lap.
+//   memory=1                in bench mode, load and save memory (for the second-visit test)
+(async () => {
+const $ = (id) => document.getElementById(id);
+const K = window.OriginEngineKit;
+const Q = new URLSearchParams(location.search);
+const BENCH = Q.has('bench');
+const USE_MEMORY = !BENCH || Q.has('memory');
+const note = (t) => { $('note').textContent = t; };
+if (!K) { note('The engine kit did not load. Run npm run build:browser.'); return; }
+
+function loadThree(backend) {
+  const global = backend === 'webgpu' ? 'THREE_WEBGPU' : 'THREE';
+  if (window[global]) return Promise.resolve(window[global]);
+  return new Promise((resolve, reject) => {
+    const el = document.createElement('script');
+    const inline = document.getElementById('src-three-' + backend);
+    el.src = inline ? URL.createObjectURL(new Blob([inline.textContent], { type: 'text/javascript' })) : '../../dist/three-' + backend + '.js';
+    el.onload = () => (window[global] ? resolve(window[global]) : reject(new Error('three.js did not define ' + global)));
+    el.onerror = () => reject(new Error('three.js for ' + backend + ' could not load'));
+    document.head.appendChild(el);
+  });
+}
+
+const BASE_PR = BENCH ? 1 : Math.min(devicePixelRatio, 1.5);
+let B;
+try {
+  B = await K.ThreeBackend.create({ canvas: $('c'), requested: Q.get('backend') || 'auto', load: loadThree, antialias: !BENCH, pixelRatio: BASE_PR });
+} catch (e) {
+  note('No renderer could start: ' + e.message);
+  window.__originBench = { error: String(e.message) };
+  return;
+}
+const T3 = B.THREE;
+$('rnote').textContent = `Renderer: ${B.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}. ${B.reason}`;
+
+// ---------- 24.1: device class (coarse; the GPU string is read, classified, discarded) ----------
+const gl = B.backend === 'webgl2' ? B.renderer.getContext() : null;
+const signals = await K.readSignals(gl);
+const CLASS = K.deviceClass(signals);
+const RENDERER_NAME = signals.gpu || B.backend;
+
+// ---------- memory: signed and local. Keys in IndexedDB, saves in localStorage ----------
+const ls = {
+  getItem: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  setItem: (k, v) => { try { localStorage.setItem(k, v); } catch {} },
+  removeItem: (k) => { try { localStorage.removeItem(k); } catch {} },
+};
+function idb() { return new Promise((res, rej) => { const r = indexedDB.open('origin-engine', 1); r.onupgradeneeded = () => r.result.createObjectStore('keys'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }); }
+async function deviceKeys() {
+  try {
+    const db = await idb();
+    const get = () => new Promise((res, rej) => { const q = db.transaction('keys').objectStore('keys').get('device'); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+    let k = await get(); if (k) return k;
+    k = await K.generateSigningKeys();
+    await new Promise((res, rej) => { const t = db.transaction('keys', 'readwrite'); t.objectStore('keys').put(k, 'device'); t.oncomplete = res; t.onerror = () => rej(t.error); });
+    return k;
+  } catch { return null; }
+}
+const ZM = new K.ZoneMemory(CLASS);
+let KEYS = null, memNote = 'Memory is off in benchmark runs.';
+if (USE_MEMORY) {
+  KEYS = await deviceKeys();
+  memNote = KEYS ? (await ZM.load(ls, KEYS.publicKey)).reason : 'Memory unavailable in this browser.';
+}
+
+// ---------- the detail ladder: optional detail only, richest first ----------
+// Render scale, and the finest voxel level kept away from the player. Every level keeps
+// the ground complete: a coarser voxel level or the impostor always covers it.
+const LADDER = [
+  { scale: 1, min: 0 }, { scale: 0.85, min: 0 }, { scale: 0.72, min: 1 }, { scale: 0.6, min: 1 }, { scale: 0.5, min: 2 },
+];
+const START_PROFILE = await K.startingProfile(CLASS, LADDER.length, { own: ZM.arrivalLevel('*'), collective: null });
+
+// ---------- the world, as data ----------
+const SPEC = { seed: 7 };
+const SURFACE = { seed: 7 };
+const F = K.makeVoxelField(SPEC);
+const SURF = K.makeSurface(SURFACE);
+const WORLD = {
+  fog: '#e39a7a', fogNear: 260, fogFar: 2400,
+  sky: { top: '#2a1d4d', mid: '#a2588a', horizon: '#ffb08a' },
+  sun: { color: '#ffb27a', intensity: 2.8, position: [-300, 180, -600], disc: '#ffe2b8' },
+  hemi: { sky: '#ffd2b0', ground: '#3a2a4a', intensity: 2.6 },
+};
+const START = { x: -260, z: 0 };
+const BUDGET_MS = 1.2; // main-thread streaming per frame, both sides
+const POOL = K.GenerationPool.browser(K.source, { size: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2)) });
+const ATT = new K.AttentionMap();
+
+const O = { world: B.createWorld(WORLD), calls: 0, ground: 1, streamMs: 0 };
+O.vox = new K.VoxelWorld({ spec: SPEC, levels: 5, cells: 16, baseVoxel: 1, radius: 2, attention: (x, y, z) => ATT.importance(x, y, z) });
+O.ladder = new K.HorizonLadder(START.x, START.z, { height: F.height, color: SURF.color, levels: 4, gridCells: 64, baseSpacing: 16 });
+O.hole = B.holedGroundMaterial();
+O.ladderView = B.ladderView(O.world, O.ladder, O.hole.material);
+O.view = B.voxelView(O.world, O.vox);
+const L = { world: B.createWorld(WORLD), calls: 0, ground: 1, streamMs: 0 };
+L.vox = new K.TypicalVoxelStreamer({ spec: SPEC, viewChunks: 8, voxel: 2 });
+L.view = B.voxelView(L.world, L.vox);
+const builders = { o: POOL.voxelBuilder(), l: POOL.voxelBuilder(), ladder: POOL.ladderBuilder(SURFACE) };
+let exec = Q.get('exec') === 'main' ? 'main' : 'workers';
+function applyExec() {
+  if (exec === 'workers' && !POOL.healthy) exec = 'main';
+  O.vox.builder = exec === 'workers' ? builders.o : undefined;
+  O.ladder.builder = exec === 'workers' ? builders.ladder : undefined;
+  L.vox.builder = exec === 'workers' ? builders.l : undefined;
+  [...$('execSeg').children].forEach((b) => b.classList.toggle('on', b.dataset.e === exec));
+}
+$('execSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; exec = b.dataset.e; applyExec(); };
+applyExec();
+let col = new K.VoxelCollision(F, O.vox.edits);
+
+// ---------- camera, layout, probe ----------
+const camera = new T3.PerspectiveCamera(62, 1, 0.3, 5200);
+const probe = new K.CoverageProbe(B, { width: 96, maxDistance: 1500, expectAsync: (cam, w, r, md) => POOL.expectMask(SPEC, cam, w, r, md) });
+let W = 0, Hh = 0, split = 'x';
+function layout() {
+  W = innerWidth; Hh = innerHeight; B.setSize(W, Hh); split = W >= Hh * 1.05 ? 'x' : 'y';
+  const hl = $('hl').style, hr = $('hr').style, dv = $('divider').style, st = $('stamp').style;
+  if (split === 'x') {
+    Object.assign(hl, { left: '0', top: '0', width: W / 2 + 'px' }); Object.assign(hr, { left: W / 2 + 'px', top: '0', width: W / 2 + 'px' });
+    Object.assign(dv, { left: W / 2 - 1 + 'px', top: '0', width: '2px', height: Hh + 'px' }); camera.aspect = W / 2 / Hh;
+  } else {
+    Object.assign(hl, { left: '0', top: '0', width: W + 'px' }); Object.assign(hr, { left: '0', top: Hh / 2 + 'px', width: W + 'px' });
+    Object.assign(dv, { left: '0', top: Hh / 2 - 1 + 'px', width: W + 'px', height: '2px' }); camera.aspect = W / (Hh / 2);
+  }
+  Object.assign(st, { left: '0', width: W + 'px', top: Hh * 0.4 + 'px' });
+  camera.updateProjectionMatrix(); probe.resize(camera.aspect);
+}
+addEventListener('resize', layout);
+layout();
+
+let applied = -1;
+function applyLevel(level) {
+  if (level === applied) return;
+  applied = level;
+  const d = LADDER[level];
+  B.renderer.setPixelRatio(BASE_PR * d.scale);
+  B.setSize(W, Hh);
+  O.vox.minLevel = d.min;
+}
+
+// ---------- streaming, shared by loading and play ----------
+let pendingHandler = 0, lastHandler = 0, lastSync = 0, lastUploads = 0;
+function stream(x, y, z, ms, inflight) {
+  const t0 = performance.now();
+  O.vox.protect = [{ x, z, r: 24 }];
+  O.vox.update(x, y, z, { ms, maxInFlight: inflight });
+  O.ladder.update(x, z, { maxVertices: 4096 });
+  const s0 = performance.now();
+  O.ladderView.sync(); O.view.sync();
+  lastSync = performance.now() - s0;
+  O.hole.setHole(O.vox.coverSquare());
+  const t1 = performance.now();
+  L.vox.update(x, y, z, { ms, maxInFlight: inflight });
+  L.view.sync();
+  const t2 = performance.now();
+  POOL.tick();
+  pendingHandler += POOL.stats.handlerMs - lastHandler; lastHandler = POOL.stats.handlerMs;
+  O.streamMs = t1 - t0; L.streamMs = t2 - t1;
+}
+
+// ---------- 24.1: residency and hidden calibration while the loading screen is up ----------
+const gy0 = col.groundY(START.x, START.z) ?? F.height(START.x, START.z);
+const POSES = [
+  { look: [START.x + 40, gy0 + 1.8, START.z - 40], at: [START.x, gy0 + 1.8, START.z] },
+  { look: [START.x - 60, gy0 - 8, START.z - 20], at: [START.x, gy0 + 1.8, START.z] },
+  { look: [START.x, gy0 + 20, START.z - 400], at: [START.x, gy0 + 60, START.z] },
+];
+function syncFrame() {
+  // Waiting on one pixel makes the frame's GPU work finish inside the measurement.
+  if (gl) { const px = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+}
+const cal = new K.Calibrator({
+  length: LADDER.length, start: START_PROFILE.level, targetMs: 16.7, frames: 3,
+  probes: POSES.map((p) => (level) => {
+    applyLevel(level);
+    camera.position.set(...p.at); camera.lookAt(...p.look);
+    const t0 = performance.now();
+    B.render(O.world, camera);
+    syncFrame();
+    return performance.now() - t0;
+  }),
+});
+const loadT0 = performance.now();
+await new Promise((resolve) => {
+  let calibrating = false;
+  const tick = () => {
+    stream(START.x, gy0 + 1.8, START.z, 8, 12);
+    const resident = O.vox.coverSquare() && O.vox.stats.uncovered === 0 && O.vox.stats.ready >= O.vox.stats.desired * 0.9;
+    if (!calibrating && (resident || performance.now() - loadT0 > 20000)) calibrating = true;
+    if (calibrating && cal.step()) return resolve();
+    const done = calibrating ? cal.frames / (POSES.length * 4 * 2) : Math.min(0.5, O.vox.stats.ready / Math.max(1, O.vox.stats.desired) / 2);
+    $('calbar').firstChild.style.width = Math.min(100, done * 100) + '%';
+    note(calibrating ? `Measuring this ${CLASS} device… (level ${applied + 1})` : `Building the start area… ${O.vox.stats.ready}/${O.vox.stats.desired} chunks`);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+});
+const CAL = { ...cal.result(), loadMs: Math.round(performance.now() - loadT0), start: START_PROFILE };
+note(`${CAL.reason} Start: ${START_PROFILE.reason}`);
+$('calbar').firstChild.style.width = '100%';
+// Worker results integrated while loading belong to loading, not to the first played frame.
+pendingHandler = 0; lastUploads = O.view.uploads;
+
+// ---------- the governor: the only "settings" there are ----------
+const G = new K.ZeroSettings({ length: LADDER.length, start: CAL.level, zones: ZM, thermal: new K.ThermalEstimator(0.25, 8000) });
+G.masker.set(CAL.level, 0, `Calibrated during loading: ${CAL.reason}`);
+applyLevel(G.level);
+
+// ---------- 24.3: readiness for game events ----------
+let reservedFor = null;
+const GATE = new K.EventReadiness({
+  prepare: (e) => O.vox.prepare(e.id, e.x, e.y, e.z),
+  residency: (e) => O.vox.readiness(e.x, e.y, e.z),
+  groundAt: (e) => col.groundY(e.x, e.z),
+  warmShaders: () => { try { B.renderer.compile?.(O.world.scene, camera); } catch {} return true; },
+  reserve: (e) => { reservedFor = e.id; },
+  release: (e) => { O.vox.cancelPrepare(e.id); },
+});
+
+// ---------- tour ----------
+const PHASES = [
+  { name: 'Walk', dur: 12, speed: 5, alt: 1.8 },
+  { name: 'Dig', dur: 8, speed: 0, alt: 1.8, dig: true },
+  { name: 'Gallop', dur: 12, speed: 24, alt: 2.4 },
+  { name: 'Teleport', dur: 3, speed: 0, alt: 1.8, teleport: true },
+  { name: 'Combat', dur: 10, speed: 2, alt: 1.8, combat: true },
+  { name: 'Fly', dur: 14, speed: 70, alt: 140 },
+  { name: 'Land', dur: 6, speed: 0, alt: 1.8 },
+  { name: 'Menu', dur: 4, speed: 0, alt: 1.8, menu: true },
+];
+const tour = { i: 0, t: 0, x: START.x, z: START.z, yaw: 0, look: 0, alt: 1.8, speed: 0, dist: 0, paused: false, laps: 0, digs: 0 };
+$('phases').innerHTML = PHASES.map((p, i) => `<button type="button" data-i="${i}">${p.name}</button>`).join('');
+$('phases').onclick = (e) => { const b = e.target.closest('button'); if (!b || BENCH) return; tour.i = +b.dataset.i; tour.t = 0; startPhase(); };
+$('pause').onclick = () => { tour.paused = !tour.paused; $('pause').textContent = tour.paused ? 'Resume' : 'Pause'; };
+let warm = false, warmSince = 0;
+$('warm').onclick = () => { warm = !warm; warmSince = clock; $('warm').classList.toggle('on', warm); };
+$('dig').onclick = () => dig('remove');
+$('forget').onclick = async () => { await ZM.forget(ls); G.reset(CAL.level, clock); stamp('Learning forgotten', '#fff'); };
+
+let clock = 0; // simulated ms
+let tp = null; const teleports = [];
+function forward() { return [-Math.sin(tour.yaw), -Math.cos(tour.yaw)]; }
+function dig(op) {
+  const [fx, fz] = forward();
+  const d = op === 'add' ? 10 : 7;
+  const x = tour.x + fx * d, z = tour.z + fz * d;
+  const g = col.groundY(x, z) ?? F.height(x, z);
+  const e = op === 'add' ? { x, y: g + 2, z, r: 2.2, op } : { x, y: g, z, r: 2.6, op };
+  O.vox.edit(e); L.vox.edit(e);
+  col = new K.VoxelCollision(F, O.vox.edits);
+  rec.edits.push({ t: Math.round(clock), op });
+}
+function startPhase() {
+  const p = PHASES[tour.i];
+  [...$('phases').children].forEach((b, i) => b.classList.toggle('on', i === tour.i));
+  stamp(p.name, '#fff');
+  $('menu').style.display = p.menu ? 'flex' : 'none';
+  tour.digs = 0;
+  if (p.combat) {
+    G.moments.declare('combat', clock, p.dur * 1000);
+    const [fx, fz] = forward();
+    ATT.targets = [{ x: tour.x, y: 0, z: tour.z, weight: 3, radius: 12 }, ...[-1, 0, 1].map((k) => ({ x: tour.x + fx * 15 + k * 6, y: 0, z: tour.z + fz * 15, weight: 2, radius: 4 }))];
+  } else ATT.targets = [{ x: tour.x, y: 0, z: tour.z, weight: 3, radius: 12 }];
+  if (p.teleport) {
+    const [fx, fz] = forward();
+    const x = tour.x + (fx * 0.8 - fz * 0.6) * 1800, z = tour.z + (fz * 0.8 + fx * 0.6) * 1800;
+    const e = { id: 'teleport-' + tour.laps, kind: 'teleport', x, y: F.height(x, z) + 2, z, at: clock + p.dur * 1000 };
+    tp = { e, scheduledAt: clock, waitMs: 0, arrivedAt: null, after: [], groundL: [], groundR: [], missingL: 0, missingR: 0 };
+    GATE.schedule(e, clock);
+  }
+}
+let stampT = 0;
+function stamp(text, color) { const s = $('stamp'); s.textContent = text; s.style.color = color; s.style.opacity = 1; clearTimeout(stampT); stampT = setTimeout(() => (s.style.opacity = 0), 1800); }
+
+let cut = false;
+function step(dt) {
+  const p = PHASES[tour.i];
+  tour.t += dt;
+  if (p.dig) {
+    const marks = [1, 2.5, 4];
+    if (tour.digs < marks.length && tour.t >= marks[tour.digs]) { dig('remove'); tour.digs++; }
+    if (tour.digs === marks.length && tour.t >= 5.5) { dig('add'); tour.digs++; }
+  }
+  if (p.teleport && tp && tp.arrivedAt === null && tour.t >= p.dur) {
+    // Arrive only when the destination is ready. The typical side gets no preparation.
+    if (GATE.canArrive(tp.e.id)) {
+      GATE.arrive(tp.e.id, clock);
+      tp.arrivedAt = clock; tp.waitMs = Math.round(clock - tp.e.at);
+      tour.x = tp.e.x; tour.z = tp.e.z; cut = true;
+      ATT.targets = [{ x: tour.x, y: 0, z: tour.z, weight: 3, radius: 12 }];
+      stamp('Teleported', '#5ff0d0');
+    } else { tour.t = p.dur; }
+  }
+  if (tour.t >= p.dur && !(p.teleport && tp && tp.arrivedAt === null)) {
+    if (p.teleport && tp) teleports.push(tp);
+    tour.i = (tour.i + 1) % PHASES.length; if (tour.i === 0) tour.laps++; tour.t = 0; startPhase();
+    if (warmFrom >= 0 && tour.i === warmFrom && !warm) { warm = true; warmSince = clock; $('warm').classList.add('on'); }
+  }
+  const P = PHASES[tour.i];
+  tour.speed += (P.speed - tour.speed) * Math.min(1, dt * (P.speed > tour.speed ? 1.2 : 2.5));
+  tour.alt += (P.alt - tour.alt) * Math.min(1, dt * (P.alt > tour.alt ? 0.45 : 0.9));
+  const prevYaw = tour.yaw + tour.look;
+  tour.yaw = 0.35 * Math.sin(tour.dist * 0.0012) + 0.2 * Math.sin(tour.dist * 0.004);
+  // Combat: the camera swings between targets (fast turns); digging: a slow look around.
+  tour.look = P.combat ? 1.1 * Math.sin(tour.t * 2.2) : P.dig ? 0.5 * Math.sin(tour.t * 0.6) : tour.look * (1 - Math.min(1, dt * 2));
+  const yaw = tour.yaw + tour.look;
+  const fx = -Math.sin(tour.yaw), fz = -Math.cos(tour.yaw);
+  tour.x += fx * tour.speed * dt; tour.z += fz * tour.speed * dt; tour.dist += tour.speed * dt;
+  const ground = tour.alt > 10 ? Math.max(F.height(tour.x, tour.z), F.height(tour.x + fx * 30, tour.z + fz * 30)) : (col.groundY(tour.x, tour.z) ?? F.height(tour.x, tour.z));
+  camera.position.set(tour.x, ground + tour.alt, tour.z);
+  const lx = -Math.sin(yaw), lz = -Math.cos(yaw);
+  const pitch = tour.alt > 40 ? -0.22 : P.dig ? -0.25 : -0.06;
+  camera.lookAt(tour.x + lx * 40, ground + tour.alt + pitch * 40, tour.z + lz * 40);
+  ATT.camera = { x: tour.x, y: ground + tour.alt, z: tour.z, fx: lx, fy: pitch, fz: lz };
+  if (ATT.targets[0]) { ATT.targets[0].x = tour.x; ATT.targets[0].z = tour.z; ATT.targets[0].y = ground; }
+  return Math.abs(yaw - prevYaw) / Math.max(dt, 1e-3);
+}
+const warmFrom = Q.get('warm') ? PHASES.findIndex((p) => p.name === 'Fly') : -1;
+
+// ---------- record ----------
+const rec = { spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [] };
+let zoneVisit = null;
+function zoneFrame(zone, frameMs) {
+  if (!zoneVisit || zoneVisit.zone !== zone) {
+    if (zoneVisit) rec.zones.push(zoneVisit);
+    zoneVisit = { zone, at: Math.round(clock), level: G.level, remembered: ZM.arrivalLevel(zone), frames: [] };
+  }
+  if (clock - zoneVisit.at < 3000) zoneVisit.frames.push(+frameMs.toFixed(2));
+}
+
+// ---------- main loop ----------
+let last = 0, frame = 0, running = false, lastRender = 0;
+function nextZone(zone) {
+  const [fx, fz] = forward();
+  for (let s = 0.25; s <= 3; s += 0.25) {
+    const z = K.gridZone(tour.x + fx * tour.speed * s, tour.z + fz * tour.speed * s);
+    if (z !== zone) return { zone: z, etaMs: s * 1000 };
+  }
+  return null;
+}
+function loop(now) {
+  requestAnimationFrame(loop);
+  const realMs = last ? now - last : 16.7; last = now;
+  if (!running) return;
+  const f0 = performance.now();
+  const dt = BENCH ? 1 / 60 : Math.min(0.05, realMs / 1000);
+  let turn = 0;
+  if (!tour.paused) { clock += dt * 1000; turn = step(dt); }
+  const y = camera.position.y;
+  stream(tour.x, y, tour.z, BUDGET_MS, 6);
+  GATE.tick(clock);
+  // Simulated heat: everything slows down by a factor that grows to 2× over 20 s, the way a
+  // throttling phone does. Frame work is padded, and the reference kernel runs that much slower.
+  const slow = warm ? 1 + Math.min(1, (clock - warmSince) / 20000) : 1;
+  let warmMs = 0;
+  if (slow > 1) { warmMs = (performance.now() - f0) * (slow - 1); const w0 = performance.now(); while (performance.now() - w0 < warmMs) {} }
+  // Heat check: a fixed piece of work, timed every 12 frames.
+  let referenceMs;
+  if (frame % 12 === 0) { referenceMs = K.referenceKernel(1); if (slow > 1) { const k0 = performance.now(); while (performance.now() - k0 < referenceMs * (slow - 1)) {} referenceMs *= slow; } }
+  // Menus cap the frame rate to save power.
+  const cap = G.moments.profile.capFps;
+  const half = split === 'x' ? [[0, 0, W / 2, Hh], [W / 2, 0, W / 2, Hh]] : [[0, Hh / 2, W, Hh / 2], [0, 0, W, Hh / 2]];
+  if (!cap || now - lastRender >= 1000 / cap - 2) {
+    L.calls = B.render(L.world, camera, half[0]).calls;
+    O.calls = B.render(O.world, camera, half[1]).calls;
+    lastRender = now;
+  }
+  const workMs = performance.now() - f0;
+  const zone = K.gridZone(tour.x, tour.z);
+  const P = PHASES[tour.i];
+  const change = G.frame({
+    t: clock, frameMs: realMs, workMs, angularSpeed: turn, cut, ui: !!P.menu, zone, nextZone: nextZone(zone), referenceMs,
+    power: { charging: signals.charging ?? null, level: signals.batteryLevel ?? null },
+    workload: { speed: tour.speed, uiOpen: !!P.menu },
+  });
+  if (reservedFor && tp && tp.arrivedAt !== null) {
+    // Arrival headroom: one step lighter, masked by the teleport cut, released by the rule when calm.
+    G.masker.propose(Math.min(LADDER.length - 1, G.level + 1), clock, 'Headroom reserved for the teleport arrival.');
+    reservedFor = null;
+  }
+  if (change) stamp(`Detail ${change.from + 1} → ${change.to + 1} (${change.maskedBy})`, '#5ff0d0');
+  applyLevel(G.level);
+  cut = false;
+  if (frame % 12 === 0) {
+    probe.measure(L.world, camera).then((v) => { L.ground = v; if (BENCH) rec.groundL.push([frame, +v.toFixed(4)]); });
+    probe.measure(O.world, camera).then((v) => { O.ground = v; if (BENCH) rec.groundR.push([frame, +v.toFixed(4)]); });
+  }
+  if (tp && tp.arrivedAt !== null && clock - tp.arrivedAt < 2000) {
+    tp.after.push(+realMs.toFixed(1));
+    tp.missingL = Math.max(tp.missingL, L.vox.stats.missingNear);
+    tp.missingR = Math.max(tp.missingR, O.vox.stats.missingNear);
+  }
+  zoneFrame(zone, realMs);
+  if (!P.menu && G.moments.current.moment !== 'cinematic') playLevels[G.level]++;
+  if (BENCH && O.streamMs + pendingHandler > 4) rec.spikes.push({ frame, phase: PHASES[tour.i].name, vox: +O.vox.stats.lastMs.toFixed(2), total: +O.streamMs.toFixed(2), handler: +pendingHandler.toFixed(2), sync: +lastSync.toFixed(2), uploads: O.view.uploads - lastUploads });
+  lastUploads = O.view.uploads;
+  if (BENCH) {
+    rec.frameMs.push(+realMs.toFixed(2)); rec.workMs.push(+workMs.toFixed(2));
+    rec.streamMsL.push(+L.streamMs.toFixed(3)); rec.streamMsR.push(+(O.streamMs + pendingHandler).toFixed(3)); rec.handlerMs.push(+pendingHandler.toFixed(3));
+    rec.level.push(G.level); rec.phase.push(tour.i); rec.missingL.push(L.vox.stats.missingNear); rec.missingR.push(O.vox.stats.missingNear);
+    rec.warmMs.push(+warmMs.toFixed(1)); rec.targetMs.push(G.target.targetMs);
+    if (tour.laps >= 1) finish();
+  }
+  pendingHandler = 0;
+  frame++;
+  if (frame % 6 === 0) hud();
+}
+
+let finished = false;
+async function finish() {
+  if (finished) return; finished = true; running = false;
+  if (zoneVisit) rec.zones.push(zoneVisit);
+  await saveMemory();
+  window.__originBench = {
+    version: K.version, backend: B.backend, backendReason: B.reason, renderer: RENDERER_NAME, exec, deviceClass: CLASS,
+    viewport: [W, Hh], calibration: CAL, memory: memNote, rec,
+    changes: G.masker.log, flips10s: G.masker.flipsWithin(10000), events: G.events, moments: G.moments.history,
+    gate: GATE.log, teleports, zonesLearned: ZM.state.zones, pool: { ...POOL.stats, healthy: POOL.healthy },
+    origin: { ...O.vox.stats }, typical: { ...L.vox.stats },
+  };
+}
+// The device-wide start for next time: the level held for the most gameplay frames
+// (menus and cinematics have their own targets and are not counted).
+const playLevels = new Array(LADDER.length).fill(0);
+async function saveMemory() {
+  if (!USE_MEMORY || !KEYS) return;
+  const s = [...rec.frameMs.slice(-600)].sort((a, b) => a - b);
+  const most = playLevels.some((n) => n > 0) ? playLevels.indexOf(Math.max(...playLevels)) : G.level;
+  ZM.record('*', most, s.length ? s[Math.floor(0.99 * (s.length - 1))] : 16.7);
+  try { await ZM.save(ls, KEYS.privateKey); } catch {}
+}
+if (!BENCH) { setInterval(saveMemory, 15000); addEventListener('pagehide', saveMemory); }
+
+// ---------- HUD ----------
+const pct = (v) => (v * 100).toFixed(v >= 0.999 ? 0 : 1) + '%';
+function hud() {
+  const set = (id, v, good) => { const el = $(id); el.textContent = v; el.className = good === undefined ? '' : good ? 'good' : 'bad'; };
+  set('lg', pct(L.ground), L.ground >= 0.995); set('rg', pct(O.ground), O.ground >= 0.995);
+  set('ln', String(L.vox.stats.missingNear), L.vox.stats.missingNear === 0); set('rn', String(O.vox.stats.missingNear), O.vox.stats.missingNear === 0);
+  set('ld', String(L.calls)); set('rd', String(O.calls));
+  $('lc').textContent = `${L.vox.stats.ready} chunks`; $('rc').textContent = `${O.vox.stats.visible} chunks + horizon`;
+  $('lns').textContent = `${L.streamMs.toFixed(2)} ms streaming`; $('rns').textContent = `${O.streamMs.toFixed(2)} ms streaming`;
+  $('cls').textContent = CLASS;
+  const d = LADDER[G.level];
+  $('lvl').textContent = `${G.level + 1} of ${LADDER.length} · scale ${d.scale} · finest voxel ${2 ** d.min} m`;
+  const m = G.moments.current;
+  $('mom').textContent = `${m.moment} (${m.source}) · ${G.target.targetMs.toFixed(1)} ms${G.thermal.warm ? ' · warm' : ''}`;
+  const zones = Object.keys(ZM.state.zones).filter((z) => z !== '*').length;
+  $('zon').textContent = `${K.gridZone(tour.x, tour.z)} · ${zones} remembered`;
+  const why = [
+    ...G.masker.log.slice(-4).map((r) => ({ t: r.t, s: `Detail ${r.from + 1}→${r.to + 1}, hidden by ${r.maskedBy}: ${r.reason}` })),
+    ...GATE.log.slice(-3).map((g) => ({ t: g.t, s: `${g.id} ${g.phase}: ${g.detail}` })),
+    ...G.events.filter((e) => e.kind !== 'remember').slice(-3).map((e) => ({ t: e.t, s: `${e.kind}: ${e.detail}` })),
+  ].sort((a, b) => b.t - a.t).slice(0, 6);
+  $('why').innerHTML = why.map((w) => `<div>${(w.t / 1000).toFixed(1)} s · ${w.s.replace(/</g, '&lt;')}</div>`).join('') + `<div>${memNote.replace(/</g, '&lt;')}</div>`;
+}
+
+function start() {
+  $('intro').style.display = 'none';
+  running = true; startPhase();
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL };
+}
+$('start').disabled = false;
+$('start').textContent = 'Start the tour';
+$('start').onclick = start;
+requestAnimationFrame(loop);
+if (BENCH) start();
+})();
