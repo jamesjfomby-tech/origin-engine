@@ -182,33 +182,57 @@ export const kernelResult = () => kernelSink;
 export class ThermalEstimator {
   readonly rise: number;
   readonly holdMs: number;
+  /** Readings per decision: the median of the last `samples` is compared, never one reading. */
+  readonly samples: number;
   private baseline = new Map<number, number>();
+  private recent = new Map<number, { t: number; ms: number }[]>();
   private warmSince: number | null = null;
   warm = false;
 
-  constructor(rise = 0.25, holdMs = 30000) {
+  constructor(rise = 0.25, holdMs = 30000, samples = 5) {
     this.rise = rise;
     this.holdMs = holdMs;
+    this.samples = Math.max(1, samples);
   }
 
-  /** Report a window's median cost at a level. */
+  /** Report one timing of the same work at a key (a level, or -1 for the reference kernel). */
   observe(t: number, level: number, costMs: number): void {
+    let r = this.recent.get(level);
+    if (!r) this.recent.set(level, (r = []));
+    r.push({ t, ms: costMs });
+    if (r.length > this.samples) r.shift();
+    // Timers are coarse and single readings jump (a timer tick, a pause), so decisions use
+    // the median of recent readings.
+    if (r.length < Math.min(this.samples, 3)) return;
+    const sorted = r.map((x) => x.ms).sort((a, b) => a - b);
+    const median = sorted[sorted.length >> 1]!;
     const b = this.baseline.get(level);
     if (b === undefined) {
-      this.baseline.set(level, costMs);
+      this.baseline.set(level, median);
       return;
     }
     // The baseline follows improvements only, so slow drift up is not absorbed.
-    if (costMs < b) this.baseline.set(level, b * 0.9 + costMs * 0.1);
-    const hot = costMs > b * (1 + this.rise);
-    if (hot) {
-      this.warmSince ??= t;
+    if (median < b) this.baseline.set(level, b * 0.9 + median * 0.1);
+    const limit = b * (1 + this.rise);
+    if (median > limit) {
+      // The streak began with the oldest slow reading still in the window.
+      this.warmSince ??= r.find((x) => x.ms > limit)?.t ?? t;
       if (t - this.warmSince >= this.holdMs) this.warm = true;
     } else {
       this.warmSince = null;
-      if (costMs <= b * (1 + this.rise / 2)) this.warm = false;
+      if (median <= b * (1 + this.rise / 2)) this.warm = false;
     }
   }
+}
+
+/**
+ * Repeat count that makes `referenceKernel` take at least `minMs`, so its timing is well
+ * above the browser's timer resolution (often 0.1 ms). Uses the fastest of a few runs.
+ */
+export function referenceRepeat(minMs = 1): number {
+  let best = Infinity;
+  for (let i = 0; i < 5; i++) best = Math.min(best, referenceKernel(1));
+  return Math.max(1, Math.ceil(minMs / Math.max(best, 0.02)));
 }
 
 export interface PowerState {

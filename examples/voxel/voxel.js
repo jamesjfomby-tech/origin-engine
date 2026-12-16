@@ -245,6 +245,8 @@ const tour = { i: 0, t: 0, x: START.x, z: START.z, yaw: 0, look: 0, alt: 1.8, sp
 $('phases').innerHTML = PHASES.map((p, i) => `<button type="button" data-i="${i}">${p.name}</button>`).join('');
 $('phases').onclick = (e) => { const b = e.target.closest('button'); if (!b || BENCH) return; tour.i = +b.dataset.i; tour.t = 0; startPhase(); };
 $('pause').onclick = () => { tour.paused = !tour.paused; $('pause').textContent = tour.paused ? 'Resume' : 'Pause'; };
+// The heat check times a kernel long enough (>= 1 ms) to sit well above timer resolution.
+const KERNEL_REPEAT = K.referenceRepeat(1);
 let warm = false, warmSince = 0;
 $('warm').onclick = () => { warm = !warm; warmSince = clock; $('warm').classList.toggle('on', warm); };
 $('dig').onclick = () => dig('remove');
@@ -369,7 +371,7 @@ function loop(now) {
   if (slow > 1) { warmMs = (performance.now() - f0) * (slow - 1); const w0 = performance.now(); while (performance.now() - w0 < warmMs) {} }
   // Heat check: a fixed piece of work, timed every 12 frames.
   let referenceMs;
-  if (frame % 12 === 0) { referenceMs = K.referenceKernel(1); if (slow > 1) { const k0 = performance.now(); while (performance.now() - k0 < referenceMs * (slow - 1)) {} referenceMs *= slow; } }
+  if (frame % 12 === 0) { referenceMs = K.referenceKernel(KERNEL_REPEAT); if (slow > 1) { const k0 = performance.now(); while (performance.now() - k0 < referenceMs * (slow - 1)) {} referenceMs *= slow; } }
   // Menus cap the frame rate to save power.
   const cap = G.moments.profile.capFps;
   const half = split === 'x' ? [[0, 0, W / 2, Hh], [W / 2, 0, W / 2, Hh]] : [[0, Hh / 2, W, Hh / 2], [0, 0, W, Hh / 2]];

@@ -206,6 +206,8 @@ test("a throttling device is detected and held at a steady 30 FPS; battery prefe
   assert.equal(powerTarget(base, { charging: false, level: 0.8 }, false).headroom, 0.7);
   assert.equal(powerTarget(base, { charging: null, level: null }, false).targetMs, 16.7);
   th.observe(60000, 2, 10);
+  assert.ok(th.warm, "one quick reading does not cool it");
+  for (let t = 61000; t < 64000; t += 1000) th.observe(t, 2, 10);
   assert.ok(!th.warm, "cools when cost returns");
 });
 
@@ -259,4 +261,31 @@ test("heat is detected from fixed work slowing down, not from a heavier scene", 
   assert.ok(g.thermal.warm);
   g.frame({ t: (t += 16.7), frameMs: 16.7, workMs: 6, zone: "a" });
   assert.equal(g.target.targetMs, 33.3);
+});
+
+test("thermal estimate ignores timer-quantized noise but catches sustained slowdown with quiet readings mixed in", async () => {
+  const { referenceRepeat, referenceKernel } = await import("../packages/experience/src/zones.ts");
+  const repeat = referenceRepeat(1);
+  assert.ok(repeat >= 1 && referenceKernel(repeat) >= 0.5);
+  // A 1 ms kernel on a 0.1 ms timer reads 1.0-1.2 ms, with a pause (2-3x) now and then.
+  // Several seeds, ten minutes each: never warm.
+  for (const start of [3, 11, 97, 1234]) {
+    const quiet = new ThermalEstimator(0.25, 8000);
+    let seed = start;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let t = 0; t < 600000; t += 200) {
+      const tick = 1 + Math.floor(rnd() * 3) * 0.1;
+      quiet.observe(t, -1, rnd() < 0.08 ? tick * (2 + rnd()) : tick);
+    }
+    assert.ok(!quiet.warm, `timer noise and pauses are not heat (seed ${start})`);
+  }
+  // Sustained 1.6x slowdown with one fast reading in five: warm within hold + window.
+  const hot = new ThermalEstimator(0.25, 8000);
+  for (let t = 0; t < 10000; t += 200) hot.observe(t, -1, 1.0);
+  let warmAt = -1;
+  for (let i = 0, t = 10000; t < 30000; t += 200, i++) {
+    hot.observe(t, -1, i % 5 === 4 ? 1.0 : 1.6);
+    if (hot.warm && warmAt < 0) warmAt = t;
+  }
+  assert.ok(warmAt > 0 && warmAt - 10000 <= 8000 + 1000, `warm after ${warmAt - 10000} ms`);
 });
