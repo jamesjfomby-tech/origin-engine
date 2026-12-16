@@ -74,12 +74,29 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 .chip{font-size:11px;padding:1px 7px;border-radius:9px;background:#2b2440;color:var(--dim);white-space:nowrap}
 .chip.win{background:#0f4a40;color:var(--o)}.chip.bad{background:#4a1f2a;color:#ff9a9a}
 #ev{font-size:11.5px;color:var(--dim);margin-top:4px;min-height:32px}
-@media (max-width:760px){#dock{grid-template-columns:minmax(0,1fr)}#brain{display:none}#brain.show{display:block}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.m b{font-size:16px}.tag .sub{display:none}}
+@media (max-width:760px),(orientation:portrait){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.m b{font-size:16px}.tag .sub{display:none}}
+#moreBtn{display:none;align-items:center;flex:none}
+.head{display:flex;gap:8px;align-items:center;justify-content:space-between}
+@media (max-width:760px),(orientation:portrait){
+  #dock{grid-template-columns:minmax(0,1fr);gap:6px;width:calc(100% - 16px);bottom:max(8px,env(safe-area-inset-bottom))}
+  #dock>.card{padding:8px 10px}
+  #dock .head .lbl{display:none}
+  #moreBtn{display:inline-flex}
+  #phases{flex-wrap:nowrap;overflow-x:auto;margin-top:0;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  #phases::-webkit-scrollbar{display:none}
+  #phases button{flex:none}
+  #more{display:none}
+  #dock.open #more{display:block}
+  #brain{display:none;max-height:38vh;overflow:auto}
+  #brain.show{display:block}
+}
+
 </style>
 <div id="dock">
   <div class="card">
-    <div class="lbl">Tour — same path, same per-frame build budget for both sides</div>
-    <div id="phases"></div>
+    <div class="head"><div class="lbl">Tour — same path, same per-frame build budget for both sides</div></div>
+    <div class="head"><div id="phases"></div><button class="btn" id="moreBtn" type="button" aria-expanded="false" aria-controls="more">Controls</button></div>
+    <div id="more">
     <div class="row">
       <span class="lbl">Build budget</span>
       <div class="seg" id="budget"></div>
@@ -97,6 +114,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
     </div>
     <div class="lbl" id="bnote" style="margin-top:6px"></div>
     <div class="lbl" id="rnote"></div>
+    </div>
   </div>
   <div class="card" id="brain">
     <h2>Adaptive learner · grass drawing</h2>
@@ -130,5 +148,14 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 
 <script src="../../dist/origin-engine.browser.js"></script>
 <script src="./showcase.js"></script>
+<script>
+{
+  // Phones and portrait screens: the dock collapses to the tour row so both halves stay visible.
+  const dock = document.getElementById('dock'), more = document.getElementById('moreBtn'), brain = document.getElementById('brain'), bb = document.getElementById('brainBtn');
+  more.onclick = () => { const open = dock.classList.toggle('open'); more.textContent = open ? 'Done' : 'Controls'; more.setAttribute('aria-expanded', open); };
+  if (bb) { bb.hidden = false; bb.onclick = () => brain.classList.toggle('show'); }
+}
+</script>
+
 </body>
 </html>

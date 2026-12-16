@@ -45,7 +45,23 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 .chip.win{background:#0f4a40;color:var(--o)}
 #why{font-size:11.5px;color:var(--dim);margin-top:4px;max-height:76px;overflow:auto}
 #why div{border-top:1px solid var(--line);padding:2px 0}
-@media (max-width:760px){#dock{grid-template-columns:minmax(0,1fr)}#brain{display:none}.m b{font-size:16px}.tag .sub{display:none}}
+@media (max-width:760px),(orientation:portrait){.m b{font-size:16px}.tag .sub{display:none}}
+#moreBtn{display:none;align-items:center;flex:none}
+.head{display:flex;gap:8px;align-items:center;justify-content:space-between}
+@media (max-width:760px),(orientation:portrait){
+  #dock{grid-template-columns:minmax(0,1fr);gap:6px;width:calc(100% - 16px);bottom:max(8px,env(safe-area-inset-bottom))}
+  #dock>.card{padding:8px 10px}
+  #dock .head .lbl{display:none}
+  #moreBtn{display:inline-flex}
+  #phases{flex-wrap:nowrap;overflow-x:auto;margin-top:0;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+  #phases::-webkit-scrollbar{display:none}
+  #phases button{flex:none}
+  #more{display:none}
+  #dock.open #more{display:block}
+  #brain{display:none;max-height:38vh;overflow:auto}
+  #brain.show{display:block}
+}
+
 #intro{position:fixed;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(ellipse at 50% 20%,rgba(255,140,90,.22),rgba(12,8,20,.94) 70%);overflow:auto}
 #intro .box{max-width:660px}
 #intro h1{font-size:clamp(30px,6vw,48px);line-height:1.05;margin:0 0 12px}
@@ -83,8 +99,9 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 
 <div id="dock">
   <div class="card">
-    <div class="lbl">Tour: the same path and the same per-frame budget for both sides</div>
-    <div id="phases"></div>
+    <div class="head"><div class="lbl">Tour: the same path and the same per-frame budget for both sides</div></div>
+    <div class="head"><div id="phases"></div><button class="btn" id="moreBtn" type="button" aria-expanded="false" aria-controls="more">Controls</button></div>
+    <div id="more">
     <div class="row">
       <button class="btn" id="dig" type="button">Dig here</button>
       <button class="btn" id="warm" type="button">Simulate warm device</button>
@@ -92,8 +109,10 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
       <span class="lbl">Generation</span>
       <div class="seg" id="execSeg"><button type="button" data-e="workers">Workers</button><button type="button" data-e="main">Main thread</button></div>
       <button class="btn" id="forget" type="button">Forget what it learned</button>
+      <button class="btn" id="brainBtn" type="button" hidden>Decisions</button>
     </div>
     <div class="lbl" id="rnote" style="margin-top:6px"></div>
+    </div>
   </div>
   <div class="card" id="brain">
     <h2>No settings menu · what the engine decided</h2>
@@ -120,5 +139,14 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 
 <script src="../../dist/origin-engine.browser.js"></script>
 <script src="./voxel.js"></script>
+<script>
+{
+  // Phones and portrait screens: the dock collapses to the tour row so both halves stay visible.
+  const dock = document.getElementById('dock'), more = document.getElementById('moreBtn'), brain = document.getElementById('brain'), bb = document.getElementById('brainBtn');
+  more.onclick = () => { const open = dock.classList.toggle('open'); more.textContent = open ? 'Done' : 'Controls'; more.setAttribute('aria-expanded', open); };
+  if (bb) { bb.hidden = false; bb.onclick = () => brain.classList.toggle('show'); }
+}
+</script>
+
 </body>
 </html>

@@ -231,7 +231,7 @@ function layout() {
   }
   Object.assign(st, { left: '0', width: W + 'px', top: Hh * 0.4 + 'px' });
   camera.updateProjectionMatrix(); probe.resize(camera.aspect);
-  $('brainBtn').hidden = W > 760;
+  $('brainBtn').hidden = W > 760 && W >= Hh;
 }
 addEventListener('resize', layout);
 
