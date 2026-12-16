@@ -123,6 +123,14 @@ export class VoxelWorld {
   private topRegion: [number, number] | null = null;
   private want = new Map<string, ChunkJobSpec>();
   private wantSig = "";
+  private wantedColumns = new Set<string>();
+  /**
+   * Finest level drawn away from protected points (0 = all detail). Optional detail: a
+   * coarser level still covers everything, so the ground stays complete.
+   */
+  minLevel = 0;
+  /** Points whose surroundings keep every level (player, targets), radius in world units. */
+  protect: { x: number; z: number; r: number }[] = [];
   private dirty = true;
 
   constructor(options: VoxelWorldOptions) {
@@ -198,11 +206,30 @@ export class VoxelWorld {
     const v = this.voxel(level);
     for (let cz = z0; cz <= z1; cz++) {
       for (let cx = x0; cx <= x1; cx++) {
+        // Below minLevel, fine detail is kept only around protected points (the player,
+        // targets): the periphery is reduced first.
+        if (level < this.minLevel && !this.protects(cx * s, cz * s, (cx + 1) * s, (cz + 1) * s)) continue;
+        this.wantedColumns.add(`${level}:${cx}:${cz}`);
         const [lo, hi] = this.bounds(level, cx, cz);
         const y0 = Math.floor((lo - v) / s), y1 = Math.floor((hi + v) / s);
         for (let cy = y0; cy <= y1; cy++) out.set(chunkKey(level, cx, cy, cz), { level, cx, cy, cz, cells: this.cells, voxel: v });
       }
     }
+  }
+
+  /** The finest level wanted around a chunk's position (0 near protected points). */
+  private minLevelNear(c: ChunkJobSpec): number {
+    if (this.minLevel === 0) return 0;
+    const s = this.chunkSize(c.level);
+    return this.protects(c.cx * s, c.cz * s, (c.cx + 1) * s, (c.cz + 1) * s) ? 0 : this.minLevel;
+  }
+
+  private protects(x0: number, z0: number, x1: number, z1: number): boolean {
+    for (const p of this.protect) {
+      const dx = Math.max(x0 - p.x, 0, p.x - x1), dz = Math.max(z0 - p.z, 0, p.z - z1);
+      if (dx * dx + dz * dz <= p.r * p.r) return true;
+    }
+    return false;
   }
 
   private inRegion(level: number, f: { x: number; z: number }, cx: number, cz: number): boolean {
@@ -299,13 +326,15 @@ export class VoxelWorld {
     // The wanted set changes only when a region moves, an edit lands or a preparation
     // starts or ends, so it is rebuilt only then.
     const foci = [this.focus, ...this.prepared.values()];
-    let sig = `${this.editVersion}`;
+    let sig = `${this.editVersion}|${this.minLevel}`;
+    if (this.minLevel > 0) for (const p of this.protect) sig += `|p${Math.floor(p.x / this.chunkSize(0))},${Math.floor(p.z / this.chunkSize(0))},${p.r}`;
     for (const f of foci) for (let l = top; l >= 0; l--) sig += `|${this.region(l, f).join(",")}`;
     let dirty = this.dirty;
     if (sig !== this.wantSig) {
       dirty = true;
       this.wantSig = sig;
       this.want = new Map();
+      this.wantedColumns = new Set();
       for (let l = top; l >= 0; l--) for (const f of foci) this.wanted(l, f, this.want);
     }
     const want = this.want;
@@ -444,7 +473,7 @@ export class VoxelWorld {
       if (c.mesh && c.version < c.want) stale++;
       if (!c.mesh && !this.covered(c)) {
         uncovered++;
-        if (spec.level === 0 && this.inRegion(0, this.focus, spec.cx, spec.cz)) missingNear++;
+        if (spec.level === this.minLevelNear(spec) && this.inRegion(spec.level, this.focus, spec.cx, spec.cz)) missingNear++;
       }
     }
     for (const c of this.chunks.values()) if (c.visible) visible++;
@@ -457,9 +486,7 @@ export class VoxelWorld {
     for (let dz = 0; dz < 2; dz++) {
       for (let dx = 0; dx < 2; dx++) {
         const cx = c.cx * 2 + dx, cz = c.cz * 2 + dz;
-        let inside = this.inRegion(l, this.focus, cx, cz);
-        if (!inside) for (const f of this.prepared.values()) if (this.inRegion(l, f, cx, cz)) inside = true;
-        if (!inside) return false;
+        if (!this.wantedColumns.has(`${l}:${cx}:${cz}`)) return false;
         for (let dy = 0; dy < 2; dy++) {
           const k = chunkKey(l, cx, c.cy * 2 + dy, cz);
           if (!want.has(k)) continue;

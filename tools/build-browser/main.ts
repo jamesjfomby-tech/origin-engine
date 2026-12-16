@@ -40,6 +40,11 @@ const entries = [
   "packages/intelligence/src/profile.ts",
   "packages/intelligence/src/signing.ts",
   "packages/intelligence/src/memory.ts",
+  "packages/experience/src/device.ts",
+  "packages/experience/src/perceptual.ts",
+  "packages/experience/src/moments.ts",
+  "packages/experience/src/zones.ts",
+  "packages/experience/src/governor.ts",
 ];
 
 const order: string[] = [];

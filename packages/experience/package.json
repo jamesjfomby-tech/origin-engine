@@ -1,0 +1,13 @@
+{
+  "name": "@origin-engine/experience",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "Apache-2.0",
+  "exports": {
+    "./device": "./src/device.ts",
+    "./perceptual": "./src/perceptual.ts",
+    "./moments": "./src/moments.ts",
+    "./zones": "./src/zones.ts",
+    "./governor": "./src/governor.ts"
+  }
+}

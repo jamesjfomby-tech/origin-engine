@@ -1,0 +1,217 @@
+/**
+ * Player, device and zone memory with power and thermal awareness (spec 24.4, slice 44).
+ *
+ *  - ZoneMemory remembers, per device class and per world zone, the detail level that
+ *    settled there and the frame-time P99 it held ("this city is heavy on this laptop").
+ *    Before the traveler enters a zone, the remembered level is proposed, so the engine
+ *    adjusts before arrival instead of after a drop. Saves are signed (Ed25519), versioned
+ *    and bounded (least recently visited zones are dropped first).
+ *  - PowerPolicy chooses the frame target: on battery it prefers efficiency; when the
+ *    device runs warm (ThermalEstimator), it holds a steady 30 FPS instead of reaching 60
+ *    and throttling.
+ *  - Sync is opt-in, carries only performance profiles, and verifies signatures on import.
+ *  - A player can forget everything at any time.
+ *
+ * Learner state (AdaptiveLearner) is remembered by LearnerMemory (packages/intelligence);
+ * this module remembers zones and settings.
+ */
+import { signText, verifyText } from "../../intelligence/src/signing.ts";
+import type { KeyValueStore } from "../../intelligence/src/memory.ts";
+
+export interface ZoneRecord {
+  /** Settled detail level (0 = richest). */
+  level: number;
+  /** Frame-time P99 while settled, ms. */
+  p99: number;
+  visits: number;
+  /** Logical clock of the last visit, for bounded eviction. */
+  seen: number;
+}
+
+export interface ZoneState {
+  format: "origin.zones";
+  version: 1;
+  deviceClass: string;
+  clock: number;
+  zones: Record<string, ZoneRecord>;
+}
+
+export interface SignedZones {
+  state: ZoneState;
+  signature: string;
+}
+
+/** Square zones of `size` world units, named by grid cell. Games may name their own. */
+export function gridZone(x: number, z: number, size = 512): string {
+  return `${Math.floor(x / size)},${Math.floor(z / size)}`;
+}
+
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v);
+}
+
+const zonesBody = (s: ZoneState) => `zones|${canonical(s)}`;
+
+export class ZoneMemory {
+  readonly deviceClass: string;
+  readonly maxZones: number;
+  state: ZoneState;
+
+  constructor(deviceClass: string, maxZones = 64) {
+    this.deviceClass = deviceClass;
+    this.maxZones = maxZones;
+    this.state = { format: "origin.zones", version: 1, deviceClass, clock: 0, zones: {} };
+  }
+
+  get(zone: string): ZoneRecord | null {
+    return this.state.zones[zone] ?? null;
+  }
+
+  /** Record a settled level and P99 for a zone. Keeps a running blend across visits. */
+  record(zone: string, level: number, p99: number): void {
+    const s = this.state;
+    s.clock++;
+    const prev = s.zones[zone];
+    s.zones[zone] = prev
+      ? { level, p99: prev.p99 * 0.5 + p99 * 0.5, visits: prev.visits + 1, seen: s.clock }
+      : { level, p99, visits: 1, seen: s.clock };
+    this.trim();
+  }
+
+  /** Bounded size: drop the least recently visited zones. */
+  private trim(): void {
+    const s = this.state;
+    const names = Object.keys(s.zones);
+    if (names.length <= this.maxZones) return;
+    names.sort((a, b) => s.zones[a]!.seen - s.zones[b]!.seen);
+    for (const n of names.slice(0, names.length - this.maxZones)) delete s.zones[n];
+  }
+
+  /** The level to use on arrival in a zone, if one was learned. */
+  arrivalLevel(zone: string): number | null {
+    return this.state.zones[zone]?.level ?? null;
+  }
+
+  async sign(privateKey: CryptoKey): Promise<SignedZones> {
+    const state = JSON.parse(JSON.stringify(this.state)) as ZoneState;
+    return { state, signature: await signText(zonesBody(state), privateKey) };
+  }
+
+  /** Accept a signed state for this device class. Refusals leave memory unchanged. */
+  async accept(signed: SignedZones, publicKey: string): Promise<{ ok: boolean; reason: string }> {
+    const s = signed?.state;
+    if (!s || s.format !== "origin.zones" || s.version !== 1 || typeof signed.signature !== "string") return { ok: false, reason: "Zone memory is malformed or from another version." };
+    if (s.deviceClass !== this.deviceClass) return { ok: false, reason: `Zone memory is for ${s.deviceClass}, this device is ${this.deviceClass}.` };
+    if (!(await verifyText(zonesBody(s), signed.signature, publicKey))) return { ok: false, reason: "Zone memory signature does not verify." };
+    for (const r of Object.values(s.zones)) {
+      if (!r || !Number.isInteger(r.level) || r.level < 0 || !Number.isFinite(r.p99)) return { ok: false, reason: "Zone memory has an invalid record." };
+    }
+    this.state = s;
+    // A save from a larger bound is trimmed to this one.
+    this.trim();
+    return { ok: true, reason: `Remembered ${Object.keys(s.zones).length} zones on this ${this.deviceClass}.` };
+  }
+
+  async save(store: KeyValueStore, privateKey: CryptoKey): Promise<number> {
+    const text = JSON.stringify(await this.sign(privateKey));
+    await store.setItem(`origin.zones.${this.deviceClass}`, text);
+    return text.length;
+  }
+
+  async load(store: KeyValueStore, publicKey: string): Promise<{ ok: boolean; reason: string }> {
+    let text: string | null;
+    try {
+      text = await store.getItem(`origin.zones.${this.deviceClass}`);
+    } catch {
+      return { ok: false, reason: "Memory store unavailable." };
+    }
+    if (!text) return { ok: false, reason: "No zones remembered on this device yet." };
+    try {
+      return await this.accept(JSON.parse(text), publicKey);
+    } catch {
+      return { ok: false, reason: "Zone memory is corrupted." };
+    }
+  }
+
+  /** Forget every zone on this device (player control). */
+  async forget(store?: KeyValueStore): Promise<void> {
+    this.state = { format: "origin.zones", version: 1, deviceClass: this.deviceClass, clock: 0, zones: {} };
+    if (store?.removeItem) await store.removeItem(`origin.zones.${this.deviceClass}`);
+  }
+
+  /**
+   * Opt-in sync: a signed bundle with performance profiles only. Refused without opt-in.
+   * The bundle holds zone names, levels and P99s, nothing else.
+   */
+  async exportForSync(optIn: boolean, privateKey: CryptoKey): Promise<SignedZones | null> {
+    if (!optIn) return null;
+    return this.sign(privateKey);
+  }
+
+  async importFromSync(optIn: boolean, bundle: SignedZones, publicKey: string): Promise<{ ok: boolean; reason: string }> {
+    if (!optIn) return { ok: false, reason: "Sync is off (not opted in)." };
+    return this.accept(bundle, publicKey);
+  }
+}
+
+/**
+ * Watches the cost of the same work over time. A device that throttles runs the same level
+ * of detail slower and slower; when the cost at a level stays `rise` above its first
+ * settled cost for `holdMs`, the device is warm. It cools when the cost returns.
+ */
+export class ThermalEstimator {
+  readonly rise: number;
+  readonly holdMs: number;
+  private baseline = new Map<number, number>();
+  private warmSince: number | null = null;
+  warm = false;
+
+  constructor(rise = 0.25, holdMs = 30000) {
+    this.rise = rise;
+    this.holdMs = holdMs;
+  }
+
+  /** Report a window's median cost at a level. */
+  observe(t: number, level: number, costMs: number): void {
+    const b = this.baseline.get(level);
+    if (b === undefined) {
+      this.baseline.set(level, costMs);
+      return;
+    }
+    // The baseline follows improvements only, so slow drift up is not absorbed.
+    if (costMs < b) this.baseline.set(level, b * 0.9 + costMs * 0.1);
+    const hot = costMs > b * (1 + this.rise);
+    if (hot) {
+      this.warmSince ??= t;
+      if (t - this.warmSince >= this.holdMs) this.warm = true;
+    } else {
+      this.warmSince = null;
+      if (costMs <= b * (1 + this.rise / 2)) this.warm = false;
+    }
+  }
+}
+
+export interface PowerState {
+  /** null: no battery (mains). */
+  charging: boolean | null;
+  level: number | null;
+}
+
+/**
+ * Frame target from power and thermal state:
+ *  - warm device: steady 30 FPS (33.3 ms) rather than 60 then throttling;
+ *  - on battery below 20%: 30 FPS to save power;
+ *  - on battery otherwise: 60 FPS with more headroom (efficiency);
+ *  - mains: the moment's own target.
+ */
+export function powerTarget(base: { targetMs: number; headroom: number }, power: PowerState, warm: boolean): { targetMs: number; headroom: number; reason: string } {
+  if (warm) return { targetMs: Math.max(base.targetMs, 33.3), headroom: Math.min(base.headroom, 0.8), reason: "Device is warm: holding a steady 30 FPS." };
+  if (power.charging === false && (power.level ?? 1) < 0.2) return { targetMs: Math.max(base.targetMs, 33.3), headroom: base.headroom, reason: "Battery low: 30 FPS to save power." };
+  if (power.charging === false) return { targetMs: base.targetMs, headroom: Math.min(base.headroom, 0.7), reason: "On battery: extra headroom for efficiency." };
+  return { ...base, reason: "On mains power." };
+}

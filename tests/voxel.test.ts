@@ -275,3 +275,23 @@ test("hidden chunks are exactly those fully replaced by built children", () => {
     }
   }
 });
+
+test("reducing detail drops the finest levels in the periphery only, and the ground stays complete", () => {
+  const w = new VoxelWorld({ spec: SPEC, levels: 4, radius: 2 });
+  settleWorld(w, 0, 50, 0);
+  const full = w.stats.desired;
+  w.minLevel = 2;
+  w.protect = [{ x: 0, z: 0, r: 10 }];
+  settleWorld(w, 0, 50, 0);
+  assert.ok(w.stats.desired < full * 0.7, `${w.stats.desired} chunks wanted instead of ${full}`);
+  const fine = [...w.chunks.values()].filter((c) => c.level < 2 && c.desired);
+  assert.ok(fine.length > 0, "fine chunks stay around the protected player");
+  assert.ok(fine.every((c) => Math.abs((c.cx + 0.5) * c.cells * c.voxel) < 60 && Math.abs((c.cz + 0.5) * c.cells * c.voxel) < 60));
+  assert.equal(w.stats.uncovered, 0);
+  assert.equal(w.stats.missingNear, 0);
+  // Coarse chunks over the dropped detail are drawn again (no chunk hidden without built children).
+  for (const c of w.chunks.values()) if (c.mesh && !c.visible) assert.ok(c.level >= 1);
+  w.minLevel = 0;
+  settleWorld(w, 0, 50, 0);
+  assert.equal(w.stats.desired, full, "reversible");
+});

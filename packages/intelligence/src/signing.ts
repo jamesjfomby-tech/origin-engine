@@ -61,6 +61,16 @@ async function verify(body: string, signature: string, publicKey: string): Promi
   }
 }
 
+/** Sign any text with a device or publisher key (Ed25519). Returns base64. */
+export async function signText(body: string, key: CryptoKey): Promise<string> {
+  return sign(body, key);
+}
+
+/** Verify a signature from signText. Never throws. */
+export async function verifyText(body: string, signature: string, publicKey: string): Promise<boolean> {
+  return verify(body, signature, publicKey);
+}
+
 const policyBody = (version: string, strategyId: string) => `policy|${version}|${strategyId}`;
 const profileBody = (hardwareClass: string, records: readonly LearningSample[]) =>
   `profile|${hardwareClass}|${records

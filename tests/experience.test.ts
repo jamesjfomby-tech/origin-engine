@@ -1,0 +1,246 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { Calibrator, defaultLevel, deviceClass, gpuTier, priorBody, startingProfile } from "../packages/experience/src/device.ts";
+import { AttentionMap, ChangeMasker, perceptualScore } from "../packages/experience/src/perceptual.ts";
+import { EventReadiness, MomentTracker } from "../packages/experience/src/moments.ts";
+import { ThermalEstimator, ZoneMemory, gridZone, powerTarget } from "../packages/experience/src/zones.ts";
+import { ZeroSettings } from "../packages/experience/src/governor.ts";
+import { generateSigningKeys, signText } from "../packages/intelligence/src/signing.ts";
+import { VoxelWorld } from "../packages/voxel/src/world.ts";
+import { VoxelCollision, makeVoxelField } from "../packages/voxel/src/field.ts";
+
+class MapStore {
+  data = new Map<string, string>();
+  getItem(k: string) {
+    return this.data.get(k) ?? null;
+  }
+  setItem(k: string, v: string) {
+    this.data.set(k, v);
+  }
+  removeItem(k: string) {
+    this.data.delete(k);
+  }
+}
+
+test("device classes are coarse and never carry the GPU string", () => {
+  assert.equal(gpuTier("ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)"), "software");
+  assert.equal(gpuTier("ANGLE (NVIDIA, NVIDIA GeForce RTX 4070)"), "high");
+  assert.equal(gpuTier("Mali-G52"), "low");
+  assert.equal(gpuTier(undefined), "mid");
+  const laptop = deviceClass({ gpu: "Intel(R) Iris(R) Xe Graphics", cores: 8, memoryGB: 8, charging: true });
+  assert.equal(laptop, "laptop-mid");
+  assert.equal(deviceClass({ gpu: "Adreno (TM) 740", touch: true, screen: { width: 412, height: 915, dpr: 3 }, cores: 8, memoryGB: 8 }), "mobile-mid");
+  assert.equal(deviceClass({ gpu: "NVIDIA GeForce RTX 3080", cores: 16, memoryGB: 32, charging: null }), "desktop-high");
+  const classes = new Set<string>();
+  for (const f of [{}, { touch: true, screen: { width: 400, height: 800, dpr: 2 } }, { touch: true }, { charging: false }])
+    for (const g of ["SwiftShader", "Mali-400", "Intel Iris", "RTX 4090"])
+      for (const cores of [2, 4, 8, 16]) classes.add(deviceClass({ ...f, gpu: g, cores, memoryGB: cores }));
+  assert.ok(classes.size <= 16, `${classes.size} classes`);
+  assert.ok([...classes].every((c) => /^[a-z]+-[a-z]+$/.test(c)));
+});
+
+test("the starting profile prefers own, then a verified opted-in prior, then defaults", async () => {
+  const pub = await generateSigningKeys();
+  const prior = { deviceClass: "laptop-mid", level: 1, version: 3 };
+  const signed = { ...prior, signature: await signText(priorBody(prior), pub.privateKey) };
+  assert.equal((await startingProfile("laptop-mid", 5, { own: 2 })).source, "own");
+  const c = await startingProfile("laptop-mid", 5, { collective: { optIn: true, prior: signed, publisherKey: pub.publicKey } });
+  assert.deepEqual([c.source, c.level], ["collective", 1]);
+  const off = await startingProfile("laptop-mid", 5, { collective: { optIn: false, prior: signed, publisherKey: pub.publicKey } });
+  assert.equal(off.source, "defaults");
+  assert.match(off.reason, /not opted in/);
+  const forged = await startingProfile("laptop-mid", 5, { collective: { optIn: true, prior: { ...signed, level: 0 }, publisherKey: pub.publicKey } });
+  assert.equal(forged.source, "defaults");
+  assert.match(forged.reason, /does not verify/);
+  assert.equal((await startingProfile("laptop-mid", 5, { own: 9 })).source, "defaults", "an out-of-range save is not trusted");
+  assert.equal(defaultLevel("software", 5), 4);
+  assert.equal(defaultLevel("high", 5), 0);
+});
+
+test("hidden calibration warms each level up, then picks the richest level that fits", () => {
+  // Level k costs 20 − 3k ms in the worst view; the target with headroom is 16.7 × 0.8 = 13.4.
+  const calls: number[] = [];
+  const views = [(l: number) => (calls.push(l), 20 - 3 * l), (l: number) => 18 - 3 * l];
+  const cal = new Calibrator({ length: 5, start: 1, targetMs: 16.7, probes: views, frames: 3 });
+  while (!cal.step()) {}
+  const r = cal.result();
+  assert.equal(r.level, 3, r.reason);
+  assert.deepEqual(r.costs.slice(1, 4), [17, 14, 11]);
+  // One unmeasured warm-up frame per level per view, then three measured.
+  assert.equal(r.frames, 3 * 2 * 4);
+  // A fast device walks richer from the start and stops at the top.
+  const fast = new Calibrator({ length: 5, start: 2, targetMs: 16.7, probes: [() => 4] });
+  while (!fast.step()) {}
+  assert.equal(fast.result().level, 0);
+  // Nothing fits: the lightest level, with the reason.
+  const slow = new Calibrator({ length: 3, start: 0, targetMs: 16.7, probes: [() => 40] });
+  while (!slow.step()) {}
+  assert.equal(slow.result().level, 2);
+  assert.match(slow.result().reason, /No level fit/);
+});
+
+test("the perceptual score puts consistency and completeness ahead of detail", () => {
+  const smooth = perceptualScore({ p95: 16, p99: 17, targetMs: 16.7, coverage: 1, detail: 0.4 });
+  const pretty = perceptualScore({ p95: 30, p99: 45, targetMs: 16.7, coverage: 1, detail: 1 });
+  const holes = perceptualScore({ p95: 16, p99: 17, targetMs: 16.7, coverage: 0.9, detail: 1 });
+  assert.ok(smooth > pretty, `${smooth.toFixed(1)} > ${pretty.toFixed(1)}`);
+  assert.ok(smooth > holes, "missing ground costs more than lower detail");
+});
+
+test("changes wait for a masking moment, go one step at a time, and never flip quickly", () => {
+  const m = new ChangeMasker(2, { minFlipMs: 10000, maxWaitMs: 1500 });
+  m.propose(0, 0, "calm");
+  assert.equal(m.frame({ t: 100, angularSpeed: 0.1 }), null, "no change while the camera is still");
+  const a = m.frame({ t: 200, angularSpeed: 2 });
+  assert.deepEqual([a?.from, a?.to, a?.maskedBy], [2, 1, "turn"]);
+  assert.equal(m.frame({ t: 300, angularSpeed: 2 })?.to, 0, "second step on a later masked frame");
+  // A reversal inside 10 s is refused even when masked.
+  m.propose(1, 400, "overrun");
+  assert.equal(m.frame({ t: 500, cut: true }), null);
+  assert.equal(m.frame({ t: 10400, cut: true })?.to, 1, "allowed after the interval");
+  // An urgent downgrade is not held hostage by a still camera.
+  const u = new ChangeMasker(0, { maxWaitMs: 1500 });
+  u.propose(1, 0, "overrun", true);
+  assert.equal(u.frame({ t: 1000 }), null);
+  assert.equal(u.frame({ t: 1600 })?.maskedBy, "urgent");
+  // Loading screens take the whole change at once.
+  const l = new ChangeMasker(4);
+  l.propose(0, 0, "calibrated");
+  assert.equal(l.frame({ t: 1, loading: true })?.to, 0);
+  assert.equal(m.flipsWithin(10000), 0);
+});
+
+test("attention protects the player, targets and the screen centre over the periphery", () => {
+  const a = new AttentionMap();
+  a.targets = [{ x: 0, y: 0, z: 0, weight: 3, radius: 10 }];
+  a.camera = { x: 0, y: 5, z: 0, fx: 0, fy: 0, fz: -1 };
+  assert.equal(a.importance(2, 0, 2), 3);
+  assert.ok(a.importance(0, 5, -100) > a.importance(100, 5, 0), "centre of screen beats the side");
+  assert.ok(a.importance(0, 5, 100) < 1, "behind the camera is periphery");
+});
+
+test("moments are declared or inferred, without flicker, and set the priority profile", () => {
+  const m = new MomentTracker();
+  m.observe(0, { enemiesNear: 3 });
+  assert.equal(m.current.moment, "exploration", "must hold before switching");
+  m.observe(2000, { enemiesNear: 3 });
+  assert.equal(m.current.moment, "combat");
+  assert.ok(m.profile.latencyMs! <= 50);
+  m.observe(2100, { uiOpen: true });
+  assert.equal(m.current.moment, "menu", "menus apply at once");
+  assert.equal(m.profile.capFps, 30);
+  m.declare("cinematic", 3000, 5000);
+  m.observe(3100, { enemiesNear: 10 });
+  assert.equal(m.current.moment, "cinematic", "a declaration wins over inference");
+  m.observe(8100, { enemiesNear: 10 });
+  assert.equal(m.current.source, "inferred", "a timed declaration ends");
+});
+
+test("a teleport is prepared through every readiness phase before arrival", () => {
+  const F = makeVoxelField({ seed: 7 });
+  const w = new VoxelWorld({ spec: { seed: 7 }, levels: 3, radius: 2 });
+  const col = new VoxelCollision(F);
+  let reserved = 0;
+  const gate = new EventReadiness({
+    prepare: (e) => w.prepare(e.id, e.x, e.y, e.z),
+    residency: (e) => w.readiness(e.x, e.y, e.z),
+    groundAt: (e) => col.groundY(e.x, e.z),
+    warmShaders: () => true,
+    reserve: () => reserved++,
+    release: (e) => (reserved--, w.cancelPrepare(e.id)),
+  });
+  const dest = { id: "tp", kind: "teleport", x: 700, y: F.height(700, 300) + 2, z: 300, at: 3000 };
+  gate.schedule(dest, 0);
+  let t = 0;
+  while (!gate.canArrive("tp") && t < 60000) {
+    w.update(0, 40, 0, { ms: 3 });
+    gate.tick(t);
+    t += 16;
+  }
+  assert.ok(gate.canArrive("tp"));
+  assert.deepEqual(gate.log.map((l) => l.phase), ["scheduled", "residency", "collision", "shaders", "budget", "ready"]);
+  assert.equal(reserved, 1);
+  const arrived = gate.arrive("tp", t);
+  assert.ok(arrived.ready && Math.abs(arrived.ground! - F.height(700, 300)) < 0.2);
+  assert.equal(reserved, 0, "headroom released on arrival");
+  w.update(dest.x, dest.y, dest.z, { ms: 0 });
+  assert.equal(w.stats.missingNear, 0, "nothing missing on the first frame there");
+});
+
+test("zone memory is signed, bounded, refuses tampering, and sync is opt-in", async () => {
+  const keys = await generateSigningKeys();
+  const store = new MapStore();
+  const z = new ZoneMemory("laptop-mid", 3);
+  for (const name of ["a", "b", "c", "d"]) z.record(name, 2, 20);
+  assert.equal(Object.keys(z.state.zones).length, 3, "bounded");
+  assert.equal(z.get("a"), null, "least recently visited dropped first");
+  await z.save(store, keys.privateKey);
+  const again = new ZoneMemory("laptop-mid", 3);
+  assert.ok((await again.load(store, keys.publicKey)).ok);
+  assert.equal(again.arrivalLevel("d"), 2);
+  const text = store.getItem("origin.zones.laptop-mid")!;
+  store.setItem("origin.zones.laptop-mid", text.replace('"level":2', '"level":0'));
+  const tampered = new ZoneMemory("laptop-mid", 3);
+  assert.match((await tampered.load(store, keys.publicKey)).reason, /does not verify/);
+  assert.equal(tampered.arrivalLevel("d"), null, "a refused save changes nothing");
+  assert.match((await new ZoneMemory("mobile-low").load(store, keys.publicKey)).reason, /No zones/);
+  assert.equal(await z.exportForSync(false, keys.privateKey), null, "no export without opt-in");
+  const bundle = (await z.exportForSync(true, keys.privateKey))!;
+  assert.deepEqual(Object.keys(bundle.state).sort(), ["clock", "deviceClass", "format", "version", "zones"], "performance data only");
+  assert.match((await new ZoneMemory("laptop-mid").importFromSync(false, bundle, keys.publicKey)).reason, /not opted in/);
+  await z.forget(store);
+  assert.equal(store.getItem("origin.zones.laptop-mid"), null);
+  assert.equal(gridZone(513, -1), "1,-1");
+});
+
+test("a throttling device is detected and held at a steady 30 FPS; battery prefers efficiency", () => {
+  const th = new ThermalEstimator(0.25, 30000);
+  for (let t = 0; t < 20000; t += 1000) th.observe(t, 2, 10);
+  for (let t = 20000; t < 49000; t += 1000) th.observe(t, 2, 14);
+  assert.ok(!th.warm, "not yet held long enough");
+  th.observe(51000, 2, 14);
+  assert.ok(th.warm);
+  const base = { targetMs: 16.7, headroom: 0.8 };
+  assert.equal(powerTarget(base, { charging: null, level: null }, true).targetMs, 33.3);
+  assert.equal(powerTarget(base, { charging: false, level: 0.1 }, false).targetMs, 33.3);
+  assert.equal(powerTarget(base, { charging: false, level: 0.8 }, false).headroom, 0.7);
+  assert.equal(powerTarget(base, { charging: null, level: null }, false).targetMs, 16.7);
+  th.observe(60000, 2, 10);
+  assert.ok(!th.warm, "cools when cost returns");
+});
+
+test("ZeroSettings steps down on overrun, up when calm, follows moments, and pre-adjusts for a remembered zone", () => {
+  const zones = new ZoneMemory("laptop-mid");
+  const g = new ZeroSettings({ length: 5, start: 1, zones, settleMs: 2000 });
+  let t = 0;
+  const run = (n: number, work: number, extra: Partial<Parameters<ZeroSettings["frame"]>[0]> = {}) => {
+    for (let i = 0; i < n; i++) {
+      t += 16.7;
+      g.frame({ t, frameMs: work > 16.7 ? work : 16.7, workMs: work, angularSpeed: i % 30 === 0 ? 2 : 0, zone: "0,0", ...extra });
+    }
+  };
+  run(120, 25);
+  assert.ok(g.level > 1, `overrun stepped down to ${g.level}`);
+  const low = g.level;
+  run(2000, 3);
+  assert.ok(g.level < low, "calm stepped back up");
+  // Remembered: zone 1,0 is heavy (level 4). Before arrival the governor moves toward it.
+  zones.record("1,0", 4, 30);
+  const before = g.level;
+  run(200, 3, { nextZone: { zone: "1,0", etaMs: 2000 } });
+  assert.ok(g.level > before, `pre-adjusted from ${before} to ${g.level} before entering`);
+  assert.ok(g.masker.log.every((r) => r.maskedBy !== "immediate"));
+  assert.equal(g.masker.flipsWithin(10000), 0, "no quick reversals");
+  // A combat moment biases lighter.
+  const l0 = g.level;
+  run(200, 3, { workload: { enemiesNear: 3 } });
+  assert.ok(g.events.some((e) => e.kind === "moment" && e.detail.startsWith("combat")));
+  assert.ok(g.level >= l0);
+});
+
+test("a zone's settled level is remembered for the next visit", () => {
+  const zones = new ZoneMemory("desktop-high");
+  const g = new ZeroSettings({ length: 4, start: 2, zones, settleMs: 1000 });
+  for (let i = 0; i < 300; i++) g.frame({ t: i * 16.7, frameMs: 16.7, workMs: 9, zone: "5,5" });
+  assert.equal(zones.arrivalLevel("5,5"), g.level);
+});
