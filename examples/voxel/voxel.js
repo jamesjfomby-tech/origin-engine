@@ -566,7 +566,25 @@ function step(dt) {
 const warmFrom = Q.get('warm') ? PHASES.findIndex((p) => p.name === 'Fly') : -1;
 
 // ---------- record ----------
-const rec = { inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
+// Why the origin side missed ground, when it did: everything known when the sample was taken.
+function dipContext() {
+  const p = camera.position, P = PHASES[tour.i];
+  const surface = col.groundY(p.x, p.z);
+  return {
+    frame, phase: P.name, phaseT: +tour.t.toFixed(2), clock: Math.round(clock), level: G.level,
+    camera: { x: +p.x.toFixed(1), y: +p.y.toFixed(1), z: +p.z.toFixed(1), aboveVoxelSurface: surface === null || surface === undefined ? null : +(p.y - surface).toFixed(2), aboveField: +(p.y - F.height(p.x, p.z)).toFixed(2) },
+    turnRate: +(lastTurn || 0).toFixed(2), sinceTeleportMs: tp && tp.arrivedAt !== null ? Math.round(clock - tp.arrivedAt) : null,
+    missingNear: O.vox.stats.missingNear, stale: O.vox.stats.stale, edits: O.vox.edits.length, sinceEditFrames: editSeen.frame === null ? null : frame - editSeen.frame, drive: drive.on, mp: MP.on,
+  };
+}
+let lastTurn = 0;
+// Edit-to-render lag: frames from an edit until no origin chunk is drawing a pre-edit mesh.
+const editSeen = { version: 0, frame: null };
+function trackEdits() {
+  if (O.vox.editVersion !== editSeen.version) { if (editSeen.frame === null) editSeen.frame = frame; editSeen.version = O.vox.editVersion; }
+  else if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
+}
+const rec = { editLagFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -608,6 +626,8 @@ function loop(now) {
   if (BENCH) rec.inputMs.push(+INPUT.map.stats.sampleMs.toFixed(4)); else handInput(inp);
   if (drive.on && !tour.paused) { clock += dt * 1000; turn = driveStep(dt, inp); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: 'grass' }, dt); }
   else if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: PHASES[tour.i].dig ? 'dirt' : 'grass' }, dt); }
+  lastTurn = turn;
+  if (BENCH) trackEdits();
   const y = camera.position.y;
   stream(tour.x, y, tour.z, BUDGET_MS, 6);
   GATE.tick(clock);
@@ -649,8 +669,15 @@ function loop(now) {
     // follows the digs, so a camera standing in a dug pit is judged against the pit.
     if (BENCH && P.together) rec.eyeAboveSurface.push([frame, +(camera.position.y - F.height(camera.position.x, camera.position.z)).toFixed(2)]);
     for (const a of AV) a.visible = false;
-    probe.measure(L.world, camera).then((v) => { L.ground = v; if (BENCH) rec.groundL.push([frame, +v.toFixed(4)]); });
-    probe.measure(O.world, camera).then((v) => { O.ground = v; if (BENCH) rec.groundR.push([frame, +v.toFixed(4)]); });
+    // The frame is captured now: the result resolves later, once the worker's expectation is back.
+    const at = frame, ctx = BENCH ? dipContext() : null;
+    probe.measure(L.world, camera).then((v) => { L.ground = v; if (BENCH) rec.groundL.push([at, +v.toFixed(4)]); });
+    probe.measure(O.world, camera).then((v) => {
+      O.ground = v;
+      if (!BENCH) return;
+      rec.groundR.push([at, +v.toFixed(4)]);
+      if (v < 0.99) rec.dips.push({ ...ctx, resolvedFrame: frame, coverage: +v.toFixed(4), holes: { ...probe.lastHoles } });
+    });
     for (const a of AV) a.visible = true;
   }
   if (tp && tp.arrivedAt !== null && clock - tp.arrivedAt < 2000) {

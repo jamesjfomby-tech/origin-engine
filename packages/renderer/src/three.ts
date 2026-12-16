@@ -601,6 +601,8 @@ export class CoverageProbe {
   readonly planeY: number;
   readonly maxDistance: number;
   last = 1;
+  /** Where the last measurement's holes were: counts by image third (bottom, middle, top) and the mask size. */
+  lastHoles = { bottom: 0, middle: 0, top: 0, expected: 0, width: 0, height: 0 };
 
   /** Optional exact expectation: does a ray from the camera hit ground within maxDistance? */
   hits?: (ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, maxDistance: number) => boolean;
@@ -736,12 +738,17 @@ export class CoverageProbe {
     // WebGPU rows run top to bottom and may be padded to 256 bytes.
     const rowBytes = pixels.length / height;
     let holes = 0;
+    const where = { bottom: 0, middle: 0, top: 0, expected: expect.length, width, height };
     for (const k of expect) {
       const i = k % width;
       const j = (k / width) | 0;
       const row = flip ? height - 1 - j : j;
-      if (pixels[row * rowBytes + i * 4]! < 128) holes++;
+      if (pixels[row * rowBytes + i * 4]! < 128) {
+        holes++;
+        if (j < height / 3) where.bottom++; else if (j < (2 * height) / 3) where.middle++; else where.top++;
+      }
     }
+    this.lastHoles = where;
     return (this.last = 1 - holes / expect.length);
   }
 }

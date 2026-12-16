@@ -339,3 +339,33 @@ test("two voxel worlds sharing one worker pool each get only their own chunks", 
   for (const c of a.chunks.values()) assert.equal(c.mesh && c.mesh.count ? Math.round((c.mesh.positions[0]! - c.cx * c.cells * c.voxel) / c.voxel) >= -1 : true, true);
   for (const c of b.chunks.values()) if (c.mesh?.count) assert.ok(Math.abs(c.mesh.positions[0]! - c.cx * 32) <= 34, "a baseline chunk holds its own mesh");
 });
+
+// Folded quads near sharp edits: one triangle of the split faced inward and was culled,
+// leaving see-through holes beside a dug shaft and in a built ball (benchmarks showed
+// origin ground coverage 0.984 at the same frame of every visit). These are the tour's edits.
+test("meshes near stacked digs and a built ball have no inward-facing triangles that open holes", () => {
+  const edits = [
+    { x: -262.503, y: 8.013, z: -64.537, r: 2.6, op: "remove" },
+    { x: -262.514, y: 5.421, z: -64.682, r: 2.6, op: "remove" },
+    { x: -262.514, y: 2.827, z: -64.685, r: 2.6, op: "remove" },
+    { x: -262.724, y: 10.006, z: -67.678, r: 2.2, op: "add" },
+  ] as const;
+  let tris = 0, inward = 0;
+  for (const cy of [-1, 0]) {
+    const m = meshChunk(SPEC, { level: 0, cx: -17, cy, cz: -5, cells: 16, voxel: 1 }, edits as any);
+    const P = m.positions, N = m.normals, I = m.indices;
+    for (let t = 0; t < I.length; t += 3) {
+      const a = I[t]!, b = I[t + 1]!, c = I[t + 2]!;
+      const ux = P[b * 3]! - P[a * 3]!, uy = P[b * 3 + 1]! - P[a * 3 + 1]!, uz = P[b * 3 + 2]! - P[a * 3 + 2]!;
+      const wx = P[c * 3]! - P[a * 3]!, wy = P[c * 3 + 1]! - P[a * 3 + 1]!, wz = P[c * 3 + 2]! - P[a * 3 + 2]!;
+      const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+      const d = nx * (N[a * 3]! + N[b * 3]! + N[c * 3]!) + ny * (N[a * 3 + 1]! + N[b * 3 + 1]! + N[c * 3 + 1]!) + nz * (N[a * 3 + 2]! + N[b * 3 + 2]! + N[c * 3 + 2]!);
+      tris++;
+      if (d < 0) inward++;
+    }
+  }
+  assert.ok(tris > 1000);
+  // Before the fix: 17. What remains is one quad folded whichever way it is split; it is
+  // emitted both ways, so each half has a triangle that faces out.
+  assert.ok(inward <= 2, `${inward} inward-facing triangles`);
+});

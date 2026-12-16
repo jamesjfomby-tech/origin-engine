@@ -104,6 +104,10 @@ export function summarizeVisit(raw: any) {
       origin: { max: Math.max(0, ...rec.missingR), framesWithAny: rec.missingR.filter((v: number) => v > 0).length },
     },
     edits: rec.edits.length,
+    // Every origin-side sample under 0.99, with what was known when it was taken.
+    groundDips: rec.dips ?? [],
+    // [frame of the edit, frames until no origin chunk drew a pre-edit mesh, phase].
+    editLagFrames: rec.editLagFrames ?? [],
     // Slice 38: input mapping. The bench fires a fixed key pattern through the real DOM path;
     // input never drives the route, so the rest of the visit is unchanged.
     slice38: raw.input ? {
