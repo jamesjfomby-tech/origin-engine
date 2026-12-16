@@ -16,7 +16,7 @@
  * SharedArrayBuffer is not used, so the pool needs no cross-origin isolation.
  */
 import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderResult, MaskJob, VoxelJob, VoxelResult } from "./jobs.ts";
-import { expectedGroundMask, type RayCamera, type VoxelSpec } from "../../voxel/src/field.ts";
+import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
 import { fieldFor } from "../../voxel/src/mesh.ts";
 import type { VoxelChunkJob } from "../../voxel/src/world.ts";
 import type { SurfaceSpec } from "../../terrain/src/surface.ts";
@@ -175,7 +175,7 @@ export class GenerationPool {
     const waiter = job.kind === "mask" ? this.waiters.get(job.id) : undefined;
     if (waiter && job.kind === "mask") {
       this.waiters.delete(job.id);
-      waiter(expectedGroundMask(fieldFor(job.spec).height, job.camera, job.width, job.rows, job.maxDistance));
+      waiter(expectedGroundMask(editedHeight(fieldFor(job.spec), job.edits ?? []), job.camera, job.width, job.rows, job.maxDistance));
       return;
     }
     this.lost.push(job);
@@ -263,9 +263,9 @@ export class GenerationPool {
    * Coverage expectation for a camera, computed in a worker (queued ahead of everything) or,
    * with no worker, on this thread. Resolves to a mask with row 0 at the bottom.
    */
-  expectMask(spec: VoxelSpec, camera: RayCamera, width: number, rows: number, maxDistance: number): Promise<Uint8Array> {
-    if (!this.healthy) return Promise.resolve(expectedGroundMask(fieldFor(spec).height, camera, width, rows, maxDistance));
-    const id = this.submit({ kind: "mask", spec, camera, width, rows, maxDistance }, -1e9);
+  expectMask(spec: VoxelSpec, camera: RayCamera, width: number, rows: number, maxDistance: number, edits: readonly VoxelEdit[] = []): Promise<Uint8Array> {
+    if (!this.healthy) return Promise.resolve(expectedGroundMask(editedHeight(fieldFor(spec), edits), camera, width, rows, maxDistance));
+    const id = this.submit({ kind: "mask", spec, camera, width, rows, maxDistance, edits: [...edits] }, -1e9);
     return new Promise((resolve) => this.waiters.set(id, resolve));
   }
 

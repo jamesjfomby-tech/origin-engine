@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { VoxelCollision, applyEdits, expectedGroundMask, makeVoxelField } from "../packages/voxel/src/field.ts";
+import { VoxelCollision, applyEdits, editedHeight, expectedGroundMask, makeVoxelField } from "../packages/voxel/src/field.ts";
 import { ChunkMesher, fieldFor, meshChunk } from "../packages/voxel/src/mesh.ts";
 import { VoxelWorld, type VoxelChunk } from "../packages/voxel/src/world.ts";
 import { TypicalVoxelStreamer } from "../packages/voxel/src/baseline.ts";
@@ -260,6 +260,33 @@ test("the coverage expectation sees ground below the horizon and sky above it", 
   await settle();
   assert.deepEqual(await p, ref);
   assert.deepEqual(await new GenerationPool({ size: 1 }).expectMask(SPEC, level, 24, 16, 1500), ref);
+});
+
+test("a camera standing in a dug pit is judged against the pit, not the unedited surface", async () => {
+  const x = 40, z = -30, h = F.height(x, z);
+  const pit = [{ op: "remove" as const, x, y: h - 1, z, r: 3 }];
+  const col = new VoxelCollision(F, pit);
+  const floor = col.groundY(x, z)!;
+  assert.ok(floor < h - 2.5, "the pit is dug");
+  // Eye 1.8 m above the pit floor, below the original surface, looking up and out.
+  const eye = floor + 1.8;
+  assert.ok(eye < h);
+  const cam = { origin: [x, eye, z] as [number, number, number], right: [1, 0, 0] as [number, number, number], up: [0, 0.6, -0.8] as [number, number, number], back: [0, -0.8, -0.6] as [number, number, number], tanY: 0.4, aspect: 1.5 };
+  const plain = expectedGroundMask(F.height, cam, 24, 16, 1500);
+  const edited = expectedGroundMask(editedHeight(F, pit), cam, 24, 16, 1500);
+  const ground = (m: Uint8Array) => m.reduce((a, v) => a + v, 0);
+  assert.equal(ground(plain), plain.length, "the unedited surface claims every pixel, sky included");
+  assert.ok(ground(edited) < plain.length * 0.6, `sky is expected above the pit (${ground(edited)} of ${edited.length})`);
+  assert.ok(ground(edited) > 0, "the pit wall is expected");
+  // Far from any edit the edited height is the field's own; the pool passes edits to its worker.
+  assert.equal(editedHeight(F, pit)(x + 50, z), F.height(x + 50, z));
+  // Builds are optional detail: they never raise the expected surface.
+  const build = [{ op: "add" as const, x, y: h + 2, z, r: 2 }];
+  assert.equal(editedHeight(F, build)(x, z), h);
+  const pool = new GenerationPool({ size: 1, spawn: () => new LoopWorker() });
+  const p = pool.expectMask(SPEC, cam, 24, 16, 1500, pit);
+  await settle();
+  assert.deepEqual(await p, edited);
 });
 
 test("hidden chunks are exactly those fully replaced by built children", () => {

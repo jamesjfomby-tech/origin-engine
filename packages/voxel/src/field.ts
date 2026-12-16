@@ -231,9 +231,43 @@ export class VoxelCollision {
 }
 
 /**
- * Does a ray hit the ground (the unedited column height) within maxDistance? Used as the
- * expectation for pixel coverage: a ray that must hit land but shows sky is a hole. Caves
- * and digs do not change the answer, because a ray that enters one still ends on ground.
+ * The ground's top surface with digs applied, as a height function for coverage
+ * expectations. Away from digs it is the field's own height; within a dig's footprint it is
+ * the collision ground of that column, never above the original surface. Builds are left out
+ * on purpose: they are optional detail a coarse level may not show, and a ray that would
+ * hit one ends on ground behind it anyway. Digs are indexed by 4 m cells, so a lookup far
+ * from any dig costs one map probe.
+ */
+export function editedHeight(field: VoxelField, edits: readonly VoxelEdit[]): (x: number, z: number) => number {
+  const digs = edits.filter((e) => e.op === "remove");
+  if (!digs.length) return field.height;
+  const CELL = 4;
+  const key = (cx: number, cz: number) => (cx + 32768) * 65536 + (cz + 32768);
+  const cells = new Map<number, VoxelEdit[]>();
+  for (const e of digs) {
+    for (let cx = Math.floor((e.x - e.r) / CELL); cx <= Math.floor((e.x + e.r) / CELL); cx++)
+      for (let cz = Math.floor((e.z - e.r) / CELL); cz <= Math.floor((e.z + e.r) / CELL); cz++) {
+        const k = key(cx, cz);
+        const list = cells.get(k);
+        if (list) list.push(e);
+        else cells.set(k, [e]);
+      }
+  }
+  const col = new VoxelCollision(field, digs);
+  return (x: number, z: number) => {
+    const near = cells.get(key(Math.floor(x / CELL), Math.floor(z / CELL)));
+    const h = field.height(x, z);
+    if (!near || !near.some((e) => Math.hypot(x - e.x, z - e.z) < e.r)) return h;
+    return Math.min(h, col.groundY(x, z, h + 0.5) ?? h - 80);
+  };
+}
+
+/**
+ * Does a ray hit the ground within maxDistance? Used as the expectation for pixel coverage:
+ * a ray that must hit land but shows sky is a hole. With the unedited height, caves and digs
+ * do not change the answer while the camera is above them, because a ray that enters one
+ * still ends on ground. A camera inside a dug pit needs the edited height (editedHeight):
+ * from below the original surface every ray would count as a hit, sky included.
  */
 export function heightRayHits(
   height: (x: number, z: number) => number,

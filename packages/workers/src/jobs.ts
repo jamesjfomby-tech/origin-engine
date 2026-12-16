@@ -13,7 +13,7 @@ import { fillLadderRows, gridNormals } from "../../terrain/src/horizon.ts";
 import { makeSurface, type SurfaceSpec } from "../../terrain/src/surface.ts";
 import { bladeMatrices, bladeTints, generateGrassBlades } from "../../vegetation/src/field.ts";
 import { fieldFor, meshChunk } from "../../voxel/src/mesh.ts";
-import { expectedGroundMask, type RayCamera, type VoxelSpec } from "../../voxel/src/field.ts";
+import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
 import type { VoxelChunkJob, VoxelChunkResult } from "../../voxel/src/world.ts";
 
 export interface LadderJob {
@@ -56,6 +56,8 @@ export interface MaskJob {
   id: number;
   spec: VoxelSpec;
   camera: RayCamera;
+  /** Edits in the world, so a camera in a dug pit is judged against the pit. */
+  edits?: VoxelEdit[];
   width: number;
   rows: number;
   maxDistance: number;
@@ -113,7 +115,7 @@ const clock = () => (globalThis.performance ? performance.now() : Date.now());
 export function runJob(job: GenerationJob): { result: GenerationResult; transfer: ArrayBuffer[] } {
   const t0 = clock();
   if (job.kind === "mask") {
-    const mask = expectedGroundMask(fieldFor(job.spec).height, job.camera, job.width, job.rows, job.maxDistance);
+    const mask = expectedGroundMask(editedHeight(fieldFor(job.spec), job.edits ?? []), job.camera, job.width, job.rows, job.maxDistance);
     return { result: { kind: "mask", id: job.id, mask, ms: clock() - t0 }, transfer: [mask.buffer as ArrayBuffer] };
   }
   if (job.kind === "voxel") {
