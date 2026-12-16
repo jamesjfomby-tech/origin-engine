@@ -46,6 +46,7 @@ const entries = [
   "packages/experience/src/zones.ts",
   "packages/experience/src/governor.ts",
   "packages/experience/src/ambience.ts",
+  "packages/experience/src/spatial.ts",
   "packages/experience/src/input.ts",
   "packages/experience/src/ui.ts",
   "packages/experience/src/save.ts",

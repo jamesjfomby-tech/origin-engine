@@ -141,6 +141,16 @@ export class Ambience {
     return this.isMuted;
   }
 
+  /** The running context, so spatial sound can share it (null when silent). */
+  get audioContext(): AudioContextLike | null {
+    return this.ctx;
+  }
+
+  /** The master bus: sounds routed here follow mute and volume. */
+  get output(): unknown {
+    return this.master;
+  }
+
   /** Call from a click or key handler. Returns false (and stays silent) if audio is unavailable. */
   start(): boolean {
     if (this.ctx) {

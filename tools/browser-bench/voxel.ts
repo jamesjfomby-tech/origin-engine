@@ -129,6 +129,9 @@ export function summarizeVisit(raw: any) {
     })() : null,
     // Slice 38 entities: a herd of 120 on the voxel ground, logic at 30 Hz.
     entities: raw.entities ? { frameMs: describe(rec.entMs ?? []), ...raw.entities } : null,
+    // Slice 38 spatial audio: herd calls, hooves and bells and the tour's digs, placed in the
+    // world, 16 voices, voxel occlusion; plus an offline render checked from its samples.
+    spatial: raw.spatial ? { frameMs: describe(rec.spaMs ?? []), ...raw.spatial } : null,
     slice38: raw.input ? {
       sampleMs: describe(rec.inputMs ?? []),
       events: raw.input.events,
@@ -240,7 +243,8 @@ export async function runVoxel(o: VoxelBenchOptions) {
     viewport: { width: o.viewport[0], height: o.viewport[1] },
     // Full Chromium, not the headless shell, which renders WebGL with SwiftShader. On macOS, ANGLE is pinned to Metal.
     channel: "chromium",
-    args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", ...(os.platform() === "darwin" ? ["--use-angle=metal"] : [])],
+    // Audio may start without a click, so spatial audio runs (and is measured) on a real context.
+    args: ["--autoplay-policy=no-user-gesture-required", "--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", ...(os.platform() === "darwin" ? ["--use-angle=metal"] : [])],
   });
   const visits: any[] = [];
   let browserVersion = "unknown";
@@ -250,6 +254,8 @@ export async function runVoxel(o: VoxelBenchOptions) {
     for (let v = 0; v < o.visits; v++) {
       const page = await context.newPage();
       page.on("pageerror", (e: Error) => errors.push(`visit ${v + 1}: ${e.message}`));
+      // A failed request's console line does not say which resource it was: record that too.
+      page.on("response", (r: any) => { if (r.status() >= 400) errors.push(`visit ${v + 1}: HTTP ${r.status()} ${new URL(r.url()).pathname}`); });
       page.on("console", (m: any) => {
         if (m.type() === "error" && !/GPU stall due to ReadPixels/.test(m.text())) errors.push(`visit ${v + 1}: ${m.text().slice(0, 300)}`);
       });
@@ -307,6 +313,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`  ground min typical ${s.groundCoverage.typical.min} origin ${s.groundCoverage.origin.min}; near missing max typical ${s.nearChunksMissing.typical.max} origin ${s.nearChunksMissing.origin.max}`);
     console.log(`  streaming P95/max typical ${s.mainThreadStreamingMs.typical.p95}/${s.mainThreadStreamingMs.typical.max} origin ${s.mainThreadStreamingMs.origin.p95}/${s.mainThreadStreamingMs.origin.max}`);
     if (s.slice38) console.log(`  input sample P95/max ${s.slice38.sampleMs.p95}/${s.slice38.sampleMs.max} ms over ${s.slice38.events} events, latency max ${s.slice38.latencyMsMax} ms, ${s.slice38.health.status}`);
+    if (s.spatial) console.log(`  spatial ${s.spatial.panning} on a ${s.spatial.context?.state ?? "missing"} context: frame mean/P95/max ${s.spatial.frameMs.mean}/${s.spatial.frameMs.p95}/${s.spatial.frameMs.max} ms, started ${s.spatial.started}, dropped ${s.spatial.droppedQuiet} too quiet and ${s.spatial.droppedOutranked} outranked, stolen ${s.spatial.stolen}, rays ${s.spatial.rays}, errors ${s.spatial.errors}, cap ${s.spatial.cap}, check ${s.spatial.check ? (s.spatial.check.ok ? "passed" : "FAILED") + " " + JSON.stringify(s.spatial.check) : "missing"}`);
     if (s.entities) console.log(`  entities ${s.entities.count} at tick ${s.entities.tick}: frame mean/P95/max ${s.entities.frameMs.mean}/${s.entities.frameMs.p95}/${s.entities.frameMs.max} ms, fell ${s.entities.herd.fell}, relocated ${s.entities.herd.relocated}, failures ${s.entities.systems.reduce((n: number, x: any) => n + x.failures, 0)}, round trip ${s.entities.roundTrip.same ? "identical" : "DIFFERENT"} (${s.entities.snapshotBytes} bytes)`);
     if (s.save) console.log(`  save ${s.save.saves} saves (${s.save.failed} failed, ${s.save.roundTripsMatching} round-trips match), save P95/max ${s.save.saveMs.p95}/${s.save.saveMs.max} ms, load max ${s.save.loadMs.max} ms, up to ${s.save.maxEdits} edits in ${s.save.maxBytes} bytes`);
     if (s.slice38?.ui) console.log(`  ui mean/P95/max ${s.slice38.ui.frameMs.mean}/${s.slice38.ui.frameMs.p95}/${s.slice38.ui.frameMs.max} ms, ${s.slice38.ui.renders} renders (max ${s.slice38.ui.maxRenderMs} ms), ${s.slice38.ui.steps} steps, ${s.slice38.ui.errors} errors`);

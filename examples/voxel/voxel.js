@@ -220,6 +220,25 @@ ENT.addSystem({ name: 'draw', stage: 'frame', essential: true, run(w) {
   for (const mesh of HERD_MESH) { mesh.count = i; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
 } });
 ENT.addSystem({ name: 'tally', stage: 'frame', run(w) { herdStats.fell += w.read('fell').length; } });
+// The herd's sounds, placed where each animal is (spatial audio, below). Presentation only: it
+// uses Math.random, never the world's seeded random, so the herd's logic stays the same.
+const herdBells = new Map();
+ENT.addSystem({ name: 'sound', stage: 'frame', run(w, dt) {
+  if (!SPA.enabled && !BENCH) return;
+  const [px, pz] = playerXZ();
+  w.each([C.pos, C.mind], (e, p, m) => {
+    const d2 = (p.x - px) ** 2 + (p.z - pz) ** 2;
+    // One animal in ten is a lead animal wearing a bell.
+    if ((e & 0xfffff) % 10 === 0) {
+      const id = herdBells.get(e);
+      if (id) SPA.move(id, p.x, p.y + 0.9, p.z); else herdBells.set(e, SPA.loop('bell', { x: p.x, y: p.y + 0.9, z: p.z }, 0.7));
+    }
+    if (d2 > 70 * 70 || dt <= 0) return;
+    if (m.speed > 3 && d2 < 40 * 40) { if (Math.random() < dt / 0.3) SPA.play('hoof', { x: p.x, y: p.y + 0.2, z: p.z }, 0.8); }
+    else if (Math.random() < dt / 20) SPA.play('call', { x: p.x, y: p.y + 0.8, z: p.z });
+  });
+  for (const [e, id] of herdBells) if (!w.isAlive(e)) { SPA.remove(id); herdBells.delete(e); }
+} });
 
 // ---------- save and load (slice 38): your digs and builds, where you were, your settings ----------
 // Saved under a versioned schema in two generations, so a failed or interrupted save never loses
@@ -423,13 +442,15 @@ function dig(op) {
     // In the realm a dig is a request: predicted at once, rendered when the server commits it.
     const p = MP.me.state;
     MP.me.edit(op, p.x + fx * 3, op === 'add' ? p.y + 0.8 : p.y - 0.3, p.z + fz * 3, op === 'add' ? 1 : 1.5);
+    SPA.play('dig', { x: p.x + fx * 3, y: p.y, z: p.z + fz * 3 });
     return;
   }
   const d = op === 'add' ? 10 : 7;
   const x = tour.x + fx * d, z = tour.z + fz * d;
   const g = col.groundY(x, z) ?? F.height(x, z);
   const e = op === 'add' ? { x, y: g + 2, z, r: 2.2, op } : { x, y: g, z, r: 2.6, op };
-  O.vox.edit(e); L.vox.edit(e); SND.trigger('dig');
+  O.vox.edit(e); L.vox.edit(e);
+  if (SPA.enabled) SPA.play('dig', { x, y: g, z }); else SND.trigger('dig');
   col = new K.VoxelCollision(F, O.vox.edits);
   if (drive.on && SAVE) { playerEdits.push(editOf(e)); SAVE.markDirty(); }
   rec.edits.push({ t: Math.round(clock), op });
@@ -616,6 +637,8 @@ function mpStart() {
       MP.seen.add(e.seq);
       const v = { op: e.op, x: e.x, y: e.y, z: e.z, r: e.r };
       O.vox.edit(v); L.vox.edit(v); MP.colDirty = true;
+      // Other players' digs are heard where they happen: behind you, through a hill.
+      if (e.author !== me.id) SPA.play('dig', { x: e.x, y: e.y, z: e.z }, 0.8);
       if (e.author === me.id) mpLog(`Your ${e.op === 'add' ? 'build' : 'dig'} was committed as edit #${e.seq}.`);
     }
   };
@@ -796,7 +819,7 @@ function trackEdits() {
   if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
   if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
+const rec = { spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -811,7 +834,59 @@ function zoneFrame(zone, frameMs) {
 // Generated in code, no audio files. Starts with the Start button (a user gesture); off in benchmarks.
 const SND = new K.Ambience(BENCH ? { context: () => null } : {});
 function soundLabel() { const b = $('soundBtn'); b.textContent = !SND.enabled ? 'Sound' : SND.muted ? 'Sound' : 'Mute'; b.setAttribute('aria-pressed', String(SND.enabled && !SND.muted)); }
-$('soundBtn').onclick = () => { if (!SND.enabled) { if (!SND.start()) { $('soundBtn').textContent = 'No sound here'; return; } SND.setMuted(false); } else SND.setMuted(!SND.muted); soundLabel(); };
+$('soundBtn').onclick = () => { if (!SND.enabled) { if (!SND.start()) { $('soundBtn').textContent = 'No sound here'; return; } SPA.start(); SND.setMuted(false); } else SND.setMuted(!SND.muted); soundLabel(); };
+
+// ---------- spatial audio (slice 38): sounds placed in the world ----------
+// Animal calls, hooves and bells come from where each animal is, digs from where they land
+// (yours and other players'). 16 voices: the loudest sounds at your ears are heard, the rest
+// are tracked silently. The voxel terrain between you and a sound muffles it. It shares the
+// ambience's output, so the Sound switch mutes both. Benchmarks run it on their own context.
+let benchCtx = null;
+const SPA = new K.SpatialAudio({
+  context: () => (BENCH ? (benchCtx ??= (window.AudioContext ? new AudioContext() : null)) : SND.audioContext),
+  output: () => (BENCH ? undefined : SND.output),
+  sounds: K.natureSounds(), voices: 16, raysPerFrame: 6, budgetMs: 0.3,
+  occluded: (a, b) => {
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d = Math.hypot(dx, dy, dz);
+    return d > 2 && col.raycast(a.x, a.y, a.z, dx / d, dy / d, dz / d, d - 1, 2) !== null;
+  },
+});
+function listener() { const c = ATT.camera; return c ? { x: c.x, y: c.y, z: c.z, yaw: Math.atan2(-c.fx, -c.fz) } : { x: camera.position.x, y: camera.position.y, z: camera.position.z, yaw: 0 }; }
+// Rendered check: an offline render of a noise source placed right, left, behind a turn, near
+// and far, open and occluded, measured from the output samples.
+async function spatialCheck() {
+  const OAC = window.OfflineAudioContext;
+  if (!OAC) return { ok: false, reason: 'no OfflineAudioContext' };
+  const rate = 44100, n = rate * 0.5, skip = Math.floor(rate * 0.2);
+  const noise = { loop: true, ref: 4, range: 100, synth: (s) => { const src = s.ctx.createBufferSource(); src.buffer = s.noise; src.loop = true; src.connect(s.out); src.start(s.at); return { stop: (t) => src.stop(t) }; } };
+  const render = async (pos, yaw = 0, occluded = false) => {
+    const off = new OAC(2, n, rate);
+    let seed = 7; const rnd = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+    const a = new K.SpatialAudio({ context: () => off, sounds: { n: noise }, occluded: () => occluded, random: rnd });
+    a.start(); a.loop('n', pos); a.update({ x: 0, y: 0, z: 0, yaw }, 1 / 60);
+    const buf = await off.startRendering();
+    const L = buf.getChannelData(0), R = buf.getChannelData(1);
+    let l = 0, r = 0, hf = 0;
+    for (let i = skip; i < n; i++) { l += L[i] * L[i]; r += R[i] * R[i]; const m = L[i] + R[i], p = L[i - 1] + R[i - 1]; hf += (m - p) * (m - p); }
+    const k = n - skip;
+    return { l: Math.sqrt(l / k), r: Math.sqrt(r / k), rms: Math.sqrt((l + r) / (2 * k)), hf: Math.sqrt(hf / k), panning: a.stats.panning };
+  };
+  try {
+    const right = await render({ x: 5, y: 0, z: 0 }), left = await render({ x: -5, y: 0, z: 0 }), turned = await render({ x: 5, y: 0, z: 0 }, Math.PI);
+    const near = await render({ x: 0, y: 0, z: -4 }), far = await render({ x: 0, y: 0, z: -16 }), hidden = await render({ x: 0, y: 0, z: -4 }, 0, true);
+    const r3 = (v) => +v.toFixed(3);
+    const res = {
+      panning: right.panning,
+      rightRatio: r3(right.r / right.l), leftRatio: r3(left.l / left.r), turnedRatio: r3(turned.l / turned.r),
+      distanceRatio: r3(near.rms / far.rms), occludedLoudness: r3(hidden.rms / near.rms),
+      occludedBrightness: r3((hidden.hf / hidden.rms) / (near.hf / near.rms)),
+    };
+    res.ok = res.rightRatio > 1.5 && res.leftRatio > 1.5 && res.turnedRatio > 1.5 && res.distanceRatio > 3.2 && res.distanceRatio < 4.8 && res.occludedLoudness < 0.5 && res.occludedBrightness < 0.7;
+    return res;
+  } catch (e) { return { ok: false, reason: String(e?.message ?? e) }; }
+}
+let SPA_CHECK = null;
+if (BENCH) spatialCheck().then((r) => { SPA_CHECK = r; });
 
 // ---------- main loop ----------
 let last = 0, frame = 0, running = false, lastRender = 0;
@@ -848,6 +923,8 @@ function loop(now) {
   const e0 = performance.now();
   if (!tour.paused && !(drive.on && menuHas)) ENT.step(dt); else ENT.step(0);
   if (BENCH) rec.entMs.push(+(performance.now() - e0).toFixed(4));
+  SPA.update(listener(), dt);
+  if (BENCH) rec.spaMs.push(+SPA.stats.lastMs.toFixed(4));
   const u1 = performance.now();
   UI.update();
   if (BENCH) { const ms = +(uiHandleMs + performance.now() - u1).toFixed(4); rec.uiMs.push(ms); if (UI.isOpen) rec.uiMenuMs.push(ms); }
@@ -948,6 +1025,7 @@ async function finish() {
       const r = w2.restore(JSON.parse(snap));
       return { count: ENT.size, tick: ENT.tick, droppedTime: +ENT.droppedTime.toFixed(3), systems: ENT.systemStats.map((s) => ({ name: s.name, runs: s.runs, maxMs: +s.maxMs.toFixed(3), meanMs: +(s.totalMs / Math.max(1, s.runs)).toFixed(4), failures: s.failures, thinned: s.thinned, stopped: s.stopped })), herd: { ...herdStats }, snapshotBytes: snap.length, roundTrip: { loaded: r.loaded, refused: r.refused.length, same: JSON.stringify(w2.snapshot()) === snap } };
     })(),
+    spatial: { ...SPA.stats, cap: SPA.voiceCap, decisions: SPA.decisions.slice(), context: benchCtx ? { state: benchCtx.state, sampleRate: benchCtx.sampleRate, baseLatency: benchCtx.baseLatency ?? null } : null, check: SPA_CHECK, bells: herdBells.size },
     phases: PHASES.map((p) => p.name), net: { mode: netMode, laps: MP.laps, log: MP.log.map((l) => ({ t: Math.round(l.t), s: l.s })) },
   };
 }
@@ -1003,11 +1081,11 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
-$('start').onclick = () => { SND.start(); soundLabel(); start(); };
+$('start').onclick = () => { if (SND.start()) SPA.start(); soundLabel(); start(); };
 requestAnimationFrame(loop);
-if (BENCH) start();
+if (BENCH) { SPA.start(); start(); }
 })();
