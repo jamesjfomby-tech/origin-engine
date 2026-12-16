@@ -423,3 +423,55 @@ test("the in-page realm runs the same host and protocol: clients converge over a
   clients.forEach((c) => c.close());
   local.stop();
 });
+
+test("a reliable message that overtakes its welcome is not consumed: the server resends it and the session's channel stays in step", async () => {
+  const { RealmHost } = await import("../packages/server/src/host.ts");
+  const host = new RealmHost({ spec: SPEC, allowSpawnHint: true, protectRadius: 0 });
+  let now = 1000;
+  const inbox: (string | Uint8Array)[] = [];
+  let conn: ReturnType<typeof host.open> | null = null;
+  const sock = {
+    binaryType: "",
+    readyState: 0,
+    send: (d: string) => host.message(conn!, d, d.length, now),
+    close: () => {},
+    onopen: null as ((e: unknown) => void) | null,
+    onmessage: null as ((e: { data: unknown }) => void) | null,
+    onclose: null,
+    onerror: null,
+  };
+  const client = new RealmClient({ url: "test", spawn: [820, 820], socket: () => sock, now: () => now, reconnect: false });
+  client.connect();
+  conn = host.open({ sendText: (t) => inbox.push(t), sendBinary: (b) => inbox.push(b), close: () => {} }, now);
+  sock.readyState = 1;
+  sock.onopen!({});
+  assert.equal(inbox.length, 1, "the welcome is waiting");
+  const welcome = inbox.shift()!;
+  now += 50;
+  host.tick(now);
+  const firstTick = inbox.splice(0);
+  assert.ok(firstTick.some((m) => typeof m === "string" && JSON.parse(m).t === "rel"), "the session's first reliable message is out");
+  // The link reorders: the first tick's messages arrive before the welcome.
+  for (const m of firstTick) sock.onmessage!({ data: m });
+  sock.onmessage!({ data: welcome });
+  assert.equal(client.status, "online");
+  // From here the link is in order. A dig must come back committed, with its progress.
+  const flush = () => {
+    for (const m of inbox.splice(0)) sock.onmessage!({ data: typeof m === "string" ? m : m.buffer.slice(m.byteOffset, m.byteOffset + m.byteLength) });
+  };
+  let dug = false;
+  for (let i = 0; i < 40; i++) {
+    now += 50;
+    client.update(50, { mx: 0, mz: 0 });
+    if (!dug && client.state) {
+      client.edit("remove", client.state.x + 2, client.state.y - 0.5, client.state.z, 1);
+      dug = true;
+    }
+    host.tick(now);
+    flush();
+  }
+  assert.equal(client.stats.editsCommitted, 1, "the result arrived");
+  assert.equal(client.tentativeEdits, 0);
+  assert.equal(client.terrain!.edits.all().length, 1, "the committed edit is in the client's world");
+  assert.equal(client.progress.digs, 1, "progression arrived");
+});

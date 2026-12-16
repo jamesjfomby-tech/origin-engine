@@ -256,6 +256,8 @@ export class Realm {
       tickHz: TICK_HZ,
       resumed,
       serverEpoch: this.epoch,
+      session: p.session,
+      tick: this.tick,
     };
     return { id: rec.id, session: p.session, welcome };
   }
@@ -429,7 +431,7 @@ export class Realm {
 
   private sendReliable(p: Player, m: ServerReliable, now: number): void {
     const r = p.channel.send(m, now);
-    p.out.push({ t: "rel", r, m });
+    p.out.push({ t: "rel", r, s: p.session, m });
   }
 
   // ---------- interest ----------
@@ -580,7 +582,7 @@ export class Realm {
       if (wire) {
         for (let i = 0; i < wire.length; i += 200) this.sendReliable(p, { k: "edits", list: wire.slice(i, i + 200) }, now);
       }
-      for (const r of p.channel.due(now)) p.out.push({ t: "rel", r: r.r, m: r.m });
+      for (const r of p.channel.due(now)) p.out.push({ t: "rel", r: r.r, s: p.session, m: r.m });
       const vis = this.visibleTo(p);
       const snap = new Uint8Array(HEADER_BYTES + vis.length * ENTITY_BYTES);
       writeHeader(new DataView(snap.buffer), { tick: this.tick, lastInput: p.lastInput, ack: p.channel.ack, ping: p.ping, you: p.state }, vis.length);

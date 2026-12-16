@@ -44,8 +44,14 @@ export type ClientMessage =
   | { t: "bye" };
 
 export type ServerMessage =
-  | { t: "welcome"; proto: number; id: number; token: string; spec: VoxelSpec; state: PlayerState; lastInput: number; progress: Progression; tickHz: number; resumed: boolean; serverEpoch: string }
-  | { t: "rel"; r: number; m: ServerReliable }
+  /**
+   * `session` numbers this connection's session and `tick` is the last tick before it began.
+   * Reliable messages carry their session (`s`): a link that reorders can deliver one ahead of
+   * its welcome, or one from a session the client has since left, and the client must not
+   * consume either (the server resends what is not acknowledged).
+   */
+  | { t: "welcome"; proto: number; id: number; token: string; spec: VoxelSpec; state: PlayerState; lastInput: number; progress: Progression; tickHz: number; resumed: boolean; serverEpoch: string; session: number; tick: number }
+  | { t: "rel"; r: number; s: number; m: ServerReliable }
   | { t: "ack"; ack: number }
   | { t: "refuse"; reason: string };
 

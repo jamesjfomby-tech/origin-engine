@@ -115,6 +115,9 @@ export class RealmClient {
   private tentative: Tentative[] = [];
   private nextEditId = (Math.random() * 1e9) | 0;
   private serverTick = 0;
+  private lastPing = 0;
+  private session = -1;
+  private welcomeTick = -1;
   private tickAt = 0;
   private stopped = false;
   private backoff = 250;
@@ -203,6 +206,8 @@ export class RealmClient {
     }
     if (m.t === "welcome") return this.welcome(m);
     if (m.t === "rel") {
+      // Only for the session we were welcomed into; anything else is left unacknowledged.
+      if (this.status !== "online" || m.s !== this.session) return;
       for (const r of this.channel.receive(m.r, m.m)) this.reliable(r);
       this.send({ t: "ack", ack: this.channel.ack });
     } else if (m.t === "refuse") {
@@ -216,6 +221,8 @@ export class RealmClient {
     this.id = m.id;
     this.token = m.token;
     this.epoch = m.serverEpoch;
+    this.session = m.session;
+    this.welcomeTick = m.tick;
     if (!this.terrain || JSON.stringify(this.spec) !== JSON.stringify(m.spec)) {
       this.spec = m.spec;
       this.terrain = new SimTerrain(m.spec);
@@ -268,12 +275,15 @@ export class RealmClient {
     const s = decodeSnapshot(buf);
     if (!s || !this.terrain || !this.state) return;
     if (s.tick < this.serverTick) return; // older than one already applied (reordered link)
+    if (this.status !== "online" || s.tick <= this.welcomeTick) return; // from before this session
     this.stats.snapshots++;
     const now = this.now();
     this.serverTick = s.tick;
     this.tickAt = now;
     this.channel.onAck(s.ack);
-    if (s.ping > 0) {
+    // One sample per input echoed: later snapshots repeat the same ping until a newer input lands.
+    if (s.ping > 0 && s.ping !== this.lastPing) {
+      this.lastPing = s.ping;
       this.stats.rtt.push(now - s.ping);
       if (this.stats.rtt.length > 4000) this.stats.rtt.splice(0, 2000);
     }
