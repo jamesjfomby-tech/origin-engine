@@ -295,6 +295,56 @@ function startPhase() {
     GATE.schedule(e, clock); SND.trigger('teleport');
   }
 }
+// ---------- input (slice 38): keyboard, gamepad and touch mapped to actions ----------
+// Any movement, look or action input takes control from the tour; Esc (or Start) hands it back.
+// Benchmarks never let input drive: they fire a fixed pattern of real key events instead, to
+// measure what input costs per frame without changing the route.
+const INPUT = new K.InputService({ target: window, surface: $('c'), storage: BENCH ? null : (() => { try { return localStorage; } catch { return null; } })(), storageKey: 'origin.voxel.input' });
+INPUT.initialize();
+const drive = { on: false, pitch: -0.06 };
+function wantsControl(f) {
+  const a = f.actions;
+  return a['move-x'].value || a['move-z'].value || a.turn.value || a.pitch.value || a.jump.down || a.dig.pressed || a.build.pressed || f.look.dx || f.look.dy;
+}
+function driveStep(dt, f) {
+  const a = f.actions;
+  const prevYaw = tour.yaw + tour.look;
+  tour.look = 0;
+  tour.yaw -= a.turn.value * 1.8 * dt + f.look.dx * 0.004;
+  drive.pitch = Math.max(-1.2, Math.min(0.9, drive.pitch + a.pitch.value * 1.2 * dt - f.look.dy * 0.003));
+  const fx = -Math.sin(tour.yaw), fz = -Math.cos(tour.yaw);
+  const top = (a.sprint.down ? 14 : 6) * (tour.alt > 10 ? 6 : 1);
+  const vx = (fx * a['move-z'].value - fz * a['move-x'].value) * top, vz = (fz * a['move-z'].value + fx * a['move-x'].value) * top;
+  tour.x += vx * dt; tour.z += vz * dt;
+  tour.speed = Math.hypot(vx, vz); tour.dist += tour.speed * dt;
+  tour.alt = a.jump.down ? Math.min(200, tour.alt + (tour.alt > 10 ? 40 : 12) * dt) : tour.alt + (1.8 - tour.alt) * Math.min(1, dt * 0.9);
+  if (a.dig.pressed) dig('remove');
+  if (a.build.pressed) dig('add');
+  const ground = tour.alt > 10 ? Math.max(F.height(tour.x, tour.z), F.height(tour.x + fx * 30, tour.z + fz * 30)) : (col.groundY(tour.x, tour.z) ?? F.height(tour.x, tour.z));
+  camera.position.set(tour.x, ground + tour.alt, tour.z);
+  camera.lookAt(tour.x + fx * 40, ground + tour.alt + drive.pitch * 40, tour.z + fz * 40);
+  ATT.camera = { x: tour.x, y: ground + tour.alt, z: tour.z, fx, fy: drive.pitch, fz };
+  if (ATT.targets[0]) { ATT.targets[0].x = tour.x; ATT.targets[0].z = tour.z; ATT.targets[0].y = ground; }
+  return Math.abs(tour.yaw - prevYaw) / Math.max(dt, 1e-3);
+}
+function handInput(f) {
+  const P = PHASES[tour.i];
+  if (drive.on && f.actions.menu.pressed) { drive.on = false; stamp('Back to the tour', '#fff'); return; }
+  // The Together phase is driven by the realm and the teleport by its gate: input waits for them.
+  if (!drive.on && !P.together && !P.teleport && !P.menu && wantsControl(f)) {
+    drive.on = true; drive.pitch = -0.06;
+    stamp(`You have control (${f.device}) · Esc returns to the tour`, '#5ff0d0');
+  }
+}
+// Bench: a key pattern through the real DOM path, every 30 frames (W held for 3 frames, F tapped).
+function benchKeys() {
+  const k = frame % 30;
+  const fire = (type, code) => dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }));
+  if (k === 0) fire('keydown', 'KeyW');
+  if (k === 3) fire('keyup', 'KeyW');
+  if (k === 10) { fire('keydown', 'KeyF'); fire('keyup', 'KeyF'); }
+}
+
 let stampT = 0;
 function stamp(text, color) { const s = $('stamp'); s.textContent = text; s.style.color = color; s.style.opacity = 1; clearTimeout(stampT); stampT = setTimeout(() => (s.style.opacity = 0), 1800); }
 
@@ -516,7 +566,7 @@ function step(dt) {
 const warmFrom = Q.get('warm') ? PHASES.findIndex((p) => p.name === 'Fly') : -1;
 
 // ---------- record ----------
-const rec = { spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
+const rec = { inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -552,7 +602,12 @@ function loop(now) {
   let turn = 0;
   // The in-page realm runs from the frame loop: timers in a busy page fire late.
   REALM?.pump();
-  if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: PHASES[tour.i].dig ? 'dirt' : 'grass' }, dt); }
+  if (BENCH) benchKeys();
+  INPUT.update();
+  const inp = INPUT.last;
+  if (BENCH) rec.inputMs.push(+INPUT.map.stats.sampleMs.toFixed(4)); else handInput(inp);
+  if (drive.on && !tour.paused) { clock += dt * 1000; turn = driveStep(dt, inp); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: 'grass' }, dt); }
+  else if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: PHASES[tour.i].dig ? 'dirt' : 'grass' }, dt); }
   const y = camera.position.y;
   stream(tour.x, y, tour.z, BUDGET_MS, 6);
   GATE.tick(clock);
@@ -630,6 +685,7 @@ async function finish() {
     changes: G.masker.log, flips10s: G.masker.flipsWithin(10000), events: G.events, moments: G.moments.history,
     gate: GATE.log, teleports, zonesLearned: ZM.state.zones, pool: { ...POOL.stats, healthy: POOL.healthy },
     origin: { ...O.vox.stats }, typical: { ...L.vox.stats },
+    input: { ...INPUT.map.stats, health: INPUT.getHealth() },
     phases: PHASES.map((p) => p.name), net: { mode: netMode, laps: MP.laps, log: MP.log.map((l) => ({ t: Math.round(l.t), s: l.s })) },
   };
 }

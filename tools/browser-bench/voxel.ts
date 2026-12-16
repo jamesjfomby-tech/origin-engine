@@ -104,6 +104,16 @@ export function summarizeVisit(raw: any) {
       origin: { max: Math.max(0, ...rec.missingR), framesWithAny: rec.missingR.filter((v: number) => v > 0).length },
     },
     edits: rec.edits.length,
+    // Slice 38: input mapping. The bench fires a fixed key pattern through the real DOM path;
+    // input never drives the route, so the rest of the visit is unchanged.
+    slice38: raw.input ? {
+      sampleMs: describe(rec.inputMs ?? []),
+      events: raw.input.events,
+      latencyMsMax: r3(raw.input.maxLatencyMs),
+      forcedReleases: raw.input.forcedReleases,
+      dropped: raw.input.dropped,
+      health: raw.input.health,
+    } : null,
     slice41: {
       deviceClass: raw.deviceClass,
       start: { ...raw.calibration.start, level: raw.calibration.start.level + 1 },
@@ -262,6 +272,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`visit ${i + 1}: ${s.frames} frames, FPS ${s.fps}, P95 ${s.frameMs.p95} P99 ${s.frameMs.p99}, stalls>50 ${s.stallsOver50ms}`);
     console.log(`  ground min typical ${s.groundCoverage.typical.min} origin ${s.groundCoverage.origin.min}; near missing max typical ${s.nearChunksMissing.typical.max} origin ${s.nearChunksMissing.origin.max}`);
     console.log(`  streaming P95/max typical ${s.mainThreadStreamingMs.typical.p95}/${s.mainThreadStreamingMs.typical.max} origin ${s.mainThreadStreamingMs.origin.p95}/${s.mainThreadStreamingMs.origin.max}`);
+    if (s.slice38) console.log(`  input sample P95/max ${s.slice38.sampleMs.p95}/${s.slice38.sampleMs.max} ms over ${s.slice38.events} events, latency max ${s.slice38.latencyMsMax} ms, ${s.slice38.health.status}`);
     console.log(`  start ${s.slice41.start.source} L${s.slice41.start.level}, calibrated L${s.slice41.calibration.level}, settled L${s.slice41.settledLevel}, changes ${s.slice42.changes} ${JSON.stringify(s.slice42.maskedBy)}`);
   }
   for (const [i, s] of r.visits.entries()) {
