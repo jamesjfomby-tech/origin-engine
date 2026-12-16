@@ -1,6 +1,6 @@
 {
   "label": "pc-showcase",
-  "date": "2026-12-16T17:15:51.995Z",
+  "date": "2026-12-16T23:05:07.457Z",
   "engine": "0.5.0",
   "params": {
     "requestedBackend": "webgl2",
@@ -24,52 +24,52 @@
     "cores": 10,
     "platform": "darwin 24.6.0",
     "node": "v25.9.0",
-    "wallSeconds": 56
+    "wallSeconds": 54
   },
   "summary": {
     "frames": 3182,
-    "fps": 58.549,
+    "fps": 59.946,
     "frameMs": {
       "n": 3182,
-      "mean": 17.08,
+      "mean": 16.682,
       "p50": 16.7,
-      "p95": 16.8,
+      "p95": 16.7,
       "p99": 16.8,
-      "max": 733.2,
+      "max": 66.808,
       "min": 16.5
     },
-    "stallsOver50ms": 6,
-    "framesOver16_67ms": 1952,
-    "framesOver25ms": 12,
+    "stallsOver50ms": 1,
+    "framesOver16_67ms": 1978,
+    "framesOver25ms": 1,
     "mainThreadStreamingMs": {
       "typical": {
         "n": 3183,
-        "mean": 0.552,
-        "p50": 0.3,
-        "p95": 1.6,
-        "p99": 3.5,
-        "max": 88.5,
+        "mean": 0.256,
+        "p50": 0.2,
+        "p95": 0.5,
+        "p99": 0.7,
+        "max": 16.8,
         "min": 0,
-        "framesOver2ms": 95
+        "framesOver2ms": 8
       },
       "origin": {
         "n": 3183,
-        "mean": 0.292,
-        "p50": 0.2,
-        "p95": 0.8,
-        "p99": 2.4,
-        "max": 11.8,
+        "mean": 0.127,
+        "p50": 0.1,
+        "p95": 0.2,
+        "p99": 0.3,
+        "max": 6.6,
         "min": 0,
-        "framesOver2ms": 34
+        "framesOver2ms": 3
       },
       "originBreakdown": {
         "generation": {
           "n": 3183,
-          "mean": 0.204,
+          "mean": 0.086,
           "p50": 0.1,
-          "p95": 0.6,
-          "p99": 1.6,
-          "max": 11.6,
+          "p95": 0.2,
+          "p99": 0.2,
+          "max": 3.4,
           "min": 0
         },
         "workerMessages": {
@@ -84,11 +84,11 @@
       },
       "noiseFloor": {
         "n": 3183,
-        "mean": 0.055,
+        "mean": 0.044,
         "p50": 0,
         "p95": 0.1,
-        "p99": 0.3,
-        "max": 1.9,
+        "p99": 0.2,
+        "max": 0.6,
         "min": 0,
         "framesOver2ms": 0
       }
@@ -157,34 +157,34 @@
     },
     "intelligence": {
       "controller": "adaptive",
-      "amortizedMsPerFrame": 0.003,
+      "amortizedMsPerFrame": 0.002,
       "decisionMs": {
-        "n": 82,
-        "mean": 0.107,
+        "n": 45,
+        "mean": 0.131,
         "p50": 0.1,
-        "p95": 0.1,
-        "p99": 0.4,
-        "max": 0.4,
+        "p95": 0.2,
+        "p99": 1.2,
+        "max": 1.2,
         "min": 0.1
       },
       "choiceShare": {
-        "grass.full": 0.822,
-        "grass.lod": 0.178
+        "grass.full": 0.912,
+        "grass.lod": 0.088
       },
       "budgetMs": 1,
       "throttle": "off",
       "windows": 265,
-      "overrunShare": 0.019,
+      "overrunShare": 0.004,
       "costMs": {
         "n": 265,
-        "mean": 0.499,
-        "p50": 0.433,
-        "p95": 0.892,
-        "p99": 1.25,
-        "max": 1.533,
-        "min": 0.208
+        "mean": 0.285,
+        "p50": 0.275,
+        "p95": 0.367,
+        "p99": 0.442,
+        "max": 1.058,
+        "min": 0.167
       },
-      "detail": 0.908,
+      "detail": 0.954,
       "switches": 6
     },
     "workers": {

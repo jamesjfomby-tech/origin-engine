@@ -1,6 +1,6 @@
 {
   "label": "pc-voxel",
-  "date": "2026-12-16T17:22:18.649Z",
+  "date": "2026-12-16T23:07:59.228Z",
   "engine": "0.5.0",
   "params": {
     "backend": "webgl2",
@@ -22,73 +22,73 @@
     "cores": 10,
     "platform": "darwin 24.6.0",
     "node": "v25.9.0",
-    "wallSeconds": 174
+    "wallSeconds": 170
   },
   "visits": [
     {
       "frames": 4984,
-      "fps": 59.148,
+      "fps": 59.93,
       "frameMs": {
         "n": 4984,
-        "mean": 16.907,
+        "mean": 16.686,
         "p50": 16.7,
         "p95": 16.8,
         "p99": 16.8,
-        "max": 166.7,
+        "max": 33.4,
         "min": 16.5
       },
-      "stallsOver50ms": 10,
+      "stallsOver50ms": 0,
       "mainThreadStreamingMs": {
         "typical": {
           "n": 4984,
-          "mean": 0.471,
-          "p50": 0.4,
-          "p95": 1,
-          "p99": 2.7,
-          "max": 12.6,
+          "mean": 0.289,
+          "p50": 0.3,
+          "p95": 0.4,
+          "p99": 0.8,
+          "max": 4.5,
           "min": 0.1,
-          "framesOver2ms": 69
+          "framesOver2ms": 8
         },
         "origin": {
           "n": 4984,
-          "mean": 0.404,
-          "p50": 0.2,
-          "p95": 1.2,
-          "p99": 3.2,
-          "max": 18.9,
+          "mean": 0.215,
+          "p50": 0.1,
+          "p95": 0.6,
+          "p99": 1.1,
+          "max": 16.6,
           "min": 0,
-          "framesOver2ms": 96,
+          "framesOver2ms": 13,
           "workerMessages": {
             "n": 4984,
-            "mean": 0.015,
+            "mean": 0.005,
             "p50": 0,
-            "p95": 0.1,
-            "p99": 0.2,
-            "max": 18.4,
+            "p95": 0,
+            "p99": 0.1,
+            "max": 1.9,
             "min": 0
           }
         }
       },
       "groundCoverage": {
         "typical": {
-          "n": 416,
-          "mean": 0.788,
-          "p50": 0.901,
-          "p95": 0.997,
+          "n": 415,
+          "mean": 0.875,
+          "p50": 0.954,
+          "p95": 1,
           "p99": 1,
           "max": 1,
           "min": 0.334,
-          "shareAtLeast995": 0.058,
+          "shareAtLeast995": 0.227,
           "minByPhase": {
-            "Walk": 0.5068,
-            "Dig": 0.5896,
+            "Walk": 0.941,
+            "Dig": 0.608,
             "Gallop": 0.8907,
             "Teleport": 0.9481,
-            "Combat": 0.8248,
+            "Combat": 0.8595,
             "Fly": 0.3338,
             "Land": 0.3385,
-            "Together": 0.4183,
-            "Menu": 0.4407
+            "Together": 0.7307,
+            "Menu": 0.9998
           }
         },
         "origin": {
@@ -109,14 +109,14 @@
             "Fly": 0.9946,
             "Land": 0.9995,
             "Together": 0.9995,
-            "Menu": 0.9995
+            "Menu": 0.9996
           }
         }
       },
       "nearChunksMissing": {
         "typical": {
           "max": 39,
-          "framesWithAny": 992
+          "framesWithAny": 76
         },
         "origin": {
           "max": 0,
@@ -135,34 +135,34 @@
         "calibration": {
           "level": 1,
           "costsMs": [
-            2.4,
+            1.8,
             null,
             null,
             null,
             null
           ],
           "probeFrames": 12,
-          "loadMs": 1009,
-          "reason": "Level 1 of 5 measured 2.4 ms, within 13.4 ms."
+          "loadMs": 834,
+          "reason": "Level 1 of 5 measured 1.8 ms, within 13.4 ms."
         },
         "firstMinute": {
           "frames": 3600,
-          "over50ms": 5,
-          "tuningStalls": 2
+          "over50ms": 0,
+          "tuningStalls": 0
         },
         "settledLevel": 3,
         "workMsByLevel": {
           "level1": {
             "frames": 2334,
-            "workMsP50": 1.3
+            "workMsP50": 0.9
           },
           "level2": {
             "frames": 10,
-            "workMsP50": 1.4
+            "workMsP50": 1.5
           },
           "level3": {
             "frames": 2640,
-            "workMsP50": 1.7
+            "workMsP50": 1.1
           }
         }
       },
@@ -207,11 +207,11 @@
         "teleports": [
           {
             "waitAfterCastMs": 17,
-            "readyAtMs": 1933.3333333332193,
+            "readyAtMs": 1849.9999999998981,
             "castMs": 3000,
             "framesAfterArrival": 121,
-            "over50msAfterArrival": 3,
-            "p99AfterArrival": 150.1,
+            "over50msAfterArrival": 0,
+            "p99AfterArrival": 16.8,
             "nearChunksMissingAfterArrival": {
               "typical": 39,
               "origin": 0
@@ -232,28 +232,28 @@
             "detail": "Building the destination."
           },
           {
-            "t": 33900.00000000079,
+            "t": 33816.66666666747,
             "id": "teleport-0",
             "phase": "collision",
             "detail": "Destination built."
           },
           {
-            "t": 33916.66666666746,
+            "t": 33833.333333334136,
             "id": "teleport-0",
             "phase": "shaders",
             "detail": "Ground at y -26.5."
           },
           {
-            "t": 33933.33333333412,
+            "t": 33850.0000000008,
             "id": "teleport-0",
             "phase": "budget",
             "detail": "Headroom reserved for arrival."
           },
           {
-            "t": 33950.000000000786,
+            "t": 33866.666666667465,
             "id": "teleport-0",
             "phase": "ready",
-            "detail": "Ready 1067 ms before the expected arrival."
+            "detail": "Ready 1150 ms before the expected arrival."
           },
           {
             "t": 35033.33333333396,
@@ -276,7 +276,7 @@
             "zone": "0,-4",
             "remembered": null,
             "level": 2,
-            "arrivalP99": 150.1,
+            "arrivalP99": 16.8,
             "frames": 180
           },
           {
@@ -290,7 +290,7 @@
             "zone": "0,-6",
             "remembered": null,
             "level": 3,
-            "arrivalP99": 50,
+            "arrivalP99": 16.8,
             "frames": 180
           },
           {
@@ -304,13 +304,13 @@
         "zonesLearned": {
           "-1,-1": {
             "level": 1,
-            "p99": 16.800000000000978,
+            "p99": 16.800000000000182,
             "visits": 4,
             "seen": 4
           },
           "0,-4": {
             "level": 3,
-            "p99": 33.299999999995634,
+            "p99": 16.80000000000291,
             "visits": 1,
             "seen": 5
           },
@@ -322,7 +322,7 @@
           },
           "-1,-6": {
             "level": 3,
-            "p99": 33.30000000000291,
+            "p99": 16.80000000000291,
             "visits": 2,
             "seen": 8
           },
@@ -381,7 +381,7 @@
             "others": 24,
             "outsideInterest": 2,
             "visible": {
-              "min": 22,
+              "min": 19,
               "max": 22,
               "last": {
                 "frame": 4740,
@@ -395,34 +395,27 @@
               }
             },
             "rttMs": {
-              "p50": 115,
-              "p95": 124.10000038146973,
-              "samples": 263
+              "p50": 94.89999961853027,
+              "p95": 100.09999942779541,
+              "samples": 268
             },
-            "corrections": 1,
-            "maxCorrectionM": 0.031,
+            "corrections": 2,
+            "maxCorrectionM": 0.044,
             "edits": {
               "committed": 52,
               "rendered": 52,
               "rejected": {
-                "occupied": 4
+                "occupied": 3
               }
             },
-            "pendingInputs": 2,
+            "pendingInputs": 1,
             "refusals": [
               {
                 "who": "you",
                 "reason": "occupied",
                 "op": "add",
-                "fromEyeM": 3.21,
-                "pending": 2
-              },
-              {
-                "who": "bot11",
-                "reason": "occupied",
-                "op": "add",
-                "fromEyeM": 2.72,
-                "pending": 2
+                "fromEyeM": 2.74,
+                "pending": 1
               },
               {
                 "who": "bot15",
@@ -432,7 +425,7 @@
                 "pending": 2
               },
               {
-                "who": "bot6",
+                "who": "bot9",
                 "reason": "occupied",
                 "op": "add",
                 "fromEyeM": 2.72,
@@ -440,31 +433,31 @@
               }
             ],
             "reconnect": {
-              "offlineMs": 364,
+              "offlineMs": 365,
               "sameId": true
             },
             "playerIds": [
-              4,
-              4
+              5,
+              5
             ],
             "ore": 2,
             "clientWorkMs": {
-              "p50": 0.19999980926513672,
-              "p95": 0.8999996185302734,
-              "max": 9.199999809265137
+              "p50": 0.10000038146972656,
+              "p95": 0.19999980926513672,
+              "max": 0.40000057220458984
             },
             "realmTickMs": {
-              "p50": 0.3,
-              "p95": 1.4,
-              "max": 7.6
+              "p50": 0.2,
+              "p95": 0.4,
+              "max": 0.9
             },
             "link0": {
-              "carried": 16960,
+              "carried": 16545,
               "dropped": 0,
               "cuts": 26,
-              "ticks": 1604,
-              "tickMs": 282.3,
-              "lateTicks": 4,
+              "ticks": 1582,
+              "tickMs": 89.4,
+              "lateTicks": 0,
               "skippedTicks": 0
             }
           }
@@ -472,18 +465,18 @@
         "frameMs": {
           "together": {
             "n": 840,
-            "mean": 17.281,
+            "mean": 16.706,
             "p50": 16.7,
             "p95": 16.8,
-            "p99": 33.4,
-            "max": 133.4,
+            "p99": 16.8,
+            "max": 33.4,
             "min": 16.5
           },
           "land": {
             "n": 361,
             "mean": 16.666,
             "p50": 16.7,
-            "p95": 16.7,
+            "p95": 16.8,
             "p99": 16.8,
             "max": 16.8,
             "min": 16.5
@@ -491,7 +484,7 @@
         },
         "groundCoverageMin": {
           "together": {
-            "typical": 0.4183,
+            "typical": 0.7307,
             "origin": 0.9995
           }
         },
@@ -505,8 +498,8 @@
             "s": "24 other players join: 16 close by, 4 at 40-55 m, 2 at 80 m and 2 at 130 m (outside the 96 m interest radius)."
           },
           {
-            "t": 65067,
-            "s": "Joined the realm as player 4."
+            "t": 65150,
+            "s": "Joined the realm as player 5."
           },
           {
             "t": 66567,
@@ -521,7 +514,7 @@
             "s": "You try to build a block on another player."
           },
           {
-            "t": 69617,
+            "t": 69667,
             "s": "Your build was refused by the server (occupied) and rolled back."
           },
           {
@@ -529,339 +522,114 @@
             "s": "Link cut. Your dig while offline is kept and sent again on reconnect."
           },
           {
-            "t": 72433,
-            "s": "Back as player 4: the server kept you for 30 s and resumed you."
+            "t": 72417,
+            "s": "Back as player 5: the server kept you for 30 s and resumed you."
           },
           {
-            "t": 72517,
-            "s": "Your dig was committed as edit #29."
+            "t": 72533,
+            "s": "Your dig was committed as edit #30."
           }
         ]
       },
       "pool": {
-        "submitted": 9186,
-        "completed": 9173,
+        "submitted": 9666,
+        "completed": 9664,
         "retried": 0,
         "failed": 0,
         "crashes": 0,
         "respawned": 0,
-        "workerMs": 154162.4999818802,
-        "handlerMs": 81.80002117156982,
+        "workerMs": 60038.899950027466,
+        "handlerMs": 29.70001983642578,
         "healthy": true
       },
       "streamingSpikesOver4ms": [
         {
-          "frame": 1588,
-          "phase": "Gallop",
-          "vox": 3.7,
-          "total": 5.4,
-          "handler": 0,
-          "sync": 1.6,
-          "uploads": 0
-        },
-        {
-          "frame": 1596,
-          "phase": "Gallop",
-          "vox": 8.3,
-          "total": 8.4,
-          "handler": 0.1,
-          "sync": 0,
-          "uploads": 6
-        },
-        {
-          "frame": 1597,
-          "phase": "Gallop",
-          "vox": 3.7,
+          "frame": 1920,
+          "phase": "Teleport",
+          "vox": 4.1,
           "total": 4.1,
-          "handler": 0.2,
-          "sync": 0.3,
+          "handler": 0,
+          "sync": 0,
+          "uploads": 0
+        },
+        {
+          "frame": 3167,
+          "phase": "Fly",
+          "vox": 4.2,
+          "total": 4.3,
+          "handler": 0.4,
+          "sync": 0.1,
+          "uploads": 3
+        },
+        {
+          "frame": 3168,
+          "phase": "Fly",
+          "vox": 9.1,
+          "total": 10,
+          "handler": 0,
+          "sync": 0.9,
           "uploads": 4
         },
         {
-          "frame": 1655,
-          "phase": "Gallop",
-          "vox": 6.9,
-          "total": 7,
+          "frame": 3284,
+          "phase": "Fly",
+          "vox": 3.9,
+          "total": 4.9,
           "handler": 0,
-          "sync": 0.1,
-          "uploads": 4
+          "sync": 0,
+          "uploads": 0
         },
         {
-          "frame": 1766,
-          "phase": "Gallop",
-          "vox": 8.8,
-          "total": 8.9,
-          "handler": 0,
-          "sync": 0.1,
+          "frame": 3286,
+          "phase": "Fly",
+          "vox": 15.7,
+          "total": 16.5,
+          "handler": 0.1,
+          "sync": 0.8,
           "uploads": 5
-        },
-        {
-          "frame": 2101,
-          "phase": "Combat",
-          "vox": 6.2,
-          "total": 18.9,
-          "handler": 0,
-          "sync": 3.4,
-          "uploads": 0
-        },
-        {
-          "frame": 2103,
-          "phase": "Combat",
-          "vox": 3.4,
-          "total": 4,
-          "handler": 0.1,
-          "sync": 0.4,
-          "uploads": 0
-        },
-        {
-          "frame": 2379,
-          "phase": "Combat",
-          "vox": 0.1,
-          "total": 0.2,
-          "handler": 18.4,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 2380,
-          "phase": "Combat",
-          "vox": 4.1,
-          "total": 4.6,
-          "handler": 0,
-          "sync": 0.5,
-          "uploads": 0
-        },
-        {
-          "frame": 2385,
-          "phase": "Combat",
-          "vox": 0.6,
-          "total": 6.4,
-          "handler": 0,
-          "sync": 5.8,
-          "uploads": 0
-        },
-        {
-          "frame": 2386,
-          "phase": "Combat",
-          "vox": 4.9,
-          "total": 5,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 2450,
-          "phase": "Combat",
-          "vox": 3.1,
-          "total": 4.2,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 2709,
-          "phase": "Fly",
-          "vox": 7.5,
-          "total": 8,
-          "handler": 0,
-          "sync": 0.4,
-          "uploads": 0
-        },
-        {
-          "frame": 2711,
-          "phase": "Fly",
-          "vox": 1.8,
-          "total": 5.4,
-          "handler": 0,
-          "sync": 1.6,
-          "uploads": 6
-        },
-        {
-          "frame": 3157,
-          "phase": "Fly",
-          "vox": 4.1,
-          "total": 4.4,
-          "handler": 0,
-          "sync": 0.3,
-          "uploads": 0
-        },
-        {
-          "frame": 3290,
-          "phase": "Fly",
-          "vox": 5.2,
-          "total": 5.5,
-          "handler": 0,
-          "sync": 0.3,
-          "uploads": 0
-        },
-        {
-          "frame": 3293,
-          "phase": "Fly",
-          "vox": 7.8,
-          "total": 7.9,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 3335,
-          "phase": "Fly",
-          "vox": 4.5,
-          "total": 4.7,
-          "handler": 0.2,
-          "sync": 0.1,
-          "uploads": 4
-        },
-        {
-          "frame": 3343,
-          "phase": "Fly",
-          "vox": 1.9,
-          "total": 5.5,
-          "handler": 0,
-          "sync": 3.6,
-          "uploads": 4
-        },
-        {
-          "frame": 3349,
-          "phase": "Fly",
-          "vox": 4.7,
-          "total": 4.8,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 3353,
-          "phase": "Fly",
-          "vox": 8,
-          "total": 8.3,
-          "handler": 0.1,
-          "sync": 0.2,
-          "uploads": 0
-        },
-        {
-          "frame": 3370,
-          "phase": "Fly",
-          "vox": 4.1,
-          "total": 4.3,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 3371,
-          "phase": "Fly",
-          "vox": 4.1,
-          "total": 4.2,
-          "handler": 0,
-          "sync": 0,
-          "uploads": 0
-        },
-        {
-          "frame": 3395,
-          "phase": "Fly",
-          "vox": 4.6,
-          "total": 4.7,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 3423,
-          "phase": "Fly",
-          "vox": 8.6,
-          "total": 8.8,
-          "handler": 0,
-          "sync": 0,
-          "uploads": 0
-        },
-        {
-          "frame": 3671,
-          "phase": "Land",
-          "vox": 4.1,
-          "total": 4.3,
-          "handler": 0,
-          "sync": 0.2,
-          "uploads": 0
-        },
-        {
-          "frame": 3910,
-          "phase": "Together",
-          "vox": 5.8,
-          "total": 5.9,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 3932,
-          "phase": "Together",
-          "vox": 5.7,
-          "total": 5.8,
-          "handler": 0,
-          "sync": 0,
-          "uploads": 0
-        },
-        {
-          "frame": 4045,
-          "phase": "Together",
-          "vox": 4.5,
-          "total": 4.7,
-          "handler": 0.1,
-          "sync": 0.2,
-          "uploads": 4
-        },
-        {
-          "frame": 4484,
-          "phase": "Together",
-          "vox": 12.4,
-          "total": 12.5,
-          "handler": 0,
-          "sync": 0,
-          "uploads": 0
         }
       ]
     },
     {
       "frames": 4984,
-      "fps": 59.383,
+      "fps": 59.942,
       "frameMs": {
         "n": 4984,
-        "mean": 16.84,
+        "mean": 16.683,
         "p50": 16.7,
         "p95": 16.8,
         "p99": 16.8,
-        "max": 216.6,
+        "max": 66.7,
         "min": 16.5
       },
-      "stallsOver50ms": 7,
+      "stallsOver50ms": 1,
       "mainThreadStreamingMs": {
         "typical": {
           "n": 4984,
-          "mean": 0.459,
+          "mean": 0.277,
           "p50": 0.3,
-          "p95": 1,
-          "p99": 2.8,
-          "max": 10.5,
+          "p95": 0.4,
+          "p99": 0.6,
+          "max": 13.3,
           "min": 0.1,
-          "framesOver2ms": 84
+          "framesOver2ms": 2
         },
         "origin": {
           "n": 4984,
-          "mean": 0.428,
-          "p50": 0.2,
-          "p95": 1.2,
-          "p99": 4.2,
-          "max": 57.1,
+          "mean": 0.206,
+          "p50": 0.1,
+          "p95": 0.6,
+          "p99": 0.9,
+          "max": 7.8,
           "min": 0,
-          "framesOver2ms": 132,
+          "framesOver2ms": 6,
           "workerMessages": {
             "n": 4984,
-            "mean": 0.011,
+            "mean": 0.004,
             "p50": 0,
-            "p95": 0.1,
-            "p99": 0.2,
-            "max": 4.5,
+            "p95": 0,
+            "p99": 0.1,
+            "max": 1.1,
             "min": 0
           }
         }
@@ -869,23 +637,23 @@
       "groundCoverage": {
         "typical": {
           "n": 416,
-          "mean": 0.805,
-          "p50": 0.92,
+          "mean": 0.865,
+          "p50": 0.951,
           "p95": 1,
           "p99": 1,
           "max": 1,
           "min": 0.334,
-          "shareAtLeast995": 0.103,
+          "shareAtLeast995": 0.192,
           "minByPhase": {
-            "Walk": 0.4994,
+            "Walk": 0.941,
             "Dig": 0.608,
             "Gallop": 0.8907,
             "Teleport": 0.9481,
             "Combat": 0.8595,
             "Fly": 0.3338,
             "Land": 0.3385,
-            "Together": 0.4139,
-            "Menu": 0.4748
+            "Together": 0.4245,
+            "Menu": 0.9996
           }
         },
         "origin": {
@@ -906,14 +674,14 @@
             "Fly": 0.9946,
             "Land": 0.9995,
             "Together": 0.9995,
-            "Menu": 0.9995
+            "Menu": 0.9998
           }
         }
       },
       "nearChunksMissing": {
         "typical": {
           "max": 39,
-          "framesWithAny": 748
+          "framesWithAny": 76
         },
         "origin": {
           "max": 0,
@@ -932,34 +700,34 @@
         "calibration": {
           "level": 1,
           "costsMs": [
-            1.7,
-            1.7,
-            1.8,
+            1.2,
+            1.5,
+            1.5,
             null,
             null
           ],
           "probeFrames": 36,
-          "loadMs": 1281,
-          "reason": "Level 1 of 5 measured 1.7 ms, within 13.4 ms."
+          "loadMs": 1211,
+          "reason": "Level 1 of 5 measured 1.2 ms, within 13.4 ms."
         },
         "firstMinute": {
           "frames": 3600,
-          "over50ms": 4,
+          "over50ms": 0,
           "tuningStalls": 0
         },
         "settledLevel": 3,
         "workMsByLevel": {
           "level1": {
             "frames": 2334,
-            "workMsP50": 1.3
+            "workMsP50": 1
           },
           "level2": {
             "frames": 10,
-            "workMsP50": 1.7
+            "workMsP50": 1.4
           },
           "level3": {
             "frames": 2640,
-            "workMsP50": 1.6
+            "workMsP50": 1.1
           }
         }
       },
@@ -1004,7 +772,7 @@
         "teleports": [
           {
             "waitAfterCastMs": 17,
-            "readyAtMs": 1833.333333333234,
+            "readyAtMs": 1799.9999999999054,
             "castMs": 3000,
             "framesAfterArrival": 121,
             "over50msAfterArrival": 0,
@@ -1029,28 +797,28 @@
             "detail": "Building the destination."
           },
           {
-            "t": 33800.00000000081,
+            "t": 33766.66666666748,
             "id": "teleport-0",
             "phase": "collision",
             "detail": "Destination built."
           },
           {
-            "t": 33816.66666666747,
+            "t": 33783.33333333414,
             "id": "teleport-0",
             "phase": "shaders",
             "detail": "Ground at y -26.5."
           },
           {
-            "t": 33833.333333334136,
+            "t": 33800.00000000081,
             "id": "teleport-0",
             "phase": "budget",
             "detail": "Headroom reserved for arrival."
           },
           {
-            "t": 33850.0000000008,
+            "t": 33816.66666666747,
             "id": "teleport-0",
             "phase": "ready",
-            "detail": "Ready 1167 ms before the expected arrival."
+            "detail": "Ready 1200 ms before the expected arrival."
           },
           {
             "t": 35033.33333333396,
@@ -1101,13 +869,13 @@
         "zonesLearned": {
           "-1,-1": {
             "level": 1,
-            "p99": 16.800000000001027,
+            "p99": 16.800000000000296,
             "visits": 8,
             "seen": 13
           },
           "0,-4": {
             "level": 3,
-            "p99": 25.049999999999272,
+            "p99": 16.80000000000291,
             "visits": 2,
             "seen": 14
           },
@@ -1119,7 +887,7 @@
           },
           "-1,-6": {
             "level": 3,
-            "p99": 20.92500000000291,
+            "p99": 16.80000000000291,
             "visits": 4,
             "seen": 17
           },
@@ -1188,7 +956,7 @@
             "others": 24,
             "outsideInterest": 2,
             "visible": {
-              "min": 18,
+              "min": 21,
               "max": 22,
               "last": {
                 "frame": 4740,
@@ -1202,17 +970,17 @@
               }
             },
             "rttMs": {
-              "p50": 96.89999961853027,
-              "p95": 115.30000019073486,
-              "samples": 269
+              "p50": 114.59999942779541,
+              "p95": 117.29999923706055,
+              "samples": 267
             },
-            "corrections": 2,
-            "maxCorrectionM": 0.044,
+            "corrections": 0,
+            "maxCorrectionM": 0,
             "edits": {
-              "committed": 51,
-              "rendered": 51,
+              "committed": 53,
+              "rendered": 53,
               "rejected": {
-                "occupied": 3
+                "occupied": 1
               }
             },
             "pendingInputs": 2,
@@ -1221,26 +989,12 @@
                 "who": "you",
                 "reason": "occupied",
                 "op": "add",
-                "fromEyeM": 2.74,
-                "pending": 1
-              },
-              {
-                "who": "bot15",
-                "reason": "occupied",
-                "op": "add",
-                "fromEyeM": 2.72,
+                "fromEyeM": 2.73,
                 "pending": 3
-              },
-              {
-                "who": "bot9",
-                "reason": "occupied",
-                "op": "add",
-                "fromEyeM": 2.72,
-                "pending": 2
               }
             ],
             "reconnect": {
-              "offlineMs": 371,
+              "offlineMs": 353,
               "sameId": true
             },
             "playerIds": [
@@ -1249,22 +1003,22 @@
             ],
             "ore": 2,
             "clientWorkMs": {
-              "p50": 0.10000038146972656,
-              "p95": 0.6999998092651367,
-              "max": 10.799999237060547
+              "p50": 0.09999942779541016,
+              "p95": 0.20000076293945312,
+              "max": 3.299999237060547
             },
             "realmTickMs": {
-              "p50": 0.3,
-              "p95": 1.3,
-              "max": 4.4
+              "p50": 0.2,
+              "p95": 0.4,
+              "max": 3.3
             },
             "link0": {
-              "carried": 16650,
+              "carried": 16558,
               "dropped": 0,
               "cuts": 26,
-              "ticks": 1598,
-              "tickMs": 182.1,
-              "lateTicks": 3,
+              "ticks": 1582,
+              "tickMs": 99.5,
+              "lateTicks": 0,
               "skippedTicks": 0
             }
           }
@@ -1272,26 +1026,26 @@
         "frameMs": {
           "together": {
             "n": 840,
-            "mean": 17.222,
+            "mean": 16.726,
             "p50": 16.7,
             "p95": 16.8,
-            "p99": 33.3,
-            "max": 216.6,
+            "p99": 16.8,
+            "max": 66.7,
             "min": 16.5
           },
           "land": {
             "n": 361,
             "mean": 16.666,
             "p50": 16.7,
-            "p95": 16.7,
+            "p95": 16.8,
             "p99": 16.8,
             "max": 16.8,
-            "min": 16.5
+            "min": 16.6
           }
         },
         "groundCoverageMin": {
           "together": {
-            "typical": 0.4139,
+            "typical": 0.4245,
             "origin": 0.9995
           }
         },
@@ -1313,7 +1067,7 @@
             "s": "You dig: shown at once by prediction, rendered when the server commits it."
           },
           {
-            "t": 66633,
+            "t": 66650,
             "s": "Your dig was committed as edit #3."
           },
           {
@@ -1321,7 +1075,7 @@
             "s": "You try to build a block on another player."
           },
           {
-            "t": 69633,
+            "t": 69650,
             "s": "Your build was refused by the server (occupied) and rolled back."
           },
           {
@@ -1329,493 +1083,52 @@
             "s": "Link cut. Your dig while offline is kept and sent again on reconnect."
           },
           {
-            "t": 72233,
+            "t": 72417,
             "s": "Back as player 5: the server kept you for 30 s and resumed you."
           },
           {
-            "t": 72367,
-            "s": "Your dig was committed as edit #30."
+            "t": 72500,
+            "s": "Your dig was committed as edit #28."
           }
         ]
       },
       "pool": {
-        "submitted": 9397,
-        "completed": 9373,
+        "submitted": 9787,
+        "completed": 9785,
         "retried": 0,
         "failed": 0,
         "crashes": 0,
         "respawned": 0,
-        "workerMs": 132163.90003871918,
-        "handlerMs": 58.49999809265137,
+        "workerMs": 58661.5000371933,
+        "handlerMs": 26.7999849319458,
         "healthy": true
       },
       "streamingSpikesOver4ms": [
         {
-          "frame": 478,
-          "phase": "Walk",
-          "vox": 5.2,
-          "total": 5.4,
-          "handler": 0.1,
-          "sync": 0.2,
-          "uploads": 0
-        },
-        {
-          "frame": 965,
-          "phase": "Dig",
-          "vox": 0.4,
-          "total": 0.6,
-          "handler": 4.5,
-          "sync": 0.1,
-          "uploads": 6
-        },
-        {
-          "frame": 1011,
-          "phase": "Dig",
-          "vox": 8.9,
-          "total": 9.1,
-          "handler": 0,
-          "sync": 0.2,
-          "uploads": 0
-        },
-        {
-          "frame": 1036,
-          "phase": "Dig",
-          "vox": 4.3,
-          "total": 4.3,
-          "handler": 0,
-          "sync": 0,
-          "uploads": 0
-        },
-        {
-          "frame": 1245,
+          "frame": 1506,
           "phase": "Gallop",
-          "vox": 2.8,
-          "total": 5.3,
+          "vox": 0.7,
+          "total": 7.8,
           "handler": 0,
-          "sync": 2.2,
+          "sync": 7,
           "uploads": 0
         },
         {
-          "frame": 1781,
+          "frame": 1681,
           "phase": "Gallop",
-          "vox": 5.3,
-          "total": 5.5,
+          "vox": 5.6,
+          "total": 5.7,
           "handler": 0,
           "sync": 0.1,
           "uploads": 2
         },
         {
-          "frame": 1783,
+          "frame": 1753,
           "phase": "Gallop",
-          "vox": 0.2,
-          "total": 5.3,
-          "handler": 0,
-          "sync": 5.1,
-          "uploads": 0
-        },
-        {
-          "frame": 1837,
-          "phase": "Gallop",
-          "vox": 0.6,
-          "total": 12.6,
-          "handler": 0,
-          "sync": 11.8,
-          "uploads": 0
-        },
-        {
-          "frame": 2399,
-          "phase": "Combat",
-          "vox": 6.3,
-          "total": 6.4,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 2426,
-          "phase": "Combat",
-          "vox": 4.9,
-          "total": 5.1,
-          "handler": 0,
-          "sync": 0.2,
-          "uploads": 0
-        },
-        {
-          "frame": 2585,
-          "phase": "Combat",
-          "vox": 4.6,
-          "total": 4.7,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 2627,
-          "phase": "Combat",
-          "vox": 3.3,
-          "total": 4.6,
-          "handler": 0,
-          "sync": 1.3,
-          "uploads": 0
-        },
-        {
-          "frame": 2640,
-          "phase": "Combat",
-          "vox": 2.6,
-          "total": 8.1,
-          "handler": 0,
-          "sync": 0,
-          "uploads": 0
-        },
-        {
-          "frame": 2661,
-          "phase": "Combat",
-          "vox": 6,
-          "total": 6.1,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 2850,
-          "phase": "Fly",
-          "vox": 9.5,
-          "total": 9.6,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 2852,
-          "phase": "Fly",
-          "vox": 4.7,
-          "total": 4.8,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 5
-        },
-        {
-          "frame": 2925,
-          "phase": "Fly",
-          "vox": 3.7,
-          "total": 4.2,
-          "handler": 0,
-          "sync": 0.4,
-          "uploads": 0
-        },
-        {
-          "frame": 2926,
-          "phase": "Fly",
-          "vox": 57,
-          "total": 57.1,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 4
-        },
-        {
-          "frame": 2931,
-          "phase": "Fly",
-          "vox": 5,
-          "total": 5.1,
-          "handler": 0.3,
-          "sync": 0.1,
-          "uploads": 5
-        },
-        {
-          "frame": 2952,
-          "phase": "Fly",
-          "vox": 5.3,
-          "total": 5.4,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 2984,
-          "phase": "Fly",
-          "vox": 4.2,
-          "total": 4.7,
-          "handler": 0,
-          "sync": 0.5,
-          "uploads": 0
-        },
-        {
-          "frame": 3009,
-          "phase": "Fly",
-          "vox": 0.8,
+          "vox": 1.6,
           "total": 4.4,
-          "handler": 0.8,
-          "sync": 3.6,
-          "uploads": 5
-        },
-        {
-          "frame": 3018,
-          "phase": "Fly",
-          "vox": 3.9,
-          "total": 4.1,
-          "handler": 0.1,
-          "sync": 0.2,
-          "uploads": 5
-        },
-        {
-          "frame": 3031,
-          "phase": "Fly",
-          "vox": 4.6,
-          "total": 4.7,
           "handler": 0,
-          "sync": 0.1,
-          "uploads": 1
-        },
-        {
-          "frame": 3052,
-          "phase": "Fly",
-          "vox": 5.1,
-          "total": 5.3,
-          "handler": 0.1,
-          "sync": 0.2,
-          "uploads": 5
-        },
-        {
-          "frame": 3057,
-          "phase": "Fly",
-          "vox": 4.2,
-          "total": 5.3,
-          "handler": 0,
-          "sync": 0.9,
-          "uploads": 0
-        },
-        {
-          "frame": 3399,
-          "phase": "Fly",
-          "vox": 11.8,
-          "total": 11.9,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 2
-        },
-        {
-          "frame": 3403,
-          "phase": "Fly",
-          "vox": 5.4,
-          "total": 5.4,
-          "handler": 0,
-          "sync": 0,
-          "uploads": 0
-        },
-        {
-          "frame": 3497,
-          "phase": "Fly",
-          "vox": 4.1,
-          "total": 4.3,
-          "handler": 0.1,
-          "sync": 0.2,
-          "uploads": 5
-        },
-        {
-          "frame": 3499,
-          "phase": "Fly",
-          "vox": 3.9,
-          "total": 5.1,
-          "handler": 0.1,
-          "sync": 1.2,
-          "uploads": 5
-        },
-        {
-          "frame": 3500,
-          "phase": "Fly",
-          "vox": 6.6,
-          "total": 6.8,
-          "handler": 0.1,
-          "sync": 0.1,
-          "uploads": 6
-        },
-        {
-          "frame": 3517,
-          "phase": "Fly",
-          "vox": 8.3,
-          "total": 8.5,
-          "handler": 0,
-          "sync": 0.2,
-          "uploads": 0
-        },
-        {
-          "frame": 3523,
-          "phase": "Fly",
-          "vox": 4.9,
-          "total": 5.5,
-          "handler": 0,
-          "sync": 0.6,
-          "uploads": 2
-        },
-        {
-          "frame": 3527,
-          "phase": "Fly",
-          "vox": 4.3,
-          "total": 4.3,
-          "handler": 0,
-          "sync": 0,
-          "uploads": 0
-        },
-        {
-          "frame": 3537,
-          "phase": "Fly",
-          "vox": 1.3,
-          "total": 1.7,
-          "handler": 3.2,
-          "sync": 0.4,
-          "uploads": 6
-        },
-        {
-          "frame": 3538,
-          "phase": "Fly",
-          "vox": 6.3,
-          "total": 11,
-          "handler": 0.1,
-          "sync": 4.7,
-          "uploads": 6
-        },
-        {
-          "frame": 3543,
-          "phase": "Land",
-          "vox": 8.9,
-          "total": 9.2,
-          "handler": 0,
-          "sync": 0.2,
-          "uploads": 2
-        },
-        {
-          "frame": 3585,
-          "phase": "Land",
-          "vox": 5.8,
-          "total": 5.9,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 3598,
-          "phase": "Land",
-          "vox": 7,
-          "total": 7.2,
-          "handler": 0,
-          "sync": 0,
-          "uploads": 0
-        },
-        {
-          "frame": 3681,
-          "phase": "Land",
-          "vox": 3.1,
-          "total": 5.9,
-          "handler": 0,
-          "sync": 0,
-          "uploads": 0
-        },
-        {
-          "frame": 3682,
-          "phase": "Land",
-          "vox": 5,
-          "total": 5.3,
-          "handler": 0,
-          "sync": 0.3,
-          "uploads": 0
-        },
-        {
-          "frame": 3686,
-          "phase": "Land",
-          "vox": 6.2,
-          "total": 6.4,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 3689,
-          "phase": "Land",
-          "vox": 4.9,
-          "total": 4.9,
-          "handler": 0,
-          "sync": 0,
-          "uploads": 0
-        },
-        {
-          "frame": 3710,
-          "phase": "Land",
-          "vox": 7.8,
-          "total": 8,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 3718,
-          "phase": "Land",
-          "vox": 6.6,
-          "total": 6.7,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 4003,
-          "phase": "Together",
-          "vox": 15.5,
-          "total": 15.6,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 4015,
-          "phase": "Together",
-          "vox": 4,
-          "total": 4.1,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 4016,
-          "phase": "Together",
-          "vox": 5,
-          "total": 5.1,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 1
-        },
-        {
-          "frame": 4097,
-          "phase": "Together",
-          "vox": 8.7,
-          "total": 8.9,
-          "handler": 0.8,
-          "sync": 0.2,
-          "uploads": 4
-        },
-        {
-          "frame": 4777,
-          "phase": "Menu",
-          "vox": 4.4,
-          "total": 4.6,
-          "handler": 0.1,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 4785,
-          "phase": "Menu",
-          "vox": 5.5,
-          "total": 5.6,
-          "handler": 0,
-          "sync": 0.1,
-          "uploads": 0
-        },
-        {
-          "frame": 4852,
-          "phase": "Menu",
-          "vox": 3.9,
-          "total": 4.2,
-          "handler": 0,
-          "sync": 0.3,
+          "sync": 2.8,
           "uploads": 0
         }
       ]
@@ -1834,8 +1147,8 @@
       },
       {
         "zone": "0,-4",
-        "visit1ArrivalP99": 150.1,
-        "visit1SettledP99": 33.3,
+        "visit1ArrivalP99": 16.8,
+        "visit1SettledP99": 16.8,
         "visit2ArrivalP99": 16.8,
         "visit2StartLevel": 2,
         "remembered": 3,
@@ -1853,7 +1166,7 @@
       {
         "zone": "-1,-6",
         "visit1ArrivalP99": 16.8,
-        "visit1SettledP99": 33.3,
+        "visit1SettledP99": 16.8,
         "visit2ArrivalP99": 16.8,
         "visit2StartLevel": 3,
         "remembered": 3,
