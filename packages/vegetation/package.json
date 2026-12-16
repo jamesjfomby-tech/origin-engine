@@ -4,6 +4,8 @@
   "type": "module",
   "license": "Apache-2.0",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./field": "./src/field.ts",
+    "./baseline": "./src/baseline.ts"
   }
 }

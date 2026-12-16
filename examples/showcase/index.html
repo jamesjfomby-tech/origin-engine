@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Origin Engine showcase</title>
+<meta name="claude:search" content="A side-by-side 3D benchmark of an open-source game engine. A camera walks, stops, gallops and flies over the same landscape twice: on the left a typical chunk-streaming terrain with grass that rebuilds on movement, on the right Origin Engine's horizon ladder, resident grass and adaptive learner. Ground coverage is measured from rendered pixels and grass fill is timed live, under the same per-frame build budget.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Sora:wght@500;700;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--ink:#f4efe6;--dim:#b9b2c4;--o:#5ff0d0;--t:#ff8a5c;--panel:rgba(14,10,24,.74);--line:rgba(255,255,255,.1)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#140c1e;color:var(--ink);font:14px/1.45 Inter,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+h1,h2,b.k{font-family:Sora,Inter,sans-serif}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.half{position:fixed;pointer-events:none;padding:10px}
+.tag{display:inline-flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);max-width:100%}
+.tag b.k{font-size:15px}
+.dot{width:9px;height:9px;border-radius:50%;flex:none}
+.sub{font-size:11.5px;color:var(--dim);margin-top:2px}
+.metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px;max-width:440px}
+.m{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:6px 9px}
+.m span{display:block;font-size:11px;color:var(--dim)}
+.m b{font:700 20px/1.15 Sora,sans-serif}
+.m b.bad{color:#ff7b6b}.m b.good{color:var(--o)}
+.m small{font-size:11px;color:var(--dim)}
+#divider{position:fixed;background:rgba(255,255,255,.55);pointer-events:none}
+#stamp{position:fixed;font:800 clamp(18px,3.2vw,30px)/1.1 Sora,sans-serif;pointer-events:none;text-shadow:0 2px 16px #000;opacity:0;transition:opacity .3s;text-align:center}
+</style>
+<canvas id="c"></canvas>
+<div id="divider"></div>
+<div class="half" id="hl">
+  <div class="tag"><i class="dot" style="background:var(--t)"></i><div><b class="k">Typical streaming</b><div class="sub">Chunks drop before replacements exist · scan-order queue · grass rebuilds on move</div></div></div>
+  <div class="metrics">
+    <div class="m"><span>Ground drawn</span><b id="lg">—</b><small id="lgs"></small></div>
+    <div class="m"><span>Grass filled ≤40 m</span><b id="lr">—</b><small id="lrs"></small></div>
+    <div class="m"><span>Draw calls</span><b id="ld">—</b><small id="lv"></small></div>
+  </div>
+</div>
+<div class="half" id="hr">
+  <div class="tag"><i class="dot" style="background:var(--o)"></i><div><b class="k">Origin Engine</b><div class="sub">Horizon ladder · resident grass · adaptive learner</div></div></div>
+  <div class="metrics">
+    <div class="m"><span>Ground drawn</span><b id="rg">—</b><small id="rgs"></small></div>
+    <div class="m"><span>Grass filled ≤40 m</span><b id="rr">—</b><small id="rrs"></small></div>
+    <div class="m"><span>Draw calls</span><b id="rd">—</b><small id="rv"></small></div>
+  </div>
+</div>
+<div id="stamp"></div>
+
+<style>
+#dock{position:fixed;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(1100px,calc(100% - 20px));display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:8px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+#phases{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+#phases button{border:1px solid var(--line);background:rgba(255,255,255,.04);border-radius:9px;padding:6px 10px;min-height:36px;position:relative;overflow:hidden}
+#phases button.on{border-color:var(--o);color:var(--o)}
+#phases button i{position:absolute;left:0;bottom:0;height:3px;background:var(--o);width:0}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{background:none;border:0;padding:6px 10px;min-height:34px}
+.seg button.on{background:rgba(95,240,208,.16);color:var(--o)}
+.lbl{font-size:12px;color:var(--dim)}
+.btn{border:1px solid var(--line);background:rgba(255,255,255,.05);border-radius:9px;padding:6px 10px;min-height:34px}
+.btn.on{border-color:#ffb86b;color:#ffb86b}
+#brain h2{font-size:13px;margin:0 0 4px;color:var(--o)}
+.s{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;padding:3px 0;border-top:1px solid var(--line)}
+.s code{color:var(--ink)}
+.chip{font-size:11px;padding:1px 7px;border-radius:9px;background:#2b2440;color:var(--dim);white-space:nowrap}
+.chip.win{background:#0f4a40;color:var(--o)}.chip.bad{background:#4a1f2a;color:#ff9a9a}
+#ev{font-size:11.5px;color:var(--dim);margin-top:4px;min-height:32px}
+@media (max-width:760px){#dock{grid-template-columns:minmax(0,1fr)}#brain{display:none}#brain.show{display:block}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.m b{font-size:16px}.tag .sub{display:none}}
+</style>
+<div id="dock">
+  <div class="card">
+    <div class="lbl">Tour — same path, same per-frame build budget for both sides</div>
+    <div id="phases"></div>
+    <div class="row">
+      <span class="lbl">Build budget</span>
+      <div class="seg" id="budget"></div>
+      <button class="btn" id="throttle" type="button">Simulate slower device</button>
+      <button class="btn" id="pause" type="button">Pause</button>
+      <button class="btn" id="brainBtn" type="button" hidden>Learner</button>
+    </div>
+    <div class="row">
+      <span class="lbl">Renderer</span>
+      <div class="seg" id="backendSeg"><button type="button" data-b="webgl2">WebGL 2</button><button type="button" data-b="webgpu">WebGPU</button></div>
+      <span class="lbl">Generation</span>
+      <div class="seg" id="execSeg"><button type="button" data-e="workers">Workers</button><button type="button" data-e="main">Main thread</button></div>
+      <span class="lbl">Weather</span>
+      <div class="seg" id="weatherSeg"><button type="button" data-w="clear" class="on">Clear</button><button type="button" data-w="rain">Rain</button><button type="button" data-w="storm">Storm</button></div>
+    </div>
+    <div class="lbl" id="bnote" style="margin-top:6px"></div>
+    <div class="lbl" id="rnote"></div>
+  </div>
+  <div class="card" id="brain">
+    <h2>Adaptive learner · grass drawing</h2>
+    <div id="strats"></div>
+    <div id="ev"></div>
+    <div id="mem" class="lbl"></div>
+  </div>
+</div>
+
+<style>
+#intro{position:fixed;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;padding:20px;background:radial-gradient(ellipse at 50% 20%,rgba(255,140,90,.22),rgba(12,8,20,.94) 70%);overflow:auto}
+#intro .box{max-width:640px}
+#intro h1{font-size:clamp(32px,6vw,50px);line-height:1.05;margin:0 0 12px}
+#intro h1 em{font-style:normal;color:var(--o)}
+#intro p{font-size:16px;color:var(--ink);margin:0 0 12px;max-width:62ch}
+#intro ul{color:var(--dim);padding-left:18px;margin:0 0 18px}
+.go{background:var(--o);color:#08201b;border:0;border-radius:12px;padding:14px 28px;font-weight:700;font-size:16px;min-height:48px}
+#note{font-size:12.5px;color:var(--dim);margin-top:12px}
+</style>
+<div id="intro"><div class="box">
+  <h1>No blank horizon. <em>No grass pop-in.</em></h1>
+  <p>The same camera walks, stops, gallops and flies over the same landscape twice, with the same work allowed per frame. On the left, the streaming pattern most engines ship. On the right, Origin Engine.</p>
+  <ul>
+    <li><b>Ground drawn</b> is measured from rendered pixels: any ray that must hit land but finds sky counts as a hole.</li>
+    <li><b>Grass filled</b> is the share of nearby grass cells that are on screen. When the camera stops, a stopwatch times how long each side needs to fill in.</li>
+    <li>The learner predicts grass cost from what's on screen and keeps the cheaper draw strategy that passes its quality audit. Try "Simulate slower device". What it learns is signed and remembered on this device, so your next visit starts where this one left off.</li>
+  </ul>
+  <button class="go" id="start" type="button">Start the tour</button>
+  <div id="note">Starting the renderer…</div>
+</div></div>
+
+<script src="../../dist/origin-engine.browser.js"></script>
+<script src="./showcase.js"></script>
+</body>
+</html>

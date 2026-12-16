@@ -8,7 +8,7 @@ Engine versions are independent of OrigOath. A version ships when its slices hav
 | 0.2 | Continuous world. Predictive streaming beyond the coarse horizon, dungeon readiness in a real scene, GPU vegetation. | Partial pieces only. |
 | 0.3 | Graphics. Asset compiler, shaders, lighting, characters, animation. | Not started. |
 | 0.4 | Responsive gameplay. Camera under load, navigation, networking beyond headless reconciliation, recovery drills. | Partial. |
-| 0.5 | Autonomous intelligence. Cost prediction that beats a static baseline on more than terrain, global coordination, rollback limits. | Local learner only. |
+| 0.5 | Autonomous intelligence. Cost prediction that beats a static baseline on more than terrain, global coordination, rollback limits. | Adaptive cost prediction, drift detection, resident grass and horizon ladder shipped. Global coordination and rollback limits remain. |
 | 0.6 | Collective intelligence. Opt-in telemetry, offline training, signed policies. Clients must still run with the network off. | Not started. |
 | 0.7 | Developer platform. SDK, examples, visual inspection, tutorials. | `create` / hello-world / studio only. |
 | 0.9 | OrigOath qualification. Production integration and hardware labs. | Out of this repository. |

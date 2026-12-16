@@ -1,0 +1,129 @@
+/**
+ * Generation jobs: the work a worker does, as pure functions of serializable input.
+ *
+ * Every job names the world by its SurfaceSpec, so the worker rebuilds exactly the height,
+ * colour and grass-density functions the main thread uses. The functions that fill ladder
+ * rows and grass blades are the same ones HorizonLadder and GrassField call, so a cell or a
+ * level built in a worker is bit-for-bit the one the main thread would have built.
+ *
+ * Results carry Float32Arrays whose buffers are listed for transfer: they move to the main
+ * thread without a copy.
+ */
+import { fillLadderRows, gridNormals } from "../../terrain/src/horizon.ts";
+import { makeSurface, type SurfaceSpec } from "../../terrain/src/surface.ts";
+import { bladeMatrices, bladeTints, generateGrassBlades } from "../../vegetation/src/field.ts";
+
+export interface LadderJob {
+  kind: "ladder";
+  id: number;
+  surface: SurfaceSpec;
+  level: number;
+  cx: number;
+  cz: number;
+  gridCells: number;
+  spacing: number;
+}
+
+export interface GrassJob {
+  kind: "grass";
+  id: number;
+  surface: SurfaceSpec;
+  cx: number;
+  cz: number;
+  cellSize: number;
+  bladesPerCell: number;
+  seed: number;
+  /** Linear RGB tint palette for blades; when given, the job also returns instance data. */
+  tints?: number[][];
+}
+
+export type GenerationJob = LadderJob | GrassJob;
+
+export interface LadderResult {
+  kind: "ladder";
+  id: number;
+  level: number;
+  cx: number;
+  cz: number;
+  positions: Float32Array;
+  colors: Float32Array;
+  normals: Float32Array;
+  ms: number;
+}
+
+export interface GrassResult {
+  kind: "grass";
+  id: number;
+  cx: number;
+  cz: number;
+  bladesPerCell: number;
+  blades: Float32Array;
+  count: number;
+  matrices?: Float32Array;
+  tints?: Float32Array;
+  ms: number;
+}
+
+export type GenerationResult = LadderResult | GrassResult;
+
+const surfaces = new Map<string, ReturnType<typeof makeSurface>>();
+function surfaceFor(spec: SurfaceSpec) {
+  const key = JSON.stringify(spec);
+  let s = surfaces.get(key);
+  if (!s) {
+    s = makeSurface(spec);
+    surfaces.set(key, s);
+  }
+  return s;
+}
+
+const clock = () => (globalThis.performance ? performance.now() : Date.now());
+
+export function runJob(job: GenerationJob): { result: GenerationResult; transfer: ArrayBuffer[] } {
+  const t0 = clock();
+  const surface = surfaceFor(job.surface);
+  if (job.kind === "ladder") {
+    const stride = job.gridCells + 1;
+    const count = stride * stride * 3;
+    const grid = { cx: job.cx, cz: job.cz, positions: new Float32Array(count), colors: new Float32Array(count) };
+    fillLadderRows(grid, job.level, job.gridCells, job.spacing, 0, stride, surface.height, surface.color);
+    const normals = gridNormals(grid.positions, stride, job.spacing, new Float32Array(count));
+    const result: LadderResult = {
+      kind: "ladder",
+      id: job.id,
+      level: job.level,
+      cx: job.cx,
+      cz: job.cz,
+      positions: grid.positions,
+      colors: grid.colors,
+      normals,
+      ms: clock() - t0,
+    };
+    return { result, transfer: [grid.positions.buffer as ArrayBuffer, grid.colors.buffer as ArrayBuffer, normals.buffer as ArrayBuffer] };
+  }
+  const { blades, count } = generateGrassBlades(job.cx, job.cz, job.cellSize, job.bladesPerCell, job.seed, surface.height, surface.density);
+  const result: GrassResult = { kind: "grass", id: job.id, cx: job.cx, cz: job.cz, bladesPerCell: job.bladesPerCell, blades, count, ms: 0 };
+  const transfer: ArrayBuffer[] = [blades.buffer as ArrayBuffer];
+  if (job.tints) {
+    result.matrices = bladeMatrices(blades, count);
+    result.tints = bladeTints(blades, count, job.tints);
+    transfer.push(result.matrices.buffer as ArrayBuffer, result.tints.buffer as ArrayBuffer);
+  }
+  result.ms = clock() - t0;
+  return { result, transfer };
+}
+
+/**
+ * Installs the job handler in a worker scope. The browser kit calls this when it is loaded
+ * inside a Web Worker; Node tests call it on a worker_threads port.
+ */
+export function installWorker(scope: { onmessage: unknown; postMessage: (m: unknown, t: ArrayBuffer[]) => void }): void {
+  scope.onmessage = (event: { data: GenerationJob }) => {
+    try {
+      const { result, transfer } = runJob(event.data);
+      scope.postMessage(result, transfer);
+    } catch (error) {
+      scope.postMessage({ kind: "error", id: event.data?.id, message: (error as Error).message }, []);
+    }
+  };
+}

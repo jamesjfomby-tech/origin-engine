@@ -1,0 +1,44 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+
+test("the browser kit builds without a bundler and exposes the engine", () => {
+  execFileSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "tools/build-browser/main.ts"]);
+  const kit = readFileSync("dist/origin-engine.browser.js", "utf8");
+  const sandbox: Record<string, unknown> = { crypto: globalThis.crypto, TextEncoder, btoa, atob, performance };
+  sandbox.globalThis = sandbox;
+  runInNewContext(kit, sandbox);
+  const K = sandbox.OriginEngineKit as Record<string, any>;
+  for (const name of ["HorizonLadder", "GrassField", "AdaptiveLearner", "LocalLearner", "auditRoute", "acceptPolicySecure"]) {
+    assert.ok(K[name], name);
+  }
+  const ladder = new K.HorizonLadder(0, 0, { height: K.sampleHeight, levels: 3, gridCells: 8 });
+  assert.equal(ladder.covers(0, 0), true);
+  for (const name of ["ThreeBackend", "CoverageProbe", "decideBackend", "makeSurface", "lightPlan"]) assert.ok(K[name], name);
+  const html = readFileSync("dist/showcase.html", "utf8");
+  assert.ok(html.includes("OriginEngineKit") && !html.includes("../../dist/origin-engine.browser.js"));
+});
+
+test("the single-file showcase embeds three.js for both backends and loads nothing from the network", () => {
+  const html = readFileSync("dist/showcase.html", "utf8");
+  assert.ok(html.includes('id="src-three-webgl2"') && html.includes('id="src-three-webgpu"'));
+  assert.ok(!/<script[^>]+src="https?:/i.test(html), "no script is fetched from a CDN");
+  assert.ok(!html.includes('src="./showcase.js"'), "the showcase script is inlined");
+  // Inert blocks must not close early: the only </script> inside them is escaped.
+  const blocks = html.split('<script type="text/plain"').length - 1;
+  assert.equal(blocks, 2);
+  for (const name of ["webgl2", "webgpu"]) {
+    const src = readFileSync(`dist/three-${name}.js`, "utf8");
+    assert.match(src.slice(0, 200), /three\.js 0\.\d+\.\d+, MIT/);
+  }
+});
+
+test("bundled third-party code carries a licence the project allows", () => {
+  const allowed = new Set(["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC"]);
+  for (const dep of ["three", "esbuild", "3d-tiles-renderer"]) {
+    const pkg = JSON.parse(readFileSync(`node_modules/${dep}/package.json`, "utf8"));
+    assert.ok(allowed.has(pkg.license), `${dep} is ${pkg.license}`);
+  }
+});

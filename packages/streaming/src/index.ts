@@ -95,6 +95,8 @@ export class StreamingService implements EngineService {
   tilesetUrl: string | null = null;
   tilesDrawing = false;
   private tiles: TilesHandle | null = null;
+  /** True when a world asked for tiles but the optional package is not installed. */
+  tilesMissing = false;
   private aborts = new Map<string, AbortController>();
   pose = { x: 0, z: 0, vx: 0, vz: 0 };
 
@@ -107,8 +109,14 @@ export class StreamingService implements EngineService {
     this.closeTiles();
     this.tilesetUrl = url || null;
     if (!this.tilesetUrl) return;
-    const mod = await import("3d-tiles-renderer");
-    this.tiles = new mod.TilesRenderer(this.tilesetUrl);
+    this.tilesMissing = false;
+    try {
+      const mod = await import("3d-tiles-renderer");
+      this.tiles = new mod.TilesRenderer(this.tilesetUrl);
+    } catch {
+      // The optional renderer is not installed. The heightfield keeps the ground covered.
+      this.tilesMissing = true;
+    }
   }
 
   attachTilesRenderer(renderer: unknown, camera: unknown): void {
@@ -134,7 +142,9 @@ export class StreamingService implements EngineService {
         enabled: true,
         drawing: false,
         url: this.tilesetUrl,
-        reason: "Tileset is loaded in the bundled renderer and waits for a WebGL camera. The heightfield stays visible.",
+        reason: this.tilesMissing
+          ? "3d-tiles-renderer is not installed (run npm install). The heightfield stays visible."
+          : "Tileset is loaded in the bundled renderer and waits for a WebGL camera. The heightfield stays visible.",
       };
     }
     return {

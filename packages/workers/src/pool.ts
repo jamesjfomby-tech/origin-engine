@@ -1,0 +1,306 @@
+/**
+ * GenerationPool: terrain and grass generation in Web Workers.
+ *
+ * The main thread only posts small job descriptions and receives finished Float32Arrays
+ * whose buffers are transferred, not copied. Rules:
+ *  - Jobs queue on the main thread in priority order and each worker holds at most a few
+ *    in flight, so the queue can still be reordered or trimmed as the traveler moves.
+ *  - A worker that throws, crashes or stops answering (timeout) is terminated and its jobs
+ *    are retried once on another worker. A worker is respawned at most twice.
+ *  - When no worker is left, or Workers do not exist at all, the pool reports `healthy =
+ *    false` and hands every unfinished job back as failed. HorizonLadder and GrassField
+ *    then build on the main thread, inside their budgets, exactly as before.
+ *  - Time spent in the pool's message handler is counted (`handlerMs`), because it is
+ *    main-thread streaming time too.
+ *
+ * SharedArrayBuffer is not used, so the pool needs no cross-origin isolation.
+ */
+import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderResult } from "./jobs.ts";
+import type { SurfaceSpec } from "../../terrain/src/surface.ts";
+
+export interface WorkerLike {
+  postMessage(message: unknown, transfer?: ArrayBuffer[]): void;
+  onmessage: ((event: { data: any }) => void) | null;
+  onerror: ((event: any) => void) | null;
+  terminate(): void;
+}
+
+export interface PoolOptions {
+  size?: number;
+  /** Creates one worker. Throwing (or no Worker at all) leaves the pool unhealthy. */
+  spawn?: () => WorkerLike;
+  maxInFlight?: number;
+  timeoutMs?: number;
+  maxRespawns?: number;
+}
+
+interface Slot {
+  worker: WorkerLike | null;
+  inflight: Map<number, { job: GenerationJob; at: number }>;
+  respawns: number;
+}
+
+const clock = () => (globalThis.performance ? performance.now() : Date.now());
+
+export class GenerationPool {
+  readonly size: number;
+  readonly maxInFlight: number;
+  readonly timeoutMs: number;
+  readonly maxRespawns: number;
+  private spawn?: () => WorkerLike;
+  private slots: Slot[] = [];
+  private queue: { job: GenerationJob; priority: number; tries: number }[] = [];
+  private tries = new Map<number, number>();
+  private inbox: GenerationResult[] = [];
+  private lost: GenerationJob[] = [];
+  private nextId = 1;
+  readonly stats = { submitted: 0, completed: 0, retried: 0, failed: 0, crashes: 0, respawned: 0, workerMs: 0, handlerMs: 0 };
+  readonly events: { kind: "crash" | "timeout" | "error" | "spawn-failed" | "unavailable"; detail: string }[] = [];
+
+  constructor(options: PoolOptions = {}) {
+    this.size = Math.max(1, options.size ?? 2);
+    this.maxInFlight = options.maxInFlight ?? 2;
+    this.timeoutMs = options.timeoutMs ?? 4000;
+    this.maxRespawns = options.maxRespawns ?? 2;
+    this.spawn = options.spawn;
+    for (let i = 0; i < this.size; i++) {
+      const slot: Slot = { worker: null, inflight: new Map(), respawns: 0 };
+      this.slots.push(slot);
+      this.start(slot);
+    }
+    if (!this.healthy) this.events.push({ kind: "unavailable", detail: "No worker could be started. Generation stays on the main thread." });
+  }
+
+  /** A pool whose workers run the browser kit. Unhealthy (not throwing) where Workers are missing. */
+  static browser(source: string | undefined, options: Omit<PoolOptions, "spawn"> = {}): GenerationPool {
+    const W = (globalThis as any).Worker;
+    const blob = (globalThis as any).Blob;
+    const url = (globalThis as any).URL;
+    if (!W || !blob || !url?.createObjectURL || !source) return new GenerationPool({ ...options, spawn: undefined });
+    const href = url.createObjectURL(new blob([source], { type: "text/javascript" }));
+    return new GenerationPool({ ...options, spawn: () => new W(href) });
+  }
+
+  get healthy(): boolean {
+    return this.slots.some((s) => s.worker);
+  }
+
+  get workersAlive(): number {
+    return this.slots.filter((s) => s.worker).length;
+  }
+
+  get pending(): number {
+    return this.queue.length + this.slots.reduce((n, s) => n + s.inflight.size, 0);
+  }
+
+  private start(slot: Slot): void {
+    if (!this.spawn) return;
+    try {
+      const w = this.spawn();
+      w.onmessage = (event) => this.receive(slot, w, event.data);
+      w.onerror = (event) => {
+        event?.preventDefault?.();
+        this.fail(slot, w, "crash", String(event?.message ?? event ?? "worker error"));
+      };
+      slot.worker = w;
+    } catch (error) {
+      slot.worker = null;
+      this.events.push({ kind: "spawn-failed", detail: (error as Error).message });
+    }
+  }
+
+  private receive(slot: Slot, w: WorkerLike, data: GenerationResult | { kind: "error"; id: number; message: string }): void {
+    const t0 = clock();
+    if (slot.worker !== w) return; // a terminated worker's late message
+    const entry = slot.inflight.get(data.id);
+    slot.inflight.delete(data.id);
+    if (data.kind === "error") {
+      this.events.push({ kind: "error", detail: data.message });
+      if (entry) this.retryOrLose(entry.job);
+    } else {
+      this.stats.completed++;
+      this.stats.workerMs += data.ms;
+      this.tries.delete(data.id);
+      this.inbox.push(data);
+    }
+    this.dispatch();
+    this.stats.handlerMs += clock() - t0;
+  }
+
+  private fail(slot: Slot, w: WorkerLike, kind: "crash" | "timeout", detail: string): void {
+    if (slot.worker !== w) return;
+    this.stats.crashes++;
+    this.events.push({ kind, detail });
+    try {
+      w.terminate();
+    } catch {
+      // Already gone.
+    }
+    slot.worker = null;
+    const jobs = [...slot.inflight.values()].map((e) => e.job);
+    slot.inflight.clear();
+    if (slot.respawns < this.maxRespawns) {
+      slot.respawns++;
+      this.stats.respawned++;
+      this.start(slot);
+    }
+    for (const job of jobs) this.retryOrLose(job);
+    if (!this.healthy) {
+      for (const q of this.queue) this.lose(q.job);
+      this.queue.length = 0;
+    }
+    this.dispatch();
+  }
+
+  private retryOrLose(job: GenerationJob): void {
+    const n = (this.tries.get(job.id) ?? 0) + 1;
+    this.tries.set(job.id, n);
+    if (n <= 1 && this.healthy) {
+      this.stats.retried++;
+      this.queue.unshift({ job, priority: -Infinity, tries: n });
+    } else this.lose(job);
+  }
+
+  private lose(job: GenerationJob): void {
+    this.stats.failed++;
+    this.tries.delete(job.id);
+    this.lost.push(job);
+  }
+
+  /** Queue a job. Lower priority runs first. Returns the job id. */
+  submit(job: Omit<LadderJobInput, "id"> | Omit<GrassJob, "id">, priority = 0): number {
+    const full = { ...job, id: this.nextId++ } as GenerationJob;
+    this.stats.submitted++;
+    if (!this.healthy) {
+      this.lose(full);
+      return full.id;
+    }
+    let i = this.queue.length;
+    while (i > 0 && this.queue[i - 1]!.priority > priority) i--;
+    this.queue.splice(i, 0, { job: full, priority, tries: 0 });
+    this.dispatch();
+    return full.id;
+  }
+
+  private dispatch(): void {
+    while (this.queue.length) {
+      let best: Slot | null = null;
+      for (const s of this.slots) {
+        if (!s.worker || s.inflight.size >= this.maxInFlight) continue;
+        if (!best || s.inflight.size < best.inflight.size) best = s;
+      }
+      if (!best) return;
+      const { job } = this.queue.shift()!;
+      best.inflight.set(job.id, { job, at: clock() });
+      try {
+        best.worker!.postMessage(job);
+      } catch (error) {
+        this.fail(best, best.worker!, "crash", (error as Error).message);
+      }
+    }
+  }
+
+  /** Check for workers that stopped answering. Call once per frame. */
+  tick(): void {
+    const t = clock();
+    for (const s of this.slots) {
+      if (!s.worker) continue;
+      for (const e of s.inflight.values()) {
+        if (t - e.at > this.timeoutMs) {
+          this.fail(s, s.worker, "timeout", `A job waited ${Math.round(t - e.at)} ms.`);
+          break;
+        }
+      }
+    }
+    this.dispatch();
+  }
+
+  /** Remove queued (not yet running) jobs the caller no longer wants. */
+  cancel(keep: (job: GenerationJob) => boolean): number {
+    const before = this.queue.length;
+    this.queue = this.queue.filter((q) => keep(q.job));
+    return before - this.queue.length;
+  }
+
+  take<K extends GenerationResult["kind"]>(kind: K): Extract<GenerationResult, { kind: K }>[] {
+    const out: any[] = [];
+    this.inbox = this.inbox.filter((r) => (r.kind === kind ? (out.push(r), false) : true));
+    return out;
+  }
+
+  takeLost<K extends GenerationJob["kind"]>(kind: K): Extract<GenerationJob, { kind: K }>[] {
+    const out: any[] = [];
+    this.lost = this.lost.filter((j) => (j.kind === kind ? (out.push(j), false) : true));
+    return out;
+  }
+
+  /** Builder for HorizonLadder({ builder }). */
+  ladderBuilder(surface: SurfaceSpec): LadderBuilderAdapter {
+    return new LadderBuilderAdapter(this, surface);
+  }
+
+  /** Builder for GrassField({ builder }). Pass a tint palette to get instance data too. */
+  grassBuilder(surface: SurfaceSpec, cellSize: number, seed: number, tints?: number[][]): GrassBuilderAdapter {
+    return new GrassBuilderAdapter(this, surface, cellSize, seed, tints);
+  }
+
+  terminate(): void {
+    for (const s of this.slots) {
+      s.worker?.terminate();
+      s.worker = null;
+      s.inflight.clear();
+    }
+    this.queue.length = 0;
+  }
+}
+
+type LadderJobInput = Extract<GenerationJob, { kind: "ladder" }>;
+
+export class LadderBuilderAdapter {
+  private pool: GenerationPool;
+  private surface: SurfaceSpec;
+  constructor(pool: GenerationPool, surface: SurfaceSpec) {
+    this.pool = pool;
+    this.surface = surface;
+  }
+  get healthy(): boolean {
+    return this.pool.healthy;
+  }
+  /** Coarser levels get a lower (earlier) priority than finer ones and than grass. */
+  request(level: number, cx: number, cz: number, spacing: number, gridCells: number, levels: number): void {
+    this.pool.submit({ kind: "ladder", surface: this.surface, level, cx, cz, gridCells, spacing }, -100 - (levels - level));
+  }
+  collect(): LadderResult[] {
+    return this.pool.take("ladder");
+  }
+  failed(): { level: number; cx: number; cz: number }[] {
+    return this.pool.takeLost("ladder");
+  }
+}
+
+export class GrassBuilderAdapter {
+  private pool: GenerationPool;
+  private surface: SurfaceSpec;
+  private cellSize: number;
+  private seed: number;
+  private tints?: number[][];
+  constructor(pool: GenerationPool, surface: SurfaceSpec, cellSize: number, seed: number, tints?: number[][]) {
+    this.pool = pool;
+    this.surface = surface;
+    this.cellSize = cellSize;
+    this.seed = seed;
+    this.tints = tints;
+  }
+  get healthy(): boolean {
+    return this.pool.healthy;
+  }
+  request(cx: number, cz: number, bladesPerCell: number, priority = 0): void {
+    this.pool.submit({ kind: "grass", surface: this.surface, cx, cz, cellSize: this.cellSize, bladesPerCell, seed: this.seed, tints: this.tints }, priority);
+  }
+  collect(): GrassResult[] {
+    return this.pool.take("grass");
+  }
+  failed(): { cx: number; cz: number }[] {
+    return this.pool.takeLost("grass");
+  }
+}

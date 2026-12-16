@@ -74,6 +74,21 @@ Slice	Required capability
 29	OrigOath production integration
 30	Physical hardware and scalability qualification
 31	Open-source publication and community governance
+32	Resident grass (added 0.5)
+33	Horizon ladder: never-blank distance (added 0.5)
+34	Adaptive cost prediction (added 0.5)
+35	Browser kit and reproducible showcase (added 0.5)
+36	Voxel world and voxel level of detail (proposed)
+37	Worker and off-main-thread execution (proposed)
+38	Gameplay foundations: audio, input, UI, save/load, entities (proposed)
+39	Origin Studio editor and control center (proposed)
+40	Package distribution, templates and documentation (proposed)
+41	Zero-settings first launch and hidden calibration (proposed)
+42	Perceptual quality objective and unnoticeable changes (proposed)
+43	Moment awareness and game-event readiness (proposed)
+44	Player, device and zone memory with power and thermal awareness (proposed)
+45	One-slider preference learning and plain-language explanations (proposed)
+46	Developer insight reports, regression alerts and certification badge (proposed)
 
 These 32 slices consolidate the capabilities from our previous designs. Each is mandatory for the complete program, although advanced capabilities should not delay delivery of the foundational rendering fixes.
 
@@ -1182,7 +1197,7 @@ Build beautiful worlds. Learn continuously. Improve collectively.
 
 We should treat this as the master specification for the Origin Engine development program.
 
-All 32 implementation slices are required. No slice should be marked complete without working implementation and supporting evidence.
+All 32 original implementation slices are required. Slices 32–46 (sections 23 and 24) extend the program; 32–35 are delivered, 36–46 are proposed and become required once approved. No slice should be marked complete without working implementation and supporting evidence.
 
 The immediate priority remains the problems affecting OrigOath today. Continuous terrain, seamless ground materials, distant rendering, dungeon readiness, grass residency and smooth camera movement.
 
@@ -1193,3 +1208,166 @@ The full source audit remains outstanding. No engine extraction, model training,
 Dr. James, the greatest opportunity here is not simply creating another game engine. It is creating an open-source engine that helps developers understand why their games perform poorly and provides qualified mechanisms to improve them.
 
 If we can prove that through OrigOath, publish reproducible results and make the technology accessible to independent developers, we could make a meaningful contribution to the gaming community.
+
+23. Program status at 0.5.0 and path to 1.0
+
+This section records what exists, what was added in 0.5.0, and what remains, measured against the definition of done in section 15. It is the working checklist until 1.0.
+
+23.1 Honest overall position
+
+Slices 01–28 and 31 have working code and automated checks, but most of them run headless: they decide and measure, and do not yet draw or ship. Under section 15 ("no placeholder implementations should be considered complete"), a slice is complete only when it also has production integration, performance baselines on real browsers, failure testing and OrigOath validation. By that standard the engine is a verified decision and measurement core with two production-grade world systems (grass and horizon). It is not yet a complete engine.
+
+23.2 Delivered in 0.5.0
+
+Resident grass (slice 32; packages/vegetation/src/field.ts)
+* Grass lives in world-anchored cells generated from world coordinates only. A rebuild or warp cannot move a blade.
+* Cells fill nearest first, biased toward travel direction, inside a cell count and/or millisecond budget.
+* The fill queue is never restarted by movement; queued work is dropped only when it leaves range plus hysteresis.
+* Density changes keep old cells drawn until replacements exist.
+* Evidence: under a one-cell-per-frame budget, near coverage while walking is 100% against 5.7% for the rebuild-on-move baseline, which needs over 100 frames to fill after stopping.
+* Fixed: VegetationService placement previously depended on the anchor position and reshuffled blades after a warp.
+
+Horizon ladder (slice 33; packages/terrain/src/horizon.ts)
+* Nested clipmap grids with equal vertex counts, each twice as wide as the one inside it.
+* The coarsest level is built synchronously at start and is essential: it is never removed and always rebuilds first.
+* A level that must move is rebuilt into a pending buffer inside a vertex and/or millisecond budget, and swaps only when complete. Nothing is unloaded before its replacement exists. Useful work in progress is never discarded.
+* Evidence: at 60 m/s with a two-row-per-frame budget, 0 holes in 96,000 coverage checks. A uniform-chunk baseline with the same vertex budget and horizon distance leaves holes. In the showcase tour the ladder keeps the ground with about 25,000 resident vertices against about 576,000 for uniform 4 m chunks.
+
+Adaptive cost prediction (slice 34; packages/intelligence/src/adaptive.ts)
+* One forgetting recursive-least-squares model per workload and strategy, predicting frame cost from scene features the game supplies.
+* Lower-confidence-bound choice, so uncertain strategies are re-checked; a minimum sample count per strategy.
+* Drift detection reopens the model and logs an event when measurements stop matching predictions.
+* Quality failures disqualify a strategy for that workload; pins always win; a choice predicted past the frame limit is refused when it is worse than the current one. Deterministic for a given sample sequence; reset() forgets.
+* Evidence: on a varying-load benchmark it averages 4.28 ms against 5.09 ms for the best static choice and 5.90 ms for the averaging LocalLearner.
+
+Learner memory (slices 22 and 44 groundwork; packages/intelligence/src/memory.ts)
+* AdaptiveLearner.snapshot() and restore() save and reload everything learned: prediction models, quality bans and pins.
+* LearnerMemory signs the state with the device's Ed25519 key and stores it per device class in any key/value store (localStorage, IndexedDB, a file). zoneWorkload(zone, workload) keeps each world zone's learning separate.
+* Warm start: a restored learner chooses correctly at once instead of re-measuring from zero. Restored certainty is widened so fresh samples correct it, and drift detection still catches a changed device. In the benchmark, a restored learner facing a device that had become three times slower for one strategy switched after a single sample.
+* A missing, corrupted, tampered, foreign-signed or mismatched save is refused with a reason, and play starts fresh. Memory can never break the game. A full save is about half a kilobyte.
+* The showcase remembers between visits: the device key lives in IndexedDB and the signed learner state in localStorage. Since phase 1, this applies when the adaptive learner controls grass (?ctl=adaptive). The default rule controller, chosen by the section 14 comparison, keeps no learned state. Benchmark runs never load or save. restore() resets the session's recheck counters, so restored strategies are re-measured within recheckAfter decisions.
+
+Security (slice 24 and 28 update; packages/intelligence/src/signing.ts)
+* Ed25519 signatures through WebCrypto for collective policies and hardware profiles. A forged, altered or wrong-key policy or profile is refused.
+* The FNV seal remains only as a corruption checksum and is documented as such.
+
+Streaming resilience (slice 07 update)
+* A world that requests 3D Tiles when the optional package is not installed no longer throws. The heightfield remains the ground and the status explains why.
+
+Browser kit and showcase (slice 35; tools/build-browser, examples/showcase)
+* npm run build:browser produces dist/origin-engine.browser.js (no bundler, no install) and dist/showcase.html.
+* The showcase runs the typical streaming pattern and Origin Engine side by side on one camera path with one shared per-frame budget. Ground coverage is measured from rendered pixels against rays that must hit land; grass fill after a stop is timed; the adaptive learner chooses grass drawing live and can be shown adapting to a simulated slower device.
+
+Test suite: 88 tests, all passing (60 at the memory slice, 28 added in phase 1). Benchmark baselines (RebuildingGrass, ChunkStreamer) are kept for comparison only.
+
+23.3 Remaining work against the original slices
+
+Rendering and graphics (slices 10, 13, 14, 15, 16; section 7 rendering row)
+* Done in phase 1: a three.js render backend (packages/renderer/src/three.ts) that draws the horizon ladder, resident grass, TerrainService meshes and the lighting plan on WebGL 2, with WebGPU behind the backend selector and a measured fallback when WebGPU fails on start. Remaining: a WebGL 1 compatibility profile (three.js no longer supports WebGL 1), WebGPU measured on real hardware, shadow maps.
+* Actual shader compilation and warm-up on qualified routes, measured in a browser.
+* Dynamic, cached and baked lighting; cascaded shadows with reduced and simplified alternatives; weather that preserves combat readability.
+* Skinned characters, scheduled and distant animation, crowd rendering against hardware budgets, GPU and pooled particles.
+
+Assets (slice 11; section 9)
+* Working glTF Transform, meshoptimizer and Basis Universal pipeline with LOD generation and compression, replacing the present checks.
+
+Physics and navigation (slice 17)
+* three-mesh-bvh collision and Recast navigation and crowds, with alternative strategies that preserve authoritative movement.
+
+Multiplayer (slice 20; section 14)
+* An authoritative server, interest management, prediction and reconciliation over real sockets, and k6 load tests. Targets: raid 20, world boss 100, capital city 250 visible players, 1,000 concurrent connections per realm, 10,000 distributed.
+
+Intelligence (slices 22–24, 26)
+* Global coordination across services with rollback limits (slice 23).
+* Done in phase 1 for grass drawing (benchmarks/browser/section14.json): static baseline, deterministic RuleController and AdaptiveLearner.chooseWithin, measured in Chromium on a normal, a slow and a slowing device. Against the static baseline both adaptive controllers cut budget overruns from 100% to 1–2% on a slow device and from 51% to 1–2% when the device slows mid-route. The learner was not measurably better than the rule controller (overruns 1.1% vs 1.9%, detail within 2 points), so the gate keeps machine learning off for this workload and the showcase runs the rule controller. Remaining: the same comparison for each other adaptive workload.
+* Measured in phase 1 (Chromium, SwiftShader, 4-core Xeon): 0.003–0.004 ms amortized per frame for the learner and 0.001 ms for the rule controller, against the 0.25 ms target. Still to be measured on reference hardware.
+* Collective learning service: consented telemetry intake, poisoning and bias defences, offline training, verified and signed policy distribution. Clients keep working with the network off.
+
+Qualification and proof (slices 25, 30; section 14)
+* Done in phase 1: tools/browser-bench (npm run bench:browser) runs the showcase route in Chromium and reports FPS, P95 and P99 frame times, stalls over 50 ms, main-thread streaming, pixel-measured ground coverage and grass fill. Remaining: seam detection, more routes, Firefox and Safari, and reference hardware (results so far are software-rendered).
+* 24-hour stability, 100 consecutive teleports, recovery without committed progression loss.
+* Reference hardware classes (standard desktop, high-end desktop, mobile) and published, reproducible results.
+
+Governance and tracking (sections 9 and 15)
+* An adopt / adapt / reject decision, with reasons and licences, for each of the 20 technologies in section 9.
+* A per-slice tracker of the 16 completion criteria in section 15, kept in docs/SLICE_STATUS.md.
+
+OrigOath (slices 00, 29)
+* Source audit and integration remain outside this repository. OrigOath's production engine stays separate until the 1.0 qualification work is done.
+
+23.4 Proposed additions beyond the original slices
+
+36 Voxel world and voxel level of detail
+OrigOath is a voxel game; the original spec assumes a heightfield. Required: chunked voxel storage, greedy or surface-nets meshing in workers, voxel LOD that applies the horizon-ladder rules (coarse first, swap only when complete), and voxel horizon impostors. Acceptance: no blank distance and no missing near chunks on qualified voxel routes under the streaming budget.
+
+37 Worker and off-main-thread execution
+Phase 1 status: terrain (horizon ladder) and grass generation run in Web Workers through packages/workers with transferable buffers and a tested main-thread fallback; main-thread streaming in the browser is P95 0.3 ms, P99 0.4–0.5 ms, with 0.2–0.4% of frames over 2 ms (also without workers). Voxel meshing remains, with slice 36.
+Originally: all generation ran on the main thread. Required: terrain, grass and meshing in Web Workers with transferable buffers, a main-thread budget of 1–2 ms for streaming (section 14), and graceful fallback where workers or SharedArrayBuffer are unavailable.
+
+38 Gameplay foundations
+Audio (spatial, pooled), input mapping across keyboard, gamepad and touch, UI layer, save and load with versioned schemas, and an entity system for game logic. Each follows the universal service contract in section 5.
+
+39 Origin Studio editor and control center
+A browser editor with the control center from section 11: live frame metrics, active strategies, learner predictions and events, bottlenecks, coverage overlays, and world editing. Every adaptive decision is explainable from the Studio (section 1).
+
+40 Package distribution, templates and documentation
+Publish compiled JavaScript packages with type declarations to npm (packages currently export TypeScript source), starter templates, tutorials, API reference, and public benchmark pages against plain three.js and Babylon.js.
+
+23.5 Recommended order to 1.0
+
+Phase 1, credibility: real three.js renderer, worker execution (37), the Playwright P95/P99 harness, and the deterministic-controller comparison.
+Phase 2, worlds, characters and the player layer: voxel world (36), assets (11), characters, animation and crowds (15, 16), physics and navigation (17), and the zero-settings core from section 24: first launch (41), perceptual objective (42), moment awareness (43) and player memory (44).
+Phase 3, multiplayer: authoritative server and load qualification (20).
+Phase 4, developer experience: Origin Studio (39), gameplay foundations (38), distribution and docs (40), the one-slider preference and explanation panel (45), and developer insight reports (46).
+Phase 5, collective intelligence and certification: slices 23, 24 and 30 against section 14 targets on reference hardware.
+
+1.0 is declared when every required slice meets all sixteen criteria in section 15 with published evidence, and the section 14 targets are met on the defined reference hardware.
+
+24. Zero-settings player experience
+
+Players should never need a graphics settings menu. The engine starts tuned, adapts to the moment, remembers each player, device and place, and explains itself when asked. Everything in this section obeys section 1: visual completeness and gameplay correctness are never traded for speed, every change is measurable, explainable and reversible, and the engine works fully offline.
+
+Product promise: "Players never open a graphics menu again."
+
+24.1 Zero-settings first launch and hidden calibration (slice 41)
+* Before the first frame, the engine identifies a device class from capability signals (GPU tier, cores, memory, screen, touch, power source). It does not fingerprint the individual player.
+* It starts from the best known profile for that class: the player's own saved profile, then a signed collective prior when the player has opted in, then built-in defaults.
+* Calibration runs during loading screens and intros: shader warm-up, a short set of measured probe scenes, and residency of the starting area. Gameplay frames are never used for disruptive probing.
+Acceptance: on reference hardware, the first interactive minute has no frames over 50 ms caused by tuning, and the settled configuration is within 10% of the frame cost the engine reaches after 30 minutes of play.
+
+24.2 Perceptual quality objective and unnoticeable changes (slice 42)
+* The objective weights what players perceive: frame consistency (P95/P99) and input-to-photon latency first, then visual completeness, then detail. Raw average FPS is a secondary signal.
+* Attention weighting: detail is protected on the player character, current targets, enemies, interactive objects and the screen centre. Periphery and distance are reduced first.
+* Change masking: quality changes are applied during fast camera motion, cuts, loading and UI transitions, in small steps, with hysteresis so the same setting cannot oscillate. Visual integrity contracts still apply to every step.
+Acceptance: in blind A/B recordings on qualified routes, observers cannot identify the moment of adaptation more often than chance, and no setting changes direction more than once per configured interval.
+
+24.3 Moment awareness and game-event readiness (slice 43)
+* Games declare moments through the SDK (combat, exploration, crowd, raid, menu, cinematic, travel) or the engine infers them from workload.
+* Each moment has a priority profile: combat favours responsiveness and readability, exploration favours scenery, crowds and raids favour stability, menus save power, cinematics favour fidelity.
+* Game events (boss arena ahead, teleport selected, entering a city, raid start) trigger preparation in advance: residency, shader warm-up and budget reservation before the player arrives, using the readiness gate from slice 09.
+Acceptance: entering a declared heavy area produces no frames over 50 ms from preparation, and combat input latency stays within its budget under raid load.
+
+24.4 Player, device and zone memory with power and thermal awareness (slice 44)
+* Learned profiles are stored per device and per world zone ("this city is heavy on this laptop"), so the engine adjusts before arrival rather than after a drop.
+* Power and thermal state shape the target: on battery the engine prefers efficiency; on a warm phone it holds a sustainable rate (for example 30 FPS steady) rather than reaching 60 and then throttling.
+* Profiles are local by default, signed (signing.ts), versioned and bounded in size. Delivered groundwork: LearnerMemory in memory.ts saves and warm-starts the adaptive learner per device class and per zone; this slice adds power and thermal awareness, arrival-time adjustment and opt-in sync. Cross-device sync is opt-in and carries only performance profiles, never personal data. A player can reset learning at any time.
+Acceptance: on a second visit to a measured zone, the frame-time P99 on arrival is no worse than the settled P99 of the first visit; on mobile reference devices a 30-minute session holds its target without thermal collapse.
+
+24.5 One-slider preference learning and plain-language explanations (slice 45)
+* The only player-facing control is optional: a single slider from "smoother" to "prettier". Moving it shifts the objective weights; the engine keeps adapting around the chosen preference and remembers it.
+* A "why did this change?" panel explains recent decisions in plain words from the decision record the engine already keeps (strategy, measurement, prediction, reason).
+* Accessibility choices such as reduced motion, colour, text size and camera comfort are never overridden by adaptation.
+* Developers can still expose advanced settings; when a player sets one, it becomes a pin and the learner respects it.
+Acceptance: every adaptive change in a session is listed with its reason; moving the slider produces a measurable shift in the frame-time versus detail balance within one minute.
+
+24.6 Developer insight reports, regression alerts and certification (slice 46)
+* With player consent, aggregated, anonymised reports show where a game performs worst by device class, zone and moment ("zone X is the worst on mid-range Android").
+* Continuous integration runs the qualification routes and fails a build that regresses P95, P99, stalls or coverage beyond configured limits.
+* An "Origin Certified Smooth" badge is awarded only against published, reproducible measurements on the reference hardware in section 14.
+Acceptance: a deliberately introduced regression is caught by CI before merge; reports contain no personal data and can be reproduced from the published method.
+
+24.7 Privacy and control
+* No adaptive feature requires a network connection or an account.
+* Telemetry, collective priors and profile sync are off until the player opts in, and can be turned off at any time without losing local play quality.
+* Device classes are coarse by design so profiles cannot identify an individual.
+
