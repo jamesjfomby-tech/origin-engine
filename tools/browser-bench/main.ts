@@ -167,7 +167,9 @@ export async function run(o: BenchOptions) {
   const { url, close } = await serve();
   const browser = await chromium.launch({
     headless: !o.headed,
-    args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"],
+    // Full Chromium, not the headless shell, which renders WebGL with SwiftShader. On macOS, ANGLE is pinned to Metal.
+    channel: "chromium",
+    args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", ...(os.platform() === "darwin" ? ["--use-angle=metal"] : [])],
   });
   try {
     const page = await browser.newPage({ viewport: { width: o.viewport[0], height: o.viewport[1] } });

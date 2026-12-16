@@ -194,9 +194,12 @@ export async function runVoxel(o: VoxelBenchOptions) {
   const context = await chromium.launchPersistentContext(profile, {
     headless: true,
     viewport: { width: o.viewport[0], height: o.viewport[1] },
-    args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding"],
+    // Full Chromium, not the headless shell, which renders WebGL with SwiftShader. On macOS, ANGLE is pinned to Metal.
+    channel: "chromium",
+    args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", ...(os.platform() === "darwin" ? ["--use-angle=metal"] : [])],
   });
   const visits: any[] = [];
+  let browserVersion = "unknown";
   const errors: string[] = [];
   const started = Date.now();
   try {
@@ -217,6 +220,7 @@ export async function runVoxel(o: VoxelBenchOptions) {
       }
       const raw = await page.evaluate(() => (window as any).__originBench);
       if (raw.error) throw new Error(`The voxel showcase could not run: ${raw.error}`);
+      if (v === 0) browserVersion = String((await (await context.newCDPSession(page)).send("Browser.getVersion")).product).split("/")[1] ?? "unknown";
       visits.push(raw);
       await page.close();
     }
@@ -233,7 +237,7 @@ export async function runVoxel(o: VoxelBenchOptions) {
     engine: first.version,
     params: { backend: first.backend, backendReason: first.backendReason, exec: first.exec, warm: o.warm, net: o.net, visits: o.visits, viewport: first.viewport },
     env: {
-      browser: `Chromium (Playwright), headless`,
+      browser: `Chromium ${browserVersion} (Playwright), headless`,
       gpu: first.renderer,
       softwareRendering: /swiftshader|llvmpipe|software/i.test(String(first.renderer)),
       cpu: os.cpus()[0]?.model ?? "unknown",
