@@ -695,6 +695,10 @@ export class CoverageProbe {
     scene.fog = null;
     if (world.sky) world.sky.visible = false;
     world.grass.visible = false;
+    // Only the ground is measured: things standing on it (players, animals, props) are hidden,
+    // so the ground behind them is checked instead of counting them as holes.
+    const hidden: any[] = [];
+    for (const o of scene.children) if (o !== world.ground && o.visible && !o.isLight) { o.visible = false; hidden.push(o); }
     // Every ground mesh is drawn plain white, keeping its own clipping (the voxel impostor
     // has a hole), so the mask shows exactly what the frame shows.
     const swapped: [any, any][] = [];
@@ -724,6 +728,7 @@ export class CoverageProbe {
     scene.fog = saved.fog;
     if (world.sky) world.sky.visible = saved.sky;
     world.grass.visible = saved.grass;
+    for (const o of hidden) o.visible = true;
     for (const [o, m] of swapped) o.material = m;
     if (pending) pixels = await pending;
     let expect = this.expect.slice();

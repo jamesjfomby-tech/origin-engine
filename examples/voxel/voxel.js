@@ -124,6 +124,103 @@ $('execSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) re
 applyExec();
 let col = new K.VoxelCollision(F, O.vox.edits);
 
+// ---------- entities (slice 38): a herd that lives on the voxel ground ----------
+// Game logic on the entity system: a fixed 30 Hz step, a seeded random, and the voxel
+// collision as the only ground truth. Animals wander, run from you, step up at most 0.6 m, and
+// fall into the pits you dig (they cannot climb out of a deep one). They follow the tour, and
+// your herd is part of your save.
+const ENT = new K.EntityWorld({ seed: 38, frameBudgetMs: 0.4 });
+const finiteVec = (v, keys) => (v && keys.every((k) => finite(v[k])) ? null : 'not finite numbers');
+const ENT_VALIDATORS = {
+  pos: (v) => finiteVec(v, ['x', 'y', 'z', 'vy']),
+  mind: (v) => finiteVec(v, ['heading', 'speed', 'timer', 'fear']),
+  kind: (v) => (v === 0 || v === 1 ? null : 'unknown animal'),
+};
+const C = {
+  pos: ENT.component('pos', { create: () => ({ x: 0, y: 0, z: 0, vy: 0 }), validate: ENT_VALIDATORS.pos }),
+  mind: ENT.component('mind', { create: () => ({ heading: 0, speed: 0, timer: 0, fear: 0 }), validate: ENT_VALIDATORS.mind }),
+  kind: ENT.component('kind', { create: () => 0, validate: ENT_VALIDATORS.kind }),
+};
+const HERD = 120;
+const herdStats = { fell: 0, trapped: 0, relocated: 0, groundMs: 0 };
+function herdAround(x, z, n) {
+  for (let i = 0; i < n; i++) {
+    const a = ENT.random() * Math.PI * 2, r = 20 + ENT.random() * 70;
+    const px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+    ENT.spawn([C.pos, { x: px, y: F.height(px, pz), z: pz, vy: 0 }], [C.mind, { heading: ENT.random() * Math.PI * 2, speed: 0, timer: ENT.random() * 3, fear: 0 }], [C.kind, ENT.random() < 0.75 ? 0 : 1]);
+  }
+}
+function playerXZ() { return drive.on ? [tour.x, tour.z] : [camera.position.x, camera.position.z]; }
+ENT.addSystem({ name: 'think', stage: 'fixed', order: 1, run(w, dt) {
+  const [px, pz] = playerXZ();
+  w.each([C.pos, C.mind], (_e, p, m) => {
+    const dx = p.x - px, dz = p.z - pz, d2 = dx * dx + dz * dz;
+    if (d2 < 14 * 14) { m.heading = Math.atan2(dz, dx); m.speed = 4.5; m.fear = 1; m.timer = 1.5; return; }
+    m.fear = Math.max(0, m.fear - dt * 0.5);
+    if ((m.timer -= dt) > 0) return;
+    m.heading += (w.random() - 0.5) * 2.4;
+    m.speed = w.random() < 0.35 ? 0 : 0.4 + w.random() * 0.9;
+    m.timer = 1 + w.random() * 3;
+  });
+} });
+ENT.addSystem({ name: 'move', stage: 'fixed', order: 2, run(w, dt) {
+  const t0 = performance.now();
+  w.each([C.pos, C.mind], (e, p, m) => {
+    const nx = p.x + Math.cos(m.heading) * m.speed * dt, nz = p.z + Math.sin(m.heading) * m.speed * dt;
+    // The voxel collision is the ground: start a little above the feet so a 0.6 m step is found.
+    let g = col.groundY(nx, nz, p.y + 1.2);
+    if (g === null) {
+      // Solid 1.2 m above the feet ahead: a wall, the side of a pit or a build. Turn away, unless
+      // the animal itself is buried (something was built on it): then lift it onto the top.
+      if (col.groundY(p.x, p.z, p.y + 1.2) !== null) { m.heading += Math.PI * (0.5 + w.random()); m.timer = 0.5; return; }
+      g = col.groundY(p.x, p.z);
+      if (g !== null) { p.y = g; p.vy = 0; }
+      return;
+    }
+    if (g > p.y + 0.6) { m.heading += Math.PI * (0.5 + w.random()); m.timer = 0.5; if (p.y < F.height(p.x, p.z) - 1.5) herdStats.trapped++; return; }
+    p.x = nx; p.z = nz;
+    if (g < p.y - 0.05) {
+      p.vy -= 9.8 * dt;
+      p.y = Math.max(g, p.y + p.vy * dt);
+      if (p.y === g) { if (p.vy < -5) w.emit('fell', e); p.vy = 0; }
+    } else { p.y = g; p.vy = 0; }
+  });
+  herdStats.groundMs = performance.now() - t0;
+} });
+ENT.addSystem({ name: 'follow', stage: 'fixed', order: 3, run(w) {
+  // Animals left far behind by the tour (or a teleport) are moved to just ahead of it.
+  const [px, pz] = playerXZ();
+  const [fx, fz] = forward();
+  w.each([C.pos, C.mind], (_e, p, m) => {
+    if ((p.x - px) ** 2 + (p.z - pz) ** 2 < 260 * 260) return;
+    const a = (w.random() - 0.5) * 1.6, r = 60 + w.random() * 120;
+    p.x = px + (fx * Math.cos(a) - fz * Math.sin(a)) * r; p.z = pz + (fz * Math.cos(a) + fx * Math.sin(a)) * r;
+    p.y = col.groundY(p.x, p.z) ?? F.height(p.x, p.z); p.vy = 0; m.fear = 0;
+    herdStats.relocated++;
+  });
+} });
+const HERD_MESH = [O, L].map((side) => {
+  const g = new T3.CapsuleGeometry(0.34, 0.75, 3, 8); g.rotateZ(Math.PI / 2); g.translate(0, 0.55, 0);
+  const m = new T3.InstancedMesh(g, new T3.MeshLambertMaterial({ color: 0xffffff }), HERD * 2);
+  m.count = 0; m.frustumCulled = false;
+  side.world.scene.add(m);
+  return m;
+});
+const HERD_COLOR = [new T3.Color('#efe6d2'), new T3.Color('#8a6a4a')];
+ENT.addSystem({ name: 'draw', stage: 'frame', essential: true, run(w) {
+  let i = 0;
+  const M = new T3.Matrix4(), Q = new T3.Quaternion(), S = new T3.Vector3(1, 1, 1), P = new T3.Vector3(), Y = new T3.Vector3(0, 1, 0);
+  w.each([C.pos, C.mind, C.kind], (_e, p, m, k) => {
+    if (i >= HERD * 2) return;
+    Q.setFromAxisAngle(Y, -m.heading); P.set(p.x, p.y, p.z); S.setScalar(k === 1 ? 0.85 : 1);
+    M.compose(P, Q, S);
+    for (const mesh of HERD_MESH) { mesh.setMatrixAt(i, M); mesh.setColorAt(i, HERD_COLOR[k]); }
+    i++;
+  });
+  for (const mesh of HERD_MESH) { mesh.count = i; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
+} });
+ENT.addSystem({ name: 'tally', stage: 'frame', run(w) { herdStats.fell += w.read('fell').length; } });
+
 // ---------- save and load (slice 38): your digs and builds, where you were, your settings ----------
 // Saved under a versioned schema in two generations, so a failed or interrupted save never loses
 // the last good one. The tour's own digs are not saved; what you dig and build in control is,
@@ -131,14 +228,19 @@ let col = new K.VoxelCollision(F, O.vox.edits);
 // every phase (to their own keys), and load each save back to check it.
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 const SAVE_SCHEMA = {
-  id: 'voxel-world', version: 1,
-  defaults: () => ({ edits: [], at: null, lookSpeed: 1 }),
+  // Version 2 added the herd (slice 38 entities); version 1 saves load with a fresh herd.
+  id: 'voxel-world', version: 2,
+  defaults: () => ({ edits: [], at: null, lookSpeed: 1, herd: null }),
+  migrate: { 1: (d) => ({ ...d, herd: null }) },
   validate: (d) => {
     if (!d || !Array.isArray(d.edits)) return 'edits are missing';
     if (d.edits.length > 20000) return `${d.edits.length} edits is more than the 20,000 a save holds`;
     if (!d.edits.every((e) => e && finite(e.x) && finite(e.y) && finite(e.z) && finite(e.r) && e.r > 0 && e.r < 50 && (e.op === 'add' || e.op === 'remove'))) return 'an edit is malformed';
     if (d.at !== null && !(d.at && finite(d.at.x) && finite(d.at.z) && finite(d.at.yaw) && finite(d.at.alt))) return 'the saved position is malformed';
     if (!(d.lookSpeed >= 0.4 && d.lookSpeed <= 2)) return 'look speed is out of range';
+    // Each animal is checked again by the entity world when it loads; bad ones are refused there.
+    if (d.herd !== null && !(d.herd && d.herd.format === 'origin-entities' && Array.isArray(d.herd.entities))) return 'the herd is malformed';
+    if (d.herd && d.herd.entities.length > 1000) return 'the herd is too large';
     return null;
   },
 };
@@ -150,8 +252,8 @@ if (BENCH && SAVE_BACKEND) for (const k of Object.keys(localStorage)) if (k.star
 const playerEdits = [];
 const editOf = (e) => ({ x: +e.x.toFixed(3), y: +e.y.toFixed(3), z: +e.z.toFixed(3), r: e.r, op: e.op });
 const SAVE = SAVE_BACKEND ? new K.SaveService(new K.SaveStore(SAVE_SCHEMA, SAVE_BACKEND, { prefix: SAVE_PREFIX }), () => BENCH
-  ? { edits: O.vox.edits.map(editOf), at: null, lookSpeed: 1 }
-  : { edits: playerEdits, at: whereYouAre(), lookSpeed: drive.lookSpeed }, { intervalMs: 20000 }) : null;
+  ? { edits: O.vox.edits.map(editOf), at: null, lookSpeed: 1, herd: ENT.snapshot() }
+  : { edits: playerEdits, at: whereYouAre(), lookSpeed: drive.lookSpeed, herd: ENT.snapshot() }, { intervalMs: 20000 }) : null;
 // Where you were the last time you had control (the tour's position is not yours to keep).
 let lastAt = null;
 function whereYouAre() {
@@ -159,11 +261,15 @@ function whereYouAre() {
   return lastAt;
 }
 let saveNote = SAVE ? '' : 'Saving is not available in this browser (storage is off), so nothing is kept between visits.';
-let resumeAt = null, loadWarn = false;
+let resumeAt = null, loadWarn = false, herdNote = '';
 if (SAVE && !BENCH) {
   await SAVE.initialize();
   const l = SAVE.last;
   for (const e of l.data.edits) { O.vox.edit(e); L.vox.edit(e); playerEdits.push(e); }
+  if (l.data.herd) {
+    const r = ENT.restore(l.data.herd);
+    if (!r.ok) herdNote = `Herd: ${r.reason} ${r.refused.slice(0, 3).map((x) => x.reason).join('; ')}`;
+  }
   if (l.data.edits.length) col = new K.VoxelCollision(F, O.vox.edits);
   resumeAt = l.data.at; lastAt = l.data.at;
   const n = l.data.edits.length;
@@ -171,7 +277,10 @@ if (SAVE && !BENCH) {
     : l.source === 'save' ? `Your world was loaded: ${n} dig${n === 1 ? '' : 's'} and builds.${l.migrated ? ` ${l.reason}` : ''}`
     : l.reason;
   loadWarn = l.source !== 'save' && !(l.source === 'defaults' && l.ok);
+  if (herdNote) { saveNote += ` ${herdNote}`; loadWarn = true; }
 }
+// A saved herd carries on where it was; otherwise a new one starts at the tour's start.
+if (ENT.size === 0) herdAround(START.x, START.z, HERD);
 
 // ---------- camera, layout, probe ----------
 const camera = new T3.PerspectiveCamera(62, 1, 0.3, 5200);
@@ -687,7 +796,7 @@ function trackEdits() {
   if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
   if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
+const rec = { entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -735,6 +844,10 @@ function loop(now) {
   else if (drive.on) { clock += dt * 1000; turn = driveStep(dt, inp); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: 'grass' }, dt); }
   else if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: PHASES[tour.i].dig ? 'dirt' : 'grass' }, dt); }
   lastTurn = turn;
+  // Entities: logic on its fixed step after the camera moved; drawing once a frame.
+  const e0 = performance.now();
+  if (!tour.paused && !(drive.on && menuHas)) ENT.step(dt); else ENT.step(0);
+  if (BENCH) rec.entMs.push(+(performance.now() - e0).toFixed(4));
   const u1 = performance.now();
   UI.update();
   if (BENCH) { const ms = +(uiHandleMs + performance.now() - u1).toFixed(4); rec.uiMs.push(ms); if (UI.isOpen) rec.uiMenuMs.push(ms); }
@@ -827,6 +940,14 @@ async function finish() {
     input: { ...INPUT.map.stats, health: INPUT.getHealth() },
     ui: { ...UI.stats, open: UI.isOpen, screen: UI.top?.id ?? null, focused: UI.focused, hasView: UI.hasView },
     save: SAVE ? { ...SAVE.store.stats, health: SAVE.getHealth() } : null,
+    entities: (() => {
+      // Round trip: the herd as saved, loaded into a fresh world with the same components.
+      const snap = JSON.stringify(ENT.snapshot());
+      const w2 = new K.EntityWorld({ seed: 1 });
+      for (const n of ['pos', 'mind', 'kind']) w2.component(n, { create: () => null, validate: ENT_VALIDATORS[n] });
+      const r = w2.restore(JSON.parse(snap));
+      return { count: ENT.size, tick: ENT.tick, droppedTime: +ENT.droppedTime.toFixed(3), systems: ENT.systemStats.map((s) => ({ name: s.name, runs: s.runs, maxMs: +s.maxMs.toFixed(3), meanMs: +(s.totalMs / Math.max(1, s.runs)).toFixed(4), failures: s.failures, thinned: s.thinned, stopped: s.stopped })), herd: { ...herdStats }, snapshotBytes: snap.length, roundTrip: { loaded: r.loaded, refused: r.refused.length, same: JSON.stringify(w2.snapshot()) === snap } };
+    })(),
     phases: PHASES.map((p) => p.name), net: { mode: netMode, laps: MP.laps, log: MP.log.map((l) => ({ t: Math.round(l.t), s: l.s })) },
   };
 }
@@ -882,7 +1003,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';

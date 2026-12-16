@@ -127,6 +127,8 @@ export function summarizeVisit(raw: any) {
       const s: any[] = rec.saves ?? [];
       return { saves: s.length, failed: s.filter((x) => !x.ok).length, roundTripsMatching: s.filter((x) => x.same).length, saveMs: describe(s.map((x) => x.ms)), loadMs: describe(s.map((x) => x.loadMs)), maxBytes: Math.max(0, ...s.map((x) => x.bytes)), maxEdits: Math.max(0, ...s.map((x) => x.edits)), health: raw.save.health };
     })() : null,
+    // Slice 38 entities: a herd of 120 on the voxel ground, logic at 30 Hz.
+    entities: raw.entities ? { frameMs: describe(rec.entMs ?? []), ...raw.entities } : null,
     slice38: raw.input ? {
       sampleMs: describe(rec.inputMs ?? []),
       events: raw.input.events,
@@ -305,6 +307,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`  ground min typical ${s.groundCoverage.typical.min} origin ${s.groundCoverage.origin.min}; near missing max typical ${s.nearChunksMissing.typical.max} origin ${s.nearChunksMissing.origin.max}`);
     console.log(`  streaming P95/max typical ${s.mainThreadStreamingMs.typical.p95}/${s.mainThreadStreamingMs.typical.max} origin ${s.mainThreadStreamingMs.origin.p95}/${s.mainThreadStreamingMs.origin.max}`);
     if (s.slice38) console.log(`  input sample P95/max ${s.slice38.sampleMs.p95}/${s.slice38.sampleMs.max} ms over ${s.slice38.events} events, latency max ${s.slice38.latencyMsMax} ms, ${s.slice38.health.status}`);
+    if (s.entities) console.log(`  entities ${s.entities.count} at tick ${s.entities.tick}: frame mean/P95/max ${s.entities.frameMs.mean}/${s.entities.frameMs.p95}/${s.entities.frameMs.max} ms, fell ${s.entities.herd.fell}, relocated ${s.entities.herd.relocated}, failures ${s.entities.systems.reduce((n: number, x: any) => n + x.failures, 0)}, round trip ${s.entities.roundTrip.same ? "identical" : "DIFFERENT"} (${s.entities.snapshotBytes} bytes)`);
     if (s.save) console.log(`  save ${s.save.saves} saves (${s.save.failed} failed, ${s.save.roundTripsMatching} round-trips match), save P95/max ${s.save.saveMs.p95}/${s.save.saveMs.max} ms, load max ${s.save.loadMs.max} ms, up to ${s.save.maxEdits} edits in ${s.save.maxBytes} bytes`);
     if (s.slice38?.ui) console.log(`  ui mean/P95/max ${s.slice38.ui.frameMs.mean}/${s.slice38.ui.frameMs.p95}/${s.slice38.ui.frameMs.max} ms, ${s.slice38.ui.renders} renders (max ${s.slice38.ui.maxRenderMs} ms), ${s.slice38.ui.steps} steps, ${s.slice38.ui.errors} errors`);
     console.log(`  start ${s.slice41.start.source} L${s.slice41.start.level}, calibrated L${s.slice41.calibration.level}, settled L${s.slice41.settledLevel}, changes ${s.slice42.changes} ${JSON.stringify(s.slice42.maskedBy)}`);
