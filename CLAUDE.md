@@ -73,9 +73,10 @@ by side with the baseline. Then:
 - `npm run build:browser`: writes `dist/origin-engine.browser.js`, `dist/showcase.html` and `dist/voxel.html`.
 - `npm run bench:browser -- --label name [--exec workers|main] [--ctl adaptive|rule|static] [--throttle [mid]] [--budget tight|medium|loose]`:
   runs the showcase in Chromium and writes `benchmarks/browser/<name>.json`.
-- `npm run bench:voxel -- --label name [--exec workers|main] [--warm] [--visits n]`: runs the
+- `npm run bench:voxel -- --label name [--exec workers|main] [--warm] [--net bad] [--visits n]`: runs the
   voxel showcase over n visits (default 2) in one browser profile and writes
-  `benchmarks/browser/<name>.json` (slice 36 and 41–44 measurements).
+  `benchmarks/browser/<name>.json` (slice 36, 41–44 and, from the Together phase, slice 20
+  measurements; `--net bad` starts that phase on a 120±80 ms link with 8% loss).
 - `npm run server -- [--port 8787] [--data dir] [--load-test]`: runs a realm server (slice 20);
   metrics at `/metrics`.
 - `npm run bench:load -- [--only raid,world-boss,capital-city,realm-1000] [--hold s]`: k6 load

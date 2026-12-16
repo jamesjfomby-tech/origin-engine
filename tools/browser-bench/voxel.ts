@@ -17,7 +17,7 @@ import { perceptualScore } from "../../packages/experience/src/perceptual.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const require = createRequire(import.meta.url);
-const PHASES = ["Walk", "Dig", "Gallop", "Teleport", "Combat", "Fly", "Land", "Menu"];
+const PHASES_V1 = ["Walk", "Dig", "Gallop", "Teleport", "Combat", "Fly", "Land", "Menu"];
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 export interface VoxelBenchOptions {
@@ -25,6 +25,8 @@ export interface VoxelBenchOptions {
   exec: "workers" | "main";
   backend: string;
   warm: boolean;
+  /** The link the Together phase starts on (slice 20). */
+  net: "good" | "bad";
   visits: number;
   viewport: [number, number];
   timeoutMs: number;
@@ -40,6 +42,7 @@ export function parseVoxelArgs(argv: string[]): VoxelBenchOptions {
   return {
     exec,
     warm,
+    net: get("net", "good") === "bad" ? "bad" : "good",
     backend: get("backend", "webgl2"),
     visits: Math.max(1, Number(get("visits", "2"))),
     label: get("label", `voxel-${exec}${warm ? "-warm" : ""}`),
@@ -51,6 +54,7 @@ export function parseVoxelArgs(argv: string[]): VoxelBenchOptions {
 /** Summary of one visit's raw record. Every level in the output is 1-based (L1 is the richest). */
 export function summarizeVisit(raw: any) {
   const rec = raw.rec;
+  const PHASES: string[] = raw.phases ?? PHASES_V1;
   const frames: number[] = rec.frameMs;
   const sorted = [...frames].sort((a, b) => a - b);
   const over = (a: number[], v: number) => a.filter((x) => x > v).length;
@@ -135,8 +139,29 @@ export function summarizeVisit(raw: any) {
       warmFrames: rec.warmMs.filter((v: number) => v > 0).length,
       events: (raw.events as any[]).filter((e) => e.kind !== "remember"),
     },
+    slice20: raw.net ? summarizeNet(raw, PHASES) : null,
     pool: raw.pool,
     streamingSpikesOver4ms: rec.spikes,
+  };
+}
+
+/** Slice 20 in the showcase: the Together phase, per visit to it, and its frame cost next to Land. */
+function summarizeNet(raw: any, phases: string[]) {
+  const rec = raw.rec;
+  const together = phases.indexOf("Together"), land = phases.indexOf("Land");
+  const framesIn = (i: number) => rec.frameMs.filter((_: number, f: number) => rec.phase[f] === i);
+  const covIn = (pairs: [number, number][], i: number) => {
+    const v = pairs.filter(([f]) => rec.phase[f] === i).map((p) => p[1]);
+    return v.length ? Math.min(...v) : null;
+  };
+  return {
+    startLink: raw.net.mode,
+    visits: raw.net.laps,
+    frameMs: { together: describe(framesIn(together)), land: describe(framesIn(land)) },
+    groundCoverageMin: { together: { typical: covIn(rec.groundL, together), origin: covIn(rec.groundR, together) } },
+    /** Camera eye height above the unedited surface: below 0 the camera stands in a dug pit. */
+    eyeAboveUneditedSurfaceM: rec.eyeAboveSurface?.length ? { min: Math.min(...rec.eyeAboveSurface.map((p: number[]) => p[1])), probes: rec.eyeAboveSurface.length } : null,
+    decisions: raw.net.log,
   };
 }
 
@@ -183,6 +208,7 @@ export async function runVoxel(o: VoxelBenchOptions) {
       });
       const q = new URLSearchParams({ bench: "1", memory: "1", exec: o.exec, backend: o.backend });
       if (o.warm) q.set("warm", "1");
+      if (o.net === "bad") q.set("net", "bad");
       await page.goto(`${url}/dist/voxel.html?${q}`);
       try {
         await page.waitForFunction(() => (window as any).__originBench, null, { timeout: o.timeoutMs, polling: 1000 });
@@ -205,7 +231,7 @@ export async function runVoxel(o: VoxelBenchOptions) {
     label: o.label,
     date: new Date().toISOString(),
     engine: first.version,
-    params: { backend: first.backend, backendReason: first.backendReason, exec: first.exec, warm: o.warm, visits: o.visits, viewport: first.viewport },
+    params: { backend: first.backend, backendReason: first.backendReason, exec: first.exec, warm: o.warm, net: o.net, visits: o.visits, viewport: first.viewport },
     env: {
       browser: `Chromium (Playwright), headless`,
       gpu: first.renderer,
@@ -233,6 +259,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`  ground min typical ${s.groundCoverage.typical.min} origin ${s.groundCoverage.origin.min}; near missing max typical ${s.nearChunksMissing.typical.max} origin ${s.nearChunksMissing.origin.max}`);
     console.log(`  streaming P95/max typical ${s.mainThreadStreamingMs.typical.p95}/${s.mainThreadStreamingMs.typical.max} origin ${s.mainThreadStreamingMs.origin.p95}/${s.mainThreadStreamingMs.origin.max}`);
     console.log(`  start ${s.slice41.start.source} L${s.slice41.start.level}, calibrated L${s.slice41.calibration.level}, settled L${s.slice41.settledLevel}, changes ${s.slice42.changes} ${JSON.stringify(s.slice42.maskedBy)}`);
+  }
+  for (const [i, s] of r.visits.entries()) {
+    const n = s.slice20?.visits?.at(-1);
+    if (n) console.log(`visit ${i + 1} Together: sent ${n.visible.min}-${n.visible.max} of ${n.others}, RTT P95 ${n.rttMs.p95} ms, corrections ${n.corrections}, edits ${n.edits.committed} committed / ${n.edits.rendered} drawn, refused ${JSON.stringify(n.edits.rejected)}, reconnect ${JSON.stringify(n.reconnect)}, frame P95 ${s.slice20!.frameMs.together.p95} (Land ${s.slice20!.frameMs.land.p95})`);
   }
   if (r.secondVisit) console.log(`second visit: ${r.secondVisit.passed}/${r.secondVisit.of} zones arrive at or under visit 1's settled P99`);
   console.log(`wrote benchmarks/browser/${r.label}.json; console errors: ${r.consoleErrors.length}`);

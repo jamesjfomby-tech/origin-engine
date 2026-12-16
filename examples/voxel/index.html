@@ -43,6 +43,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 .s{display:flex;justify-content:space-between;gap:8px;font-size:12.5px;padding:3px 0;border-top:1px solid var(--line)}
 .chip{font-size:11px;padding:1px 7px;border-radius:9px;background:#2b2440;color:var(--dim);white-space:nowrap}
 .chip.win{background:#0f4a40;color:var(--o)}
+#brain .chip{white-space:normal;text-align:right}
 #why{font-size:11.5px;color:var(--dim);margin-top:4px;max-height:76px;overflow:auto}
 #why div{border-top:1px solid var(--line);padding:2px 0}
 @media (max-width:760px),(orientation:portrait){.m b{font-size:16px}.tag .sub{display:none}}
@@ -106,6 +107,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
     <div class="row">
       <button class="btn" id="dig" type="button">Dig here</button>
       <button class="btn" id="warm" type="button">Simulate warm device</button>
+      <button class="btn" id="netBtn" type="button">Bad network</button>
       <button class="btn" id="pause" type="button">Pause</button>
       <span class="lbl">Generation</span>
       <div class="seg" id="execSeg"><button type="button" data-e="workers">Workers</button><button type="button" data-e="main">Main thread</button></div>
@@ -121,6 +123,10 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
     <div class="s"><span>Detail level</span><span id="lvl" class="chip win"></span></div>
     <div class="s"><span>Moment · target</span><span id="mom" class="chip"></span></div>
     <div class="s"><span>Zone memory</span><span id="zon" class="chip"></span></div>
+    <div class="s"><span>Realm link</span><span id="nlink" class="chip">joins in the Together phase</span></div>
+    <div class="s"><span>Players sent to you</span><span id="nply" class="chip win">–</span></div>
+    <div class="s"><span>World edits</span><span id="nedit" class="chip">–</span></div>
+    <div class="s"><span>Server fixes</span><span id="nfix" class="chip">–</span></div>
     <div id="why"></div>
   </div>
 </div>
@@ -131,6 +137,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
   <ul>
     <li><b>Ground drawn</b> is measured from rendered pixels: any ray that must hit land but finds sky is a hole.</li>
     <li>While this screen is up, the engine measures your device and picks a starting level. It warms up shaders and builds the start area here, never during play.</li>
+    <li>In <b>Together</b>, 24 other players share the world through an authoritative realm running in this page. The server owns movement and digging; you see only the players it sends you (nearer ones more often), and every edit it refuses is rolled back and shown.</li>
     <li>During play it adapts to the moment, changes detail only while the camera turns or the scene cuts, and remembers each zone on this device. Nothing is sent anywhere.</li>
   </ul>
   <button class="go" id="start" type="button" disabled>Calibrating…</button>

@@ -11,6 +11,9 @@
 //   bench=1                 benchmark mode: steps the tour at a fixed 1/60 s per frame, records
 //                           every frame, publishes window.__originBench after one lap.
 //   memory=1                in bench mode, load and save memory (for the second-visit test)
+//   net=bad                 start the Together phase on a bad link (120±80 ms, 8% loss)
+//   realm=ws://host:port    join a real realm server instead of the in-page one
+//                           (start it with npm run server -- --load-test so spawn hints apply)
 (async () => {
 const $ = (id) => document.getElementById(id);
 const K = window.OriginEngineKit;
@@ -123,7 +126,7 @@ let col = new K.VoxelCollision(F, O.vox.edits);
 
 // ---------- camera, layout, probe ----------
 const camera = new T3.PerspectiveCamera(62, 1, 0.3, 5200);
-const probe = new K.CoverageProbe(B, { width: 96, maxDistance: 1500, expectAsync: (cam, w, r, md) => POOL.expectMask(SPEC, cam, w, r, md) });
+const probe = new K.CoverageProbe(B, { width: 96, maxDistance: 1500, expectAsync: (cam, w, r, md) => POOL.expectMask(SPEC, cam, w, r, md, O.vox.edits) });
 let W = 0, Hh = 0, split = 'x';
 function layout() {
   W = innerWidth; Hh = innerHeight; B.setSize(W, Hh); split = W >= Hh * 1.05 ? 'x' : 'y';
@@ -239,6 +242,7 @@ const PHASES = [
   { name: 'Combat', dur: 10, speed: 2, alt: 1.8, combat: true },
   { name: 'Fly', dur: 14, speed: 70, alt: 140 },
   { name: 'Land', dur: 6, speed: 0, alt: 1.8 },
+  { name: 'Together', dur: 14, speed: 0, alt: 1.8, together: true },
   { name: 'Menu', dur: 4, speed: 0, alt: 1.8, menu: true },
 ];
 const tour = { i: 0, t: 0, x: START.x, z: START.z, yaw: 0, look: 0, alt: 1.8, speed: 0, dist: 0, paused: false, laps: 0, digs: 0 };
@@ -257,6 +261,12 @@ let tp = null; const teleports = [];
 function forward() { return [-Math.sin(tour.yaw), -Math.cos(tour.yaw)]; }
 function dig(op) {
   const [fx, fz] = forward();
+  if (MP.on && MP.me?.state) {
+    // In the realm a dig is a request: predicted at once, rendered when the server commits it.
+    const p = MP.me.state;
+    MP.me.edit(op, p.x + fx * 3, op === 'add' ? p.y + 0.8 : p.y - 0.3, p.z + fz * 3, op === 'add' ? 1 : 1.5);
+    return;
+  }
   const d = op === 'add' ? 10 : 7;
   const x = tour.x + fx * d, z = tour.z + fz * d;
   const g = col.groundY(x, z) ?? F.height(x, z);
@@ -271,6 +281,7 @@ function startPhase() {
   stamp(p.name, '#fff');
   $('menu').style.display = p.menu ? 'flex' : 'none';
   tour.digs = 0;
+  if (p.together) mpStart(); else if (MP.on) mpStop();
   if (p.combat) {
     G.moments.declare('combat', clock, p.dur * 1000);
     const [fx, fz] = forward();
@@ -286,6 +297,176 @@ function startPhase() {
 }
 let stampT = 0;
 function stamp(text, color) { const s = $('stamp'); s.textContent = text; s.style.color = color; s.style.opacity = 1; clearTimeout(stampT); stampT = setTimeout(() => (s.style.opacity = 0), 1800); }
+
+// ---------- slice 20: other players, through an authoritative realm ----------
+// The realm runs in the page (the same RealmHost, Realm and protocol the Node server runs,
+// over a simulated link), or on a real server with ?realm=ws://... Every player, the one
+// the camera rides with included, is a RealmClient: it sends intent, predicts, and is
+// corrected by the server. Avatars are drawn from what the server sent this client (its
+// interest set), and only committed edits change the rendered world.
+const REALM_URL = Q.get('realm');
+const LINKS = { good: { latencyMs: 30, jitterMs: 10, loss: 0 }, bad: { latencyMs: 120, jitterMs: 80, loss: 0.08 } };
+let netMode = Q.get('net') === 'bad' ? 'bad' : 'good';
+const REALM = REALM_URL ? null : new K.LocalRealm({ spec: SPEC, spawn: [START.x, START.z], protectRadius: 4, allowSpawnHint: true }, 7);
+if (REALM) { REALM.link = { ...LINKS[netMode] }; REALM.start(); }
+function linkLabel() { if (!REALM) return `server ${REALM_URL}`; const l = REALM.link; return `in-page realm · ${l.latencyMs}±${l.jitterMs} ms · ${Math.round(l.loss * 100)}% loss`; }
+$('netBtn').onclick = () => {
+  netMode = netMode === 'good' ? 'bad' : 'good';
+  if (REALM) REALM.link = { ...LINKS[netMode] };
+  $('netBtn').classList.toggle('on', netMode === 'bad');
+  mpLog(netMode === 'bad' ? 'Link degraded: 120±80 ms, 8% loss. Prediction keeps your own movement immediate.' : 'Link restored: 30±10 ms.');
+};
+$('netBtn').classList.toggle('on', netMode === 'bad');
+const sock = (url) => (REALM ? REALM.socket(url) : new WebSocket(url));
+let seedN = 20;
+const rnd = () => ((seedN = (seedN * 1664525 + 1013904223) >>> 0) / 4294967296);
+// Who is where: 16 near the camera, 4 at 40-55 m, 2 at 80 m (still in interest, 96 m), 2 at 130 m (outside it).
+const RINGS = [...Array(16).fill([3, 11]), ...Array(4).fill([40, 55]), ...Array(2).fill([78, 84]), ...Array(2).fill([125, 135])];
+const MP = { on: false, me: null, sock: null, bots: [], seen: new Set(), log: [], rejected: {}, offlineAt: null, ids: [], reconnect: null, frames: [], netMs: [], joinedAt: null, colDirty: false, scripted: 0, lap: 0, laps: [], summary: null, refusals: [] };
+function mpLog(s) { MP.log.push({ t: clock, s }); if (MP.log.length > 60) MP.log.shift(); }
+function mpClient(name, spawn, mine) {
+  const c = new K.RealmClient({ url: REALM_URL || 'local', name, spawn, reconnect: true, socket: mine ? (u) => (MP.sock = sock(u)) : sock });
+  c.events.rejected = (e, reason) => {
+    MP.rejected[reason] = (MP.rejected[reason] ?? 0) + 1;
+    const st = c.state;
+    if (MP.refusals.length < 24) MP.refusals.push({ who: name, reason, op: e.op, fromEyeM: st ? +Math.hypot(e.x - st.x, e.y - st.y - 1.6, e.z - st.z).toFixed(2) : null, pending: c.pendingInputs });
+    if (mine) { mpLog(`Your ${e.op === 'add' ? 'build' : 'dig'} was refused by the server (${reason}) and rolled back.`); stamp(`Refused: ${reason}`, '#ff9b7b'); }
+  };
+  c.connect();
+  return c;
+}
+function mpStart() {
+  if (MP.on) return;
+  MP.on = true; MP.lap++; MP.scripted = 0; MP.frames = []; MP.offlineAt = null; MP.reconnect = null;
+  const [fx, fz] = forward();
+  const me = MP.me = mpClient('you', [tour.x, tour.z], true);
+  me.events.welcome = (w) => {
+    MP.ids.push(w.id);
+    if (MP.reconnect && MP.reconnect.sameId === null) MP.reconnect.sameId = MP.ids.at(-1) === MP.ids.at(-2) && w.resumed;
+    if (MP.joinedAt === null) MP.joinedAt = clock;
+    mpLog(w.resumed ? `Back as player ${w.id}: the server kept you for 30 s and resumed you.` : `Joined the realm as player ${w.id}.`);
+  };
+  me.events.status = (st) => {
+    if (st === 'offline' && MP.offlineAt === null) MP.offlineAt = performance.now();
+    if (st === 'online' && MP.offlineAt !== null) {
+      // 'online' comes just before the welcome that says who we are again.
+      MP.reconnect = { offlineMs: Math.round(performance.now() - MP.offlineAt), sameId: null };
+      MP.offlineAt = null;
+    }
+  };
+  me.events.correction = (err) => { if (err > 0.05) mpLog(`Server corrected your position by ${(err * 100).toFixed(0)} cm (smoothed over 100 ms).`); };
+  me.events.edits = (added) => {
+    for (const e of added) {
+      if (MP.seen.has(e.seq)) continue;
+      MP.seen.add(e.seq);
+      const v = { op: e.op, x: e.x, y: e.y, z: e.z, r: e.r };
+      O.vox.edit(v); L.vox.edit(v); MP.colDirty = true;
+      if (e.author === me.id) mpLog(`Your ${e.op === 'add' ? 'build' : 'dig'} was committed as edit #${e.seq}.`);
+    }
+  };
+  MP.bots = RINGS.map(([r0, r1], i) => {
+    const a = (i / RINGS.length) * Math.PI * 2 * 5, r = r0 + rnd() * (r1 - r0);
+    const x = tour.x + fx * 9 + Math.cos(a) * r, z = tour.z + fz * 9 + Math.sin(a) * r;
+    return { c: mpClient('bot' + i, [x, z], false), a, r, spin: ((rnd() < 0.5 ? -1 : 1) * (0.8 + rnd() * 1.2)) / r, next: 1 + rnd() * 3, acts: 0, near: r < 20 };
+  });
+  mpLog(`${MP.bots.length} other players join: 16 close by, 4 at 40-55 m, 2 at 80 m and 2 at 130 m (outside the 96 m interest radius).`);
+}
+function mpStop() {
+  MP.on = false;
+  MP.me?.close(); for (const b of MP.bots) b.c.close();
+  MP.summary = mpSummary();
+  MP.laps.push(MP.summary); MP.summary = null;
+  MP.me = null; MP.bots = [];
+  for (const a of AV) a.count = 0;
+}
+const at = (c) => (c.state ? { x: c.state.x, y: c.state.y, z: c.state.z } : null);
+// One Together frame: script the camera's player, drive the others, apply committed edits.
+function mpStep(dt) {
+  const t0 = performance.now();
+  const me = MP.me, ms = dt * 1000, t = tour.t;
+  const [fx, fz] = forward();
+  const rx = -fz, rz = fx;
+  me.update(ms, { mx: fx * 0.6, mz: fz * 0.6, yaw: tour.yaw });
+  const p = at(me);
+  // The script: a dig, a build onto another player (the server refuses it), a cut link with a dig while offline.
+  if (p && MP.scripted === 0 && t >= 1.5) { MP.scripted++; me.edit('remove', p.x + fx * 3, p.y - 0.3, p.z + fz * 3, 1.6); mpLog('You dig: shown at once by prediction, rendered when the server commits it.'); }
+  const friend = at(MP.bots[0].c);
+  if (p && friend && MP.scripted === 1 && t >= 4.5) { MP.scripted++; me.edit('add', friend.x, friend.y + 0.9, friend.z, 1); mpLog('You try to build a block on another player.'); }
+  if (p && MP.scripted === 2 && t >= 7) {
+    MP.scripted++;
+    if (REALM) REALM.cut(MP.sock); else MP.sock?.close();
+    stamp('Link cut', '#ffb86b'); mpLog('Link cut. Your dig while offline is kept and sent again on reconnect.');
+  }
+  if (p && MP.scripted === 3 && t >= 7.2) { MP.scripted++; me.edit('remove', p.x + fx * 3 + rx * 2, p.y - 0.3, p.z + fz * 3 + rz * 2, 1.4); }
+  // The others: each keeps a place around the walking camera, digs now and then and builds with its ore.
+  for (const [i, b] of MP.bots.entries()) {
+    const q = at(b.c);
+    if (!q || !p) { b.c.update(ms, { mx: 0, mz: 0 }); continue; }
+    b.a += b.spin * dt;
+    const tx = i === 0 ? p.x + rx * 2.2 + fx * 1.5 : p.x + fx * 9 + Math.cos(b.a) * b.r;
+    const tz = i === 0 ? p.z + rz * 2.2 + fz * 1.5 : p.z + fz * 9 + Math.sin(b.a) * b.r;
+    const dx = tx - q.x, dz = tz - q.z, d = Math.hypot(dx, dz) || 1, k = Math.min(1, d / 3);
+    const hx = dx / d, hz = dz / d;
+    b.c.update(ms, { mx: hx * k, mz: hz * k, jump: rnd() < 0.004, yaw: Math.atan2(-hx, -hz) });
+    if (i > 0 && b.near && t >= b.next) {
+      b.next = t + 2.5 + rnd() * 3; b.acts++;
+      if (b.acts % 3 === 0 && b.c.progress.ore >= 1) b.c.edit('add', q.x + hx * 2.6, q.y + 0.8, q.z + hz * 2.6, 0.9);
+      else b.c.edit('remove', q.x + hx * 2.2, q.y - 0.4, q.z + hz * 2.2, 1.1 + rnd() * 0.6);
+    }
+  }
+  if (MP.colDirty) { col = new K.VoxelCollision(F, O.vox.edits); MP.colDirty = false; }
+  MP.netMs.push(performance.now() - t0);
+  return p;
+}
+// Measured update rate per remote player, from the ticks of the snapshots that carried it.
+function tierOf(id) {
+  const s = MP.me.remotes.get(id)?.samples;
+  if (!s || s.length < 3) return 0;
+  const gaps = []; for (let i = 1; i < s.length; i++) gaps.push(s[i].t - s[i - 1].t);
+  gaps.sort((a, b) => a - b);
+  return gaps[gaps.length >> 1];
+}
+// Avatars: one instanced mesh per half, coloured by measured update rate.
+const AV = [O, L].map((side) => {
+  const g = new T3.CapsuleGeometry(0.32, 1.1, 4, 10); g.translate(0, 0.87, 0);
+  const m = new T3.InstancedMesh(g, new T3.MeshLambertMaterial({ color: 0xffffff }), 64);
+  m.count = 0; m.frustumCulled = false;
+  side.world.scene.add(m);
+  return m;
+});
+const TIER_COLOR = { 1: new T3.Color('#5ff0d0'), 2: new T3.Color('#ffb86b'), 4: new T3.Color('#b48cff'), 0: new T3.Color('#dddddd') };
+const M4 = new T3.Matrix4(), Qt = new T3.Quaternion(), V1 = new T3.Vector3(1, 1, 1), UP = new T3.Vector3(0, 1, 0), PV = new T3.Vector3();
+function mpDraw() {
+  const list = MP.me.players();
+  const tiers = { 1: 0, 2: 0, 4: 0, 0: 0 };
+  for (const a of AV) a.count = Math.min(64, list.length);
+  list.slice(0, 64).forEach((pl, i) => {
+    const tier = tierOf(pl.id); tiers[tier in tiers ? tier : 0]++;
+    Qt.setFromAxisAngle(UP, pl.yaw); M4.compose(PV.set(pl.x, pl.y, pl.z), Qt, V1);
+    for (const a of AV) { a.setMatrixAt(i, M4); a.setColorAt(i, TIER_COLOR[tier] ?? TIER_COLOR[0]); }
+  });
+  for (const a of AV) { a.instanceMatrix.needsUpdate = true; if (a.instanceColor) a.instanceColor.needsUpdate = true; }
+  return { visible: list.length, tiers };
+}
+function mpSummary() {
+  const me = MP.me; if (!me) return null;
+  const s = (a) => [...a].sort((x, y) => x - y), q = (a, k) => (a.length ? a[Math.min(a.length - 1, Math.floor(k * (a.length - 1)))] : null);
+  const rtt = s(me.stats.rtt), net = s(MP.netMs.splice(0)), vis = MP.frames.map((f) => f.visible);
+  const committed = MP.bots.reduce((n, b) => n + b.c.stats.editsCommitted, me.stats.editsCommitted);
+  const tick = REALM ? s(REALM.realm.stats.tickMs.slice(-400)) : [];
+  return {
+    lap: MP.lap, link: linkLabel(), others: MP.bots.length, outsideInterest: RINGS.filter(([r0]) => r0 > 96).length,
+    visible: { min: vis.some((v) => v > 0) ? Math.min(...vis.slice(vis.findIndex((v) => v > 0))) : null, max: vis.length ? Math.max(...vis) : null, last: MP.frames.at(-1) ?? null },
+    rttMs: { p50: q(rtt, 0.5), p95: q(rtt, 0.95), samples: rtt.length },
+    corrections: me.stats.corrections, maxCorrectionM: +me.stats.maxCorrection.toFixed(3),
+    edits: { committed, rendered: MP.seen.size, rejected: { ...MP.rejected } },
+    pendingInputs: me.pendingInputs, refusals: MP.refusals.splice(0),
+    reconnect: MP.reconnect, playerIds: [...MP.ids], ore: me.progress.ore,
+    clientWorkMs: { p50: q(net, 0.5), p95: q(net, 0.95), max: net.at(-1) ?? null },
+    realmTickMs: tick.length ? { p50: +q(tick, 0.5).toFixed(3), p95: +q(tick, 0.95).toFixed(3), max: +tick.at(-1).toFixed(3) } : null,
+    link0: REALM ? { ...REALM.counters, tickMs: +REALM.counters.tickMs.toFixed(1) } : null,
+  };
+}
 
 let cut = false;
 function step(dt) {
@@ -317,14 +498,16 @@ function step(dt) {
   const prevYaw = tour.yaw + tour.look;
   tour.yaw = 0.35 * Math.sin(tour.dist * 0.0012) + 0.2 * Math.sin(tour.dist * 0.004);
   // Combat: the camera swings between targets (fast turns); digging: a slow look around.
-  tour.look = P.combat ? 1.1 * Math.sin(tour.t * 2.2) : P.dig ? 0.5 * Math.sin(tour.t * 0.6) : tour.look * (1 - Math.min(1, dt * 2));
+  tour.look = P.combat ? 1.1 * Math.sin(tour.t * 2.2) : P.together ? 0.45 * Math.sin(tour.t * 0.5) : P.dig ? 0.5 * Math.sin(tour.t * 0.6) : tour.look * (1 - Math.min(1, dt * 2));
   const yaw = tour.yaw + tour.look;
   const fx = -Math.sin(tour.yaw), fz = -Math.cos(tour.yaw);
   tour.x += fx * tour.speed * dt; tour.z += fz * tour.speed * dt; tour.dist += tour.speed * dt;
-  const ground = tour.alt > 10 ? Math.max(F.height(tour.x, tour.z), F.height(tour.x + fx * 30, tour.z + fz * 30)) : (col.groundY(tour.x, tour.z) ?? F.height(tour.x, tour.z));
+  const mine = P.together && MP.on ? mpStep(dt) : null;
+  if (mine) { tour.x = mine.x + MP.me.smoothing.x; tour.z = mine.z + MP.me.smoothing.z; }
+  const ground = mine ? mine.y + MP.me.smoothing.y : tour.alt > 10 ? Math.max(F.height(tour.x, tour.z), F.height(tour.x + fx * 30, tour.z + fz * 30)) : (col.groundY(tour.x, tour.z) ?? F.height(tour.x, tour.z));
   camera.position.set(tour.x, ground + tour.alt, tour.z);
   const lx = -Math.sin(yaw), lz = -Math.cos(yaw);
-  const pitch = tour.alt > 40 ? -0.22 : P.dig ? -0.25 : -0.06;
+  const pitch = tour.alt > 40 ? -0.22 : P.dig ? -0.25 : P.together ? -0.1 : -0.06;
   camera.lookAt(tour.x + lx * 40, ground + tour.alt + pitch * 40, tour.z + lz * 40);
   ATT.camera = { x: tour.x, y: ground + tour.alt, z: tour.z, fx: lx, fy: pitch, fz: lz };
   if (ATT.targets[0]) { ATT.targets[0].x = tour.x; ATT.targets[0].z = tour.z; ATT.targets[0].y = ground; }
@@ -333,7 +516,7 @@ function step(dt) {
 const warmFrom = Q.get('warm') ? PHASES.findIndex((p) => p.name === 'Fly') : -1;
 
 // ---------- record ----------
-const rec = { spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [] };
+const rec = { spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -367,6 +550,8 @@ function loop(now) {
   const f0 = performance.now();
   const dt = BENCH ? 1 / 60 : Math.min(0.05, realMs / 1000);
   let turn = 0;
+  // The in-page realm runs from the frame loop: timers in a busy page fire late.
+  REALM?.pump();
   if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: PHASES[tour.i].dig ? 'dirt' : 'grass' }, dt); }
   const y = camera.position.y;
   stream(tour.x, y, tour.z, BUDGET_MS, 6);
@@ -381,6 +566,7 @@ function loop(now) {
   if (frame % 12 === 0) { referenceMs = K.referenceKernel(KERNEL_REPEAT); if (slow > 1) { const k0 = performance.now(); while (performance.now() - k0 < referenceMs * (slow - 1)) {} referenceMs *= slow; } }
   // Menus cap the frame rate to save power.
   const cap = G.moments.profile.capFps;
+  if (MP.on && MP.me) { const v = mpDraw(); if (frame % 6 === 0) MP.frames.push({ frame, ...v }); }
   const half = split === 'x' ? [[0, 0, W / 2, Hh], [W / 2, 0, W / 2, Hh]] : [[0, Hh / 2, W, Hh / 2], [0, 0, W, Hh / 2]];
   if (!cap || now - lastRender >= 1000 / cap - 2) {
     L.calls = B.render(L.world, camera, half[0]).calls;
@@ -404,8 +590,13 @@ function loop(now) {
   applyLevel(G.level);
   cut = false;
   if (frame % 12 === 0) {
+    // Players are not ground: they are hidden while the probe draws its mask. The expectation
+    // follows the digs, so a camera standing in a dug pit is judged against the pit.
+    if (BENCH && P.together) rec.eyeAboveSurface.push([frame, +(camera.position.y - F.height(camera.position.x, camera.position.z)).toFixed(2)]);
+    for (const a of AV) a.visible = false;
     probe.measure(L.world, camera).then((v) => { L.ground = v; if (BENCH) rec.groundL.push([frame, +v.toFixed(4)]); });
     probe.measure(O.world, camera).then((v) => { O.ground = v; if (BENCH) rec.groundR.push([frame, +v.toFixed(4)]); });
+    for (const a of AV) a.visible = true;
   }
   if (tp && tp.arrivedAt !== null && clock - tp.arrivedAt < 2000) {
     tp.after.push(+realMs.toFixed(1));
@@ -439,6 +630,7 @@ async function finish() {
     changes: G.masker.log, flips10s: G.masker.flipsWithin(10000), events: G.events, moments: G.moments.history,
     gate: GATE.log, teleports, zonesLearned: ZM.state.zones, pool: { ...POOL.stats, healthy: POOL.healthy },
     origin: { ...O.vox.stats }, typical: { ...L.vox.stats },
+    phases: PHASES.map((p) => p.name), net: { mode: netMode, laps: MP.laps, log: MP.log.map((l) => ({ t: Math.round(l.t), s: l.s })) },
   };
 }
 // The device-wide start for next time: the level held for the most gameplay frames
@@ -469,7 +661,19 @@ function hud() {
   $('mom').textContent = `${m.moment} (${m.source}) · ${G.target.targetMs.toFixed(1)} ms${G.thermal.warm ? ' · warm' : ''}`;
   const zones = Object.keys(ZM.state.zones).filter((z) => z !== '*').length;
   $('zon').textContent = `${K.gridZone(tour.x, tour.z)} · ${zones} remembered`;
+  if (MP.on && MP.me) {
+    const me = MP.me, v = MP.frames.at(-1), rtt = me.stats.rtt.at(-1);
+    $('nlink').textContent = me.status === 'online' ? `${linkLabel()} · RTT ${rtt !== undefined ? Math.round(rtt) : '…'} ms` : `${me.status}…`;
+    $('nply').textContent = v ? `${v.visible} of ${MP.bots.length} sent · ${v.tiers[1]} at 20 Hz, ${v.tiers[2]} at 10 Hz, ${v.tiers[4]} at 5 Hz` : 'joining…';
+    const rej = Object.entries(MP.rejected).map(([k, n]) => `${k} ${n}`).join(', ');
+    $('nedit').textContent = `${MP.seen.size} committed and drawn${rej ? ` · refused: ${rej}` : ''}`;
+    $('nfix').textContent = `${me.stats.corrections} corrections · ${me.stats.reconnects} reconnects${MP.reconnect ? ` (${MP.reconnect.offlineMs} ms, ${MP.reconnect.sameId ? 'same player' : 'new player'})` : ''}`;
+  } else if (MP.laps.length) {
+    const l = MP.laps.at(-1);
+    $('nply').textContent = `last visit: ${l.visible.max} of ${l.others} sent`; $('nlink').textContent = linkLabel();
+  }
   const why = [
+    ...MP.log.slice(-4),
     ...G.masker.log.slice(-4).map((r) => ({ t: r.t, s: `Detail ${r.from + 1}→${r.to + 1}, hidden by ${r.maskedBy}: ${r.reason}` })),
     ...GATE.log.slice(-3).map((g) => ({ t: g.t, s: `${g.id} ${g.phase}: ${g.detail}` })),
     ...G.events.filter((e) => e.kind !== 'remember').slice(-3).map((e) => ({ t: e.t, s: `${e.kind}: ${e.detail}` })),
@@ -480,7 +684,7 @@ function hud() {
 function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';

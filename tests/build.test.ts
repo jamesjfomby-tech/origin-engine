@@ -17,7 +17,7 @@ test("the browser kit builds without a bundler and exposes the engine", () => {
   const ladder = new K.HorizonLadder(0, 0, { height: K.sampleHeight, levels: 3, gridCells: 8 });
   assert.equal(ladder.covers(0, 0), true);
   for (const name of ["ThreeBackend", "CoverageProbe", "decideBackend", "makeSurface", "lightPlan"]) assert.ok(K[name], name);
-  for (const name of ["VoxelWorld", "TypicalVoxelStreamer", "VoxelCollision", "ZeroSettings", "Calibrator", "ZoneMemory", "EventReadiness"]) assert.ok(K[name], name);
+  for (const name of ["VoxelWorld", "TypicalVoxelStreamer", "VoxelCollision", "ZeroSettings", "Calibrator", "ZoneMemory", "EventReadiness", "RealmClient", "LocalRealm"]) assert.ok(K[name], name);
   const html = readFileSync("dist/showcase.html", "utf8");
   assert.ok(html.includes("OriginEngineKit") && !html.includes("../../dist/origin-engine.browser.js"));
 });
