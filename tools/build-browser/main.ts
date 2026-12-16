@@ -48,6 +48,7 @@ const entries = [
   "packages/experience/src/ambience.ts",
   "packages/experience/src/input.ts",
   "packages/experience/src/ui.ts",
+  "packages/experience/src/save.ts",
   "packages/networking/src/sim.ts",
   "packages/networking/src/protocol.ts",
   "packages/networking/src/client.ts",

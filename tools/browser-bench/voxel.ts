@@ -121,6 +121,12 @@ export function summarizeVisit(raw: any) {
     },
     // Slice 38: input mapping. The bench fires a fixed key pattern through the real DOM path;
     // input never drives the route, so the rest of the visit is unchanged.
+    // Slice 38 save and load: the tour's edits saved to localStorage (a bench-only prefix,
+    // cleared at the start of each visit) at every phase, each save loaded back and compared.
+    save: raw.save ? (() => {
+      const s: any[] = rec.saves ?? [];
+      return { saves: s.length, failed: s.filter((x) => !x.ok).length, roundTripsMatching: s.filter((x) => x.same).length, saveMs: describe(s.map((x) => x.ms)), loadMs: describe(s.map((x) => x.loadMs)), maxBytes: Math.max(0, ...s.map((x) => x.bytes)), maxEdits: Math.max(0, ...s.map((x) => x.edits)), health: raw.save.health };
+    })() : null,
     slice38: raw.input ? {
       sampleMs: describe(rec.inputMs ?? []),
       events: raw.input.events,
@@ -299,6 +305,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`  ground min typical ${s.groundCoverage.typical.min} origin ${s.groundCoverage.origin.min}; near missing max typical ${s.nearChunksMissing.typical.max} origin ${s.nearChunksMissing.origin.max}`);
     console.log(`  streaming P95/max typical ${s.mainThreadStreamingMs.typical.p95}/${s.mainThreadStreamingMs.typical.max} origin ${s.mainThreadStreamingMs.origin.p95}/${s.mainThreadStreamingMs.origin.max}`);
     if (s.slice38) console.log(`  input sample P95/max ${s.slice38.sampleMs.p95}/${s.slice38.sampleMs.max} ms over ${s.slice38.events} events, latency max ${s.slice38.latencyMsMax} ms, ${s.slice38.health.status}`);
+    if (s.save) console.log(`  save ${s.save.saves} saves (${s.save.failed} failed, ${s.save.roundTripsMatching} round-trips match), save P95/max ${s.save.saveMs.p95}/${s.save.saveMs.max} ms, load max ${s.save.loadMs.max} ms, up to ${s.save.maxEdits} edits in ${s.save.maxBytes} bytes`);
     if (s.slice38?.ui) console.log(`  ui mean/P95/max ${s.slice38.ui.frameMs.mean}/${s.slice38.ui.frameMs.p95}/${s.slice38.ui.frameMs.max} ms, ${s.slice38.ui.renders} renders (max ${s.slice38.ui.maxRenderMs} ms), ${s.slice38.ui.steps} steps, ${s.slice38.ui.errors} errors`);
     console.log(`  start ${s.slice41.start.source} L${s.slice41.start.level}, calibrated L${s.slice41.calibration.level}, settled L${s.slice41.settledLevel}, changes ${s.slice42.changes} ${JSON.stringify(s.slice42.maskedBy)}`);
   }

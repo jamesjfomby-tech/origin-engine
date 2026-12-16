@@ -124,6 +124,55 @@ $('execSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) re
 applyExec();
 let col = new K.VoxelCollision(F, O.vox.edits);
 
+// ---------- save and load (slice 38): your digs and builds, where you were, your settings ----------
+// Saved under a versioned schema in two generations, so a failed or interrupted save never loses
+// the last good one. The tour's own digs are not saved; what you dig and build in control is,
+// and the next visit starts with it. Benchmarks save the tour's edits to memory instead, at
+// every phase (to their own keys), and load each save back to check it.
+const finite = (v) => typeof v === 'number' && Number.isFinite(v);
+const SAVE_SCHEMA = {
+  id: 'voxel-world', version: 1,
+  defaults: () => ({ edits: [], at: null, lookSpeed: 1 }),
+  validate: (d) => {
+    if (!d || !Array.isArray(d.edits)) return 'edits are missing';
+    if (d.edits.length > 20000) return `${d.edits.length} edits is more than the 20,000 a save holds`;
+    if (!d.edits.every((e) => e && finite(e.x) && finite(e.y) && finite(e.z) && finite(e.r) && e.r > 0 && e.r < 50 && (e.op === 'add' || e.op === 'remove'))) return 'an edit is malformed';
+    if (d.at !== null && !(d.at && finite(d.at.x) && finite(d.at.z) && finite(d.at.yaw) && finite(d.at.alt))) return 'the saved position is malformed';
+    if (!(d.lookSpeed >= 0.4 && d.lookSpeed <= 2)) return 'look speed is out of range';
+    return null;
+  },
+};
+const SAVE_BACKEND = (() => { try { localStorage.setItem('origin.voxel.probe', '1'); localStorage.removeItem('origin.voxel.probe'); return localStorage; } catch { return null; } })();
+// Benchmarks write real localStorage under their own prefix, cleared first, so each visit
+// measures the same work and never touches a player's save.
+const SAVE_PREFIX = BENCH ? 'origin.bench' : 'origin.voxel';
+if (BENCH && SAVE_BACKEND) for (const k of Object.keys(localStorage)) if (k.startsWith(SAVE_PREFIX + '.')) localStorage.removeItem(k);
+const playerEdits = [];
+const editOf = (e) => ({ x: +e.x.toFixed(3), y: +e.y.toFixed(3), z: +e.z.toFixed(3), r: e.r, op: e.op });
+const SAVE = SAVE_BACKEND ? new K.SaveService(new K.SaveStore(SAVE_SCHEMA, SAVE_BACKEND, { prefix: SAVE_PREFIX }), () => BENCH
+  ? { edits: O.vox.edits.map(editOf), at: null, lookSpeed: 1 }
+  : { edits: playerEdits, at: whereYouAre(), lookSpeed: drive.lookSpeed }, { intervalMs: 20000 }) : null;
+// Where you were the last time you had control (the tour's position is not yours to keep).
+let lastAt = null;
+function whereYouAre() {
+  if (drive.on) lastAt = { x: +tour.x.toFixed(2), z: +tour.z.toFixed(2), yaw: +tour.yaw.toFixed(4), alt: +tour.alt.toFixed(2) };
+  return lastAt;
+}
+let saveNote = SAVE ? '' : 'Saving is not available in this browser (storage is off), so nothing is kept between visits.';
+let resumeAt = null, loadWarn = false;
+if (SAVE && !BENCH) {
+  await SAVE.initialize();
+  const l = SAVE.last;
+  for (const e of l.data.edits) { O.vox.edit(e); L.vox.edit(e); playerEdits.push(e); }
+  if (l.data.edits.length) col = new K.VoxelCollision(F, O.vox.edits);
+  resumeAt = l.data.at; lastAt = l.data.at;
+  const n = l.data.edits.length;
+  saveNote = l.source === 'defaults' && l.ok ? 'Nothing saved yet: dig or build in control and it is kept.'
+    : l.source === 'save' ? `Your world was loaded: ${n} dig${n === 1 ? '' : 's'} and builds.${l.migrated ? ` ${l.reason}` : ''}`
+    : l.reason;
+  loadWarn = l.source !== 'save' && !(l.source === 'defaults' && l.ok);
+}
+
 // ---------- camera, layout, probe ----------
 const camera = new T3.PerspectiveCamera(62, 1, 0.3, 5200);
 const probe = new K.CoverageProbe(B, { width: 96, maxDistance: 1500, expectAsync: (cam, w, r, md) => POOL.expectMask(SPEC, cam, w, r, md, O.vox.edits) });
@@ -273,7 +322,17 @@ function dig(op) {
   const e = op === 'add' ? { x, y: g + 2, z, r: 2.2, op } : { x, y: g, z, r: 2.6, op };
   O.vox.edit(e); L.vox.edit(e); SND.trigger('dig');
   col = new K.VoxelCollision(F, O.vox.edits);
+  if (drive.on && SAVE) { playerEdits.push(editOf(e)); SAVE.markDirty(); }
   rec.edits.push({ t: Math.round(clock), op });
+}
+// Bench: save the tour's edits at each phase and load the save back to check it round-trips.
+function benchSave() {
+  SAVE.markDirty();
+  const want = O.vox.edits.length;
+  SAVE.saveNow().then(async (r) => {
+    const l = await SAVE.store.load();
+    rec.saves.push({ ok: r.ok, ms: +r.ms.toFixed(3), bytes: r.bytes, edits: want, loadMs: +SAVE.store.stats.lastLoadMs.toFixed(3), same: l.source === 'save' && l.data.edits.length === want, reason: r.ok ? undefined : r.reason });
+  });
 }
 function startPhase() {
   const p = PHASES[tour.i];
@@ -284,6 +343,7 @@ function startPhase() {
   if (p.menu && !UI.isOpen) { UI.open(pauseMenu); menuByTour = true; }
   else if (!p.menu && menuByTour) { if (UI.top?.id === 'pause') UI.close(); menuByTour = false; }
   tour.digs = 0;
+  if (BENCH && SAVE) benchSave();
   if (p.together) mpStart(); else if (MP.on) mpStop();
   if (p.combat) {
     G.moments.declare('combat', clock, p.dur * 1000);
@@ -304,7 +364,7 @@ function startPhase() {
 // measure what input costs per frame without changing the route.
 const INPUT = new K.InputService({ target: window, surface: $('c'), storage: BENCH ? null : (() => { try { return localStorage; } catch { return null; } })(), storageKey: 'origin.voxel.input' });
 INPUT.initialize();
-const drive = { on: false, pitch: -0.06, lookSpeed: 1 };
+const drive = { on: false, pitch: -0.06, lookSpeed: SAVE?.last?.data.lookSpeed ?? 1 };
 function wantsControl(f) {
   const a = f.actions;
   return a['move-x'].value || a['move-z'].value || a.turn.value || a.pitch.value || a.jump.down || a.dig.pressed || a.build.pressed || f.look.dx || f.look.dy;
@@ -351,11 +411,26 @@ const pauseMenu = {
     { kind: 'button', id: 'resume', label: 'Resume', onActivate: () => UI.close() },
     { kind: 'button', id: 'controls', label: 'Controls', detail: 'Change keys and gamepad buttons', onActivate: () => UI.push(K.controlsScreen(UI, INPUT.map, { persist: () => INPUT.persist() })) },
     { kind: 'toggle', id: 'sound', label: 'Sound', value: SND.enabled && !SND.muted, onChange: (v) => { if (v && !SND.enabled && !SND.start()) throw new Error('there is no sound device here'); SND.setMuted(!v); soundLabel(); } },
-    { kind: 'slider', id: 'look', label: 'Look speed', value: drive.lookSpeed, min: 0.4, max: 2, step: 0.1, format: (v) => v.toFixed(1) + '×', onChange: (v) => { drive.lookSpeed = v; } },
+    { kind: 'slider', id: 'look', label: 'Look speed', value: drive.lookSpeed, min: 0.4, max: 2, step: 0.1, format: (v) => v.toFixed(1) + '×', onChange: (v) => { drive.lookSpeed = v; SAVE?.markDirty(); } },
+    { kind: 'label', id: 'saveNote', text: saveLine(), tone: SAVE?.getHealth().status === 'degraded' ? 'warn' : 'dim' },
+    ...(SAVE ? [
+      { kind: 'button', id: 'save', label: 'Save now', detail: `${playerEdits.length} digs and builds`, onActivate: () => { SAVE.markDirty(); SAVE.saveNow().then((r) => { UI.setStatus(r.ok ? `Saved (${(r.bytes / 1024).toFixed(1)} KB).` : r.reason); UI.invalidate(); }); } },
+      ...(resumeAt && !drive.on ? [{ kind: 'button', id: 'resume-at', label: 'Go back to where you left off', onActivate: () => { Object.assign(tour, { x: resumeAt.x, z: resumeAt.z, yaw: resumeAt.yaw, alt: resumeAt.alt, look: 0 }); drive.on = true; resumeAt = null; UI.close(); stamp('Back where you left off · Esc for the menu', '#5ff0d0'); } }] : []),
+      { kind: 'button', id: 'forget', label: 'Start fresh next visit', detail: 'Deletes your saved world', disabled: !playerEdits.length && !SAVE.last?.savedAt, onActivate: () => { SAVE.store.remove().then((ok) => { if (ok) { playerEdits.length = 0; resumeAt = null; SAVE.last = null; saveNote = 'Your saved world was deleted. Digs from now on are saved again.'; } UI.setStatus(ok ? 'Deleted. The next visit starts fresh unless you dig again.' : 'It could not be deleted.'); UI.invalidate(); }); } },
+    ] : []),
     ...(drive.on ? [{ kind: 'button', id: 'tour', label: 'Hand back to the tour', onActivate: () => { drive.on = false; UI.close(); stamp('Back to the tour', '#fff'); } }] : []),
   ],
 };
+function saveLine() {
+  if (!SAVE) return saveNote;
+  const s = SAVE.lastSave;
+  if (s && !s.ok) return s.reason;
+  if (s?.ok) return `Saved ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${SAVE.dirty ? ', with changes since' : ''}.`;
+  return saveNote;
+}
 let menuByTour = false;
+// Keep what was done when the page goes away.
+if (SAVE && !BENCH) { addEventListener('pagehide', () => { SAVE.flush(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) SAVE.flush(); }); }
 $('menuBtn').onclick = () => UI.open(pauseMenu);
 // Bench: a key pattern through the real DOM path, every 30 frames (W held for 3 frames, F tapped).
 function benchKeys() {
@@ -612,7 +687,7 @@ function trackEdits() {
   if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
   if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
+const rec = { saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -663,6 +738,7 @@ function loop(now) {
   const u1 = performance.now();
   UI.update();
   if (BENCH) { const ms = +(uiHandleMs + performance.now() - u1).toFixed(4); rec.uiMs.push(ms); if (UI.isOpen) rec.uiMenuMs.push(ms); }
+  else SAVE?.update();
   if (BENCH) { trackEdits(); rec.staleAge.push(O.vox.stats.staleVisibleAge); }
   const y = camera.position.y;
   stream(tour.x, y, tour.z, BUDGET_MS, 6);
@@ -750,6 +826,7 @@ async function finish() {
     origin: { ...O.vox.stats }, typical: { ...L.vox.stats },
     input: { ...INPUT.map.stats, health: INPUT.getHealth() },
     ui: { ...UI.stats, open: UI.isOpen, screen: UI.top?.id ?? null, focused: UI.focused, hasView: UI.hasView },
+    save: SAVE ? { ...SAVE.store.stats, health: SAVE.getHealth() } : null,
     phases: PHASES.map((p) => p.name), net: { mode: netMode, laps: MP.laps, log: MP.log.map((l) => ({ t: Math.round(l.t), s: l.s })) },
   };
 }
@@ -804,6 +881,7 @@ function hud() {
 function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
+  if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
   window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM };
 }
 $('start').disabled = false;
