@@ -70,9 +70,12 @@ by side with the baseline. Then:
 ## Commands
 
 - `npm test`: the full test suite (Node 22+, no browser needed).
-- `npm run build:browser`: writes `dist/origin-engine.browser.js` and `dist/showcase.html`.
+- `npm run build:browser`: writes `dist/origin-engine.browser.js`, `dist/showcase.html` and `dist/voxel.html`.
 - `npm run bench:browser -- --label name [--exec workers|main] [--ctl adaptive|rule|static] [--throttle [mid]] [--budget tight|medium|loose]`:
   runs the showcase in Chromium and writes `benchmarks/browser/<name>.json`.
+- `npm run bench:voxel -- --label name [--exec workers|main] [--warm] [--visits n]`: runs the
+  voxel showcase over n visits (default 2) in one browser profile and writes
+  `benchmarks/browser/<name>.json` (slice 36 and 41–44 measurements).
 - `npm run bench:section14`: the controller comparison (static, rule, learner) on three
   device scenarios. Writes `benchmarks/browser/section14.json`; the next browser build uses
   the controller it kept.

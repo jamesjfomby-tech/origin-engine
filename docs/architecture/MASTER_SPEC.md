@@ -1298,10 +1298,11 @@ OrigOath (slices 00, 29)
 23.4 Proposed additions beyond the original slices
 
 36 Voxel world and voxel level of detail
-OrigOath is a voxel game; the original spec assumes a heightfield. Required: chunked voxel storage, greedy or surface-nets meshing in workers, voxel LOD that applies the horizon-ladder rules (coarse first, swap only when complete), and voxel horizon impostors. Acceptance: no blank distance and no missing near chunks on qualified voxel routes under the streaming budget.
+Phase 2 status: implemented in packages/voxel and measured in headless Chromium on SwiftShader (benchmarks/browser/voxel-workers.json), not on reference hardware. A signed-density field with caves and sphere edits, resumable surface-nets meshing in workers, a nested voxel clipmap that builds coarsest first and swaps only complete levels, and a holed horizon-ladder impostor. Over two visits of the voxel tour (walk, dig, gallop, a 1.8 km teleport, combat, fly, land, menu), pixel-measured ground coverage stayed at or above 0.994 with 0 missing near chunks; the typical single-LOD streamer fell to 0.017–0.049 with up to 39 missing near chunks. Main-thread streaming P95 0.7–0.8 ms, P99 1.6–1.7 ms; 32 of 4,144 frames exceeded 2 ms (maximum 6.7 ms), mostly when a level region moves and the wanted set is rebuilt, and some are garbage-collection pauses.
+Originally: OrigOath is a voxel game; the original spec assumes a heightfield. Required: chunked voxel storage, greedy or surface-nets meshing in workers, voxel LOD that applies the horizon-ladder rules (coarse first, swap only when complete), and voxel horizon impostors. Acceptance: no blank distance and no missing near chunks on qualified voxel routes under the streaming budget.
 
 37 Worker and off-main-thread execution
-Phase 1 status: terrain (horizon ladder) and grass generation run in Web Workers through packages/workers with transferable buffers and a tested main-thread fallback; main-thread streaming in the browser is P95 0.3 ms, P99 0.4–0.5 ms, with 0.2–0.4% of frames over 2 ms (also without workers). Voxel meshing remains, with slice 36.
+Phase 1 status: terrain (horizon ladder) and grass generation run in Web Workers through packages/workers with transferable buffers and a tested main-thread fallback; main-thread streaming in the browser is P95 0.3 ms, P99 0.4–0.5 ms, with 0.2–0.4% of frames over 2 ms (also without workers). Phase 2: voxel meshing and coverage expectations also run in workers, with the same main-thread fallback.
 Originally: all generation ran on the main thread. Required: terrain, grass and meshing in Web Workers with transferable buffers, a main-thread budget of 1–2 ms for streaming (section 14), and graceful fallback where workers or SharedArrayBuffer are unavailable.
 
 38 Gameplay foundations
@@ -1316,6 +1317,7 @@ Publish compiled JavaScript packages with type declarations to npm (packages cur
 23.5 Recommended order to 1.0
 
 Phase 1, credibility: real three.js renderer, worker execution (37), the Playwright P95/P99 harness, and the deterministic-controller comparison.
+Phase 2 status: the voxel world (36) and the zero-settings core (41–44) are built and measured on software rendering. Assets (11), characters, animation and crowds (15, 16), and physics and navigation (17) keep their 0.5 status and were not part of this phase's work.
 Phase 2, worlds, characters and the player layer: voxel world (36), assets (11), characters, animation and crowds (15, 16), physics and navigation (17), and the zero-settings core from section 24: first launch (41), perceptual objective (42), moment awareness (43) and player memory (44).
 Phase 3, multiplayer: authoritative server and load qualification (20).
 Phase 4, developer experience: Origin Studio (39), gameplay foundations (38), distribution and docs (40), the one-slider preference and explanation panel (45), and developer insight reports (46).
@@ -1333,24 +1335,28 @@ Product promise: "Players never open a graphics menu again."
 * Before the first frame, the engine identifies a device class from capability signals (GPU tier, cores, memory, screen, touch, power source). It does not fingerprint the individual player.
 * It starts from the best known profile for that class: the player's own saved profile, then a signed collective prior when the player has opted in, then built-in defaults.
 * Calibration runs during loading screens and intros: shader warm-up, a short set of measured probe scenes, and residency of the starting area. Gameplay frames are never used for disruptive probing.
+Phase 2 status: implemented in packages/experience (device.ts). In the voxel showcase there is no settings screen: calibration and residency take 1.2–1.3 s of loading, and the first minute has 0 frames over 50 ms caused by tuning (SwiftShader; 30–44 frames are over 50 ms from load the device cannot carry at any level). The 30-minute comparison has not been run.
 Acceptance: on reference hardware, the first interactive minute has no frames over 50 ms caused by tuning, and the settled configuration is within 10% of the frame cost the engine reaches after 30 minutes of play.
 
 24.2 Perceptual quality objective and unnoticeable changes (slice 42)
 * The objective weights what players perceive: frame consistency (P95/P99) and input-to-photon latency first, then visual completeness, then detail. Raw average FPS is a secondary signal.
 * Attention weighting: detail is protected on the player character, current targets, enemies, interactive objects and the screen centre. Periphery and distance are reduced first.
 * Change masking: quality changes are applied during fast camera motion, cuts, loading and UI transitions, in small steps, with hysteresis so the same setting cannot oscillate. Visual integrity contracts still apply to every step.
+Phase 2 status: implemented (perceptual.ts). Browser: 3 changes per visit, all masked by UI transitions, 0 direction reversals within 10 s. Blind A/B recordings have not been run.
 Acceptance: in blind A/B recordings on qualified routes, observers cannot identify the moment of adaptation more often than chance, and no setting changes direction more than once per configured interval.
 
 24.3 Moment awareness and game-event readiness (slice 43)
 * Games declare moments through the SDK (combat, exploration, crowd, raid, menu, cinematic, travel) or the engine infers them from workload.
 * Each moment has a priority profile: combat favours responsiveness and readability, exploration favours scenery, crowds and raids favour stability, menus save power, cinematics favour fidelity.
 * Game events (boss arena ahead, teleport selected, entering a city, raid start) trigger preparation in advance: residency, shader warm-up and budget reservation before the player arrives, using the readiness gate from slice 09.
+Phase 2 status: implemented (moments.ts). A 1.8 km teleport is ready 1.4 s into a 3 s cast, with 0 frames over 50 ms and 0 near chunks missing after arrival. Combat input latency under raid load has not been measured.
 Acceptance: entering a declared heavy area produces no frames over 50 ms from preparation, and combat input latency stays within its budget under raid load.
 
 24.4 Player, device and zone memory with power and thermal awareness (slice 44)
 * Learned profiles are stored per device and per world zone ("this city is heavy on this laptop"), so the engine adjusts before arrival rather than after a drop.
 * Power and thermal state shape the target: on battery the engine prefers efficiency; on a warm phone it holds a sustainable rate (for example 30 FPS steady) rather than reaching 60 and then throttling.
 * Profiles are local by default, signed (signing.ts), versioned and bounded in size. Delivered groundwork: LearnerMemory in memory.ts saves and warm-starts the adaptive learner per device class and per zone; this slice adds power and thermal awareness, arrival-time adjustment and opt-in sync. Cross-device sync is opt-in and carries only performance profiles, never personal data. A player can reset learning at any time.
+Phase 2 status: implemented (zones.ts, governor.ts). Heat is read from the median of recent timings of a fixed reference kernel (at least 1 ms), not from scene cost; simulated throttling was flagged 13 s after it began, and no heat was reported on normal runs. The second visit's arrival P99 was at or under the first visit's settled P99 in 3 of 3 zones on each of the last two runs and 0 of 1 on an earlier run (66.6 vs 64.6 ms, one vsync step). Mobile 30-minute sessions have not been run.
 Acceptance: on a second visit to a measured zone, the frame-time P99 on arrival is no worse than the settled P99 of the first visit; on mobile reference devices a 30-minute session holds its target without thermal collapse.
 
 24.5 One-slider preference learning and plain-language explanations (slice 45)

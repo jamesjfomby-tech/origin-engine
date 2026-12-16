@@ -33,7 +33,7 @@ Node.js 22 or newer.
 npm install            # three.js (MIT) for the renderer, esbuild for the browser build
 npm test
 npm run example
-npm run build:browser  # dist/showcase.html: one file, no network, both render backends
+npm run build:browser  # dist/showcase.html and dist/voxel.html: one file each, no network
 ```
 
 ## What 0.1 actually does
@@ -61,6 +61,12 @@ npm run build:browser  # dist/showcase.html: one file, no network, both render b
 - **Section 14 comparison.** `npm run bench:section14` measures the static baseline, a deterministic controller and the learner. For grass drawing the learner did not beat the deterministic controller, so machine learning is off there.
 
 Results so far come from headless Chromium with software rendering (SwiftShader) on a 4-core cloud VM, not reference hardware.
+
+## Phase 2: voxel worlds and zero settings
+
+- **Voxel world.** `packages/voxel` holds a signed-density field with caves and edits, surface-nets meshing in workers, and `VoxelWorld`, a voxel clipmap that follows the horizon-ladder rules: coarsest first, swap only when complete, keep old meshes until edits rebuild. A horizon impostor fills the distance. `VoxelCollision` answers ground and ray queries from the same field.
+- **Zero settings.** `packages/experience` identifies a coarse device class, starts from the best known profile, calibrates during loading, masks changes behind turns and UI, prepares game events ahead of time, and remembers zones per device (signed, local, can be forgotten).
+- **Voxel showcase.** `dist/voxel.html` tours a voxel world beside a typical single-LOD chunk streamer under the same budget. `npm run bench:voxel` measures it over two visits. On SwiftShader, Origin's pixel-measured ground stayed at or above 0.994 with no missing near chunks; the typical streamer fell to 0.017–0.049 after a teleport.
 
 ## New in 0.5
 

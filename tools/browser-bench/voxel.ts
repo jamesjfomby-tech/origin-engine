@@ -48,7 +48,7 @@ export function parseVoxelArgs(argv: string[]): VoxelBenchOptions {
   };
 }
 
-/** Summary of one visit's raw record. */
+/** Summary of one visit's raw record. Every level in the output is 1-based (L1 is the richest). */
 export function summarizeVisit(raw: any) {
   const rec = raw.rec;
   const frames: number[] = rec.frameMs;
@@ -83,7 +83,7 @@ export function summarizeVisit(raw: any) {
   const detail = rec.level.reduce((a: number, l: number) => a + (1 - l / 4), 0) / Math.max(1, rec.level.length);
   const zones = (rec.zones as any[]).map((z) => {
     const s = [...z.frames].sort((a: number, b: number) => a - b);
-    return { zone: z.zone, remembered: z.remembered, level: z.level, arrivalP99: s.length ? r3(quantile(s, 0.99)) : null, frames: s.length };
+    return { zone: z.zone, remembered: z.remembered === null ? null : z.remembered + 1, level: z.level + 1, arrivalP99: s.length ? r3(quantile(s, 0.99)) : null, frames: s.length };
   });
   return {
     frames: frames.length,
@@ -102,7 +102,7 @@ export function summarizeVisit(raw: any) {
     edits: rec.edits.length,
     slice41: {
       deviceClass: raw.deviceClass,
-      start: raw.calibration.start,
+      start: { ...raw.calibration.start, level: raw.calibration.start.level + 1 },
       calibration: { level: raw.calibration.level + 1, costsMs: raw.calibration.costs.map((c: number | null) => (c === null ? null : r3(c))), probeFrames: raw.calibration.frames, loadMs: raw.calibration.loadMs, reason: raw.calibration.reason },
       firstMinute: { frames: minute, over50ms: over(frames.slice(0, minute), 50), tuningStalls },
       settledLevel: settled + 1,
@@ -129,7 +129,7 @@ export function summarizeVisit(raw: any) {
     },
     slice44: {
       zonesVisited: zones,
-      zonesLearned: raw.zonesLearned,
+      zonesLearned: Object.fromEntries(Object.entries(raw.zonesLearned as Record<string, { level: number }>).map(([k, v]) => [k, { ...v, level: v.level + 1 }])),
       memory: raw.memory,
       targetsMs: [...new Set(rec.targetMs)],
       warmFrames: rec.warmMs.filter((v: number) => v > 0).length,
@@ -152,8 +152,8 @@ export function compareVisits(first: ReturnType<typeof summarizeVisit>, second: 
         visit1ArrivalP99: firstArrival?.arrivalP99 ?? null,
         visit1SettledP99: r3(learned[z.zone]!.p99),
         visit2ArrivalP99: z.arrivalP99,
-        visit2StartLevel: z.level + 1,
-        remembered: z.remembered === null ? null : z.remembered + 1,
+        visit2StartLevel: z.level,
+        remembered: z.remembered,
         pass: z.arrivalP99! <= learned[z.zone]!.p99 * 1.001,
       };
     });
@@ -232,7 +232,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`visit ${i + 1}: ${s.frames} frames, FPS ${s.fps}, P95 ${s.frameMs.p95} P99 ${s.frameMs.p99}, stalls>50 ${s.stallsOver50ms}`);
     console.log(`  ground min typical ${s.groundCoverage.typical.min} origin ${s.groundCoverage.origin.min}; near missing max typical ${s.nearChunksMissing.typical.max} origin ${s.nearChunksMissing.origin.max}`);
     console.log(`  streaming P95/max typical ${s.mainThreadStreamingMs.typical.p95}/${s.mainThreadStreamingMs.typical.max} origin ${s.mainThreadStreamingMs.origin.p95}/${s.mainThreadStreamingMs.origin.max}`);
-    console.log(`  start ${s.slice41.start.source} L${s.slice41.start.level + 1}, calibrated L${s.slice41.calibration.level}, settled L${s.slice41.settledLevel}, changes ${s.slice42.changes} ${JSON.stringify(s.slice42.maskedBy)}`);
+    console.log(`  start ${s.slice41.start.source} L${s.slice41.start.level}, calibrated L${s.slice41.calibration.level}, settled L${s.slice41.settledLevel}, changes ${s.slice42.changes} ${JSON.stringify(s.slice42.maskedBy)}`);
   }
   if (r.secondVisit) console.log(`second visit: ${r.secondVisit.passed}/${r.secondVisit.of} zones arrive at or under visit 1's settled P99`);
   console.log(`wrote benchmarks/browser/${r.label}.json; console errors: ${r.consoleErrors.length}`);
