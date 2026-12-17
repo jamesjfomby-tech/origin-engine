@@ -333,10 +333,10 @@ function applyLevel(level) {
 
 // ---------- streaming, shared by loading and play ----------
 let pendingHandler = 0, lastHandler = 0, lastSync = 0, lastUploads = 0;
-function stream(x, y, z, ms, inflight) {
+function stream(x, y, z, ms, inflight, originMs = ms) {
   const t0 = performance.now();
   O.vox.protect = [{ x, z, r: 24 }];
-  O.vox.update(x, y, z, { ms, maxInFlight: inflight });
+  O.vox.update(x, y, z, { ms: originMs, maxInFlight: inflight });
   O.ladder.update(x, z, { maxVertices: 4096 });
   const s0 = performance.now();
   O.ladderView.sync(); O.view.sync();
@@ -409,6 +409,20 @@ const GATE = new K.EventReadiness({
   reserve: (e) => { reservedFor = e.id; },
   release: (e) => { O.vox.cancelPrepare(e.id); },
 });
+// On the main thread the destination is built inside the frame's streaming budget. The pacer
+// grows that budget into the frame's spare time when the build would otherwise miss the
+// arrival; with workers the budget does not limit the build, so it stays as it is.
+const PACE = new K.PreparationPacer();
+let otherWorkMs = 0;
+function originBudget() {
+  if (!tp || tp.arrivedAt !== null || O.vox.builder?.healthy) return BUDGET_MS;
+  const ms = PACE.budget({
+    t: clock, at: tp.e.at, progress: O.vox.readiness(tp.e.x, tp.e.y, tp.e.z), baseMs: BUDGET_MS,
+    headroomMs: G.target.targetMs - otherWorkMs, frameMs: 1000 / 60,
+  });
+  tp.peakBudgetMs = +PACE.peakMs.toFixed(2); tp.extraBudgetMs = +PACE.extraMs.toFixed(1);
+  return ms;
+}
 
 // ---------- tour ----------
 const PHASES = [
@@ -484,7 +498,8 @@ function startPhase() {
     const [fx, fz] = forward();
     const x = tour.x + (fx * 0.8 - fz * 0.6) * 1800, z = tour.z + (fz * 0.8 + fx * 0.6) * 1800;
     const e = { id: 'teleport-' + tour.laps, kind: 'teleport', x, y: F.height(x, z) + 2, z, at: clock + p.dur * 1000 };
-    tp = { e, scheduledAt: clock, waitMs: 0, arrivedAt: null, after: [], groundL: [], groundR: [], missingL: 0, missingR: 0 };
+    PACE.reset();
+    tp = { e, scheduledAt: clock, waitMs: 0, arrivedAt: null, peakBudgetMs: BUDGET_MS, extraBudgetMs: 0, after: [], groundL: [], groundR: [], missingL: 0, missingR: 0 };
     GATE.schedule(e, clock); SND.trigger('teleport');
   }
 }
@@ -931,7 +946,7 @@ function loop(now) {
   else SAVE?.update();
   if (BENCH) { trackEdits(); rec.staleAge.push(O.vox.stats.staleVisibleAge); }
   const y = camera.position.y;
-  stream(tour.x, y, tour.z, BUDGET_MS, 6);
+  stream(tour.x, y, tour.z, BUDGET_MS, 6, originBudget());
   GATE.tick(clock);
   // Simulated heat: everything slows down by a factor that grows to 2× over 20 s, the way a
   // throttling phone does. Frame work is padded, and the reference kernel runs that much slower.
@@ -951,6 +966,7 @@ function loop(now) {
     lastRender = now;
   }
   const workMs = performance.now() - f0;
+  otherWorkMs = Math.max(0, workMs - O.vox.stats.lastMs);
   const zone = K.gridZone(tour.x, tour.z);
   const P = PHASES[tour.i];
   const change = G.frame({
@@ -1012,7 +1028,7 @@ async function finish() {
     version: K.version, backend: B.backend, backendReason: B.reason, renderer: RENDERER_NAME, exec, deviceClass: CLASS,
     viewport: [W, Hh], calibration: CAL, memory: memNote, rec,
     changes: G.masker.log, flips10s: G.masker.flipsWithin(10000), events: G.events, moments: G.moments.history,
-    gate: GATE.log, teleports, zonesLearned: ZM.state.zones, pool: { ...POOL.stats, healthy: POOL.healthy },
+    gate: GATE.log, pace: PACE.decisions, teleports, zonesLearned: ZM.state.zones, pool: { ...POOL.stats, healthy: POOL.healthy },
     origin: { ...O.vox.stats }, typical: { ...L.vox.stats },
     input: { ...INPUT.map.stats, health: INPUT.getHealth() },
     ui: { ...UI.stats, open: UI.isOpen, screen: UI.top?.id ?? null, focused: UI.focused, hasView: UI.hasView },

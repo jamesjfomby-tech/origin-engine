@@ -175,7 +175,17 @@ export function summarizeVisit(raw: any) {
         over50msAfterArrival: t.after.filter((v: number) => v > 50).length,
         p99AfterArrival: t.after.length ? quantile([...t.after].sort((a: number, b: number) => a - b), 0.99) : null,
         nearChunksMissingAfterArrival: { typical: t.missingL, origin: t.missingR },
+        // Main-thread build budget while the destination was prepared (the pacer's share).
+        peakBudgetMs: t.peakBudgetMs ?? null,
+        extraBudgetMs: t.extraBudgetMs ?? null,
       })),
+      // Frames of the cast itself: a bigger build budget must still fit the frame.
+      castFrameMs: (() => {
+        const i = PHASES.indexOf("Teleport");
+        const v = (rec.frameMs as number[]).filter((_, f) => rec.phase[f] === i).sort((a, b) => a - b);
+        return v.length ? { n: v.length, p95: quantile(v, 0.95), p99: quantile(v, 0.99), max: v[v.length - 1], over20ms: v.filter((x) => x > 20).length } : null;
+      })(),
+      pace: raw.pace,
       gate: raw.gate,
     },
     slice44: {
