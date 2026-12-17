@@ -48,7 +48,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 #brain .chip{white-space:normal;text-align:right}
 #why{font-size:11.5px;color:var(--dim);margin-top:4px;max-height:76px;overflow:auto}
 #why div{border-top:1px solid var(--line);padding:2px 0}
-@media (max-width:760px),(orientation:portrait){.m b{font-size:16px}.tag .sub{display:none}}
+@media (max-width:760px),(orientation:portrait),(max-height:560px){.m b{font-size:16px}.tag .sub{display:none}}
 #moreBtn{display:none;align-items:center;flex:none}
 .head{display:flex;gap:8px;align-items:center;justify-content:space-between}
 #soundBtn,#menuBtn{flex:none}
@@ -70,7 +70,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 [data-origin-ui] .focused{border-color:var(--o);box-shadow:0 0 0 2px rgba(95,240,208,.35)}
 [data-origin-ui] :focus-visible{outline:2px solid var(--o);outline-offset:2px}
 .ui-status{min-height:1.4em;margin:10px 0 0;color:#ffb86b;font-size:.9em}
-@media (max-width:760px),(orientation:portrait){
+@media (max-width:760px),(orientation:portrait),(max-height:560px){
   #dock{grid-template-columns:minmax(0,1fr);gap:6px;width:calc(100% - 16px);bottom:max(8px,env(safe-area-inset-bottom))}
   #dock>.card{padding:8px 10px}
   #dock .head .lbl{display:none}

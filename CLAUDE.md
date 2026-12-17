@@ -77,6 +77,8 @@ by side with the baseline. Then:
   voxel showcase over n visits (default 2) in one browser profile and writes
   `benchmarks/browser/<name>.json` (slice 36, 41–44 and, from the Together phase, slice 20
   measurements; `--net bad` starts that phase on a 120±80 ms link with 8% loss).
+- `npm run bench:touch -- [--label touch]`: drives the voxel showcase as a touch phone in Chromium (real touch
+  events through the DevTools protocol) and writes `benchmarks/browser/<label>.json` (slice 38).
 - `npm run server -- [--port 8787] [--data dir] [--load-test]`: runs a realm server (slice 20);
   metrics at `/metrics`.
 - `npm run bench:load -- [--only raid,world-boss,capital-city,realm-1000] [--hold s]`: k6 load
