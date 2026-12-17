@@ -1335,6 +1335,7 @@ Phase 2 status: the voxel world (36) and the zero-settings core (41–44) are bu
 Phase 2, worlds, characters and the player layer: voxel world (36), assets (11), characters, animation and crowds (15, 16), physics and navigation (17), and the zero-settings core from section 24: first launch (41), perceptual objective (42), moment awareness (43) and player memory (44).
 Phase 3, multiplayer: authoritative server and load qualification (20).
 Phase 4, developer experience: Origin Studio (39), gameplay foundations (38), distribution and docs (40), the one-slider preference and explanation panel (45), and developer insight reports (46).
+Phase 4 additions, foundations first: layered architecture and configuration (48) and the engineering practices in continuous integration (50), then runtime performance foundations (49) alongside the look. Section 25 has the order.
 Phase 4 addition, the look: adaptive visual quality (47), after gameplay foundations (38): shadows and lighting, materials, water, vegetation, weather, characters and animation, particles and post-processing on screen, each scaled by the governor and measured on reference hardware. This is the largest remaining gap between the demos and a shipped game.
 Phase 5, collective intelligence and certification: slices 23, 24 and 30 against section 14 targets on reference hardware.
 
@@ -1392,3 +1393,38 @@ Acceptance: a deliberately introduced regression is caught by CI before merge; r
 * Telemetry, collective priors and profile sync are off until the player opts in, and can be turned off at any time without losing local play quality.
 * Device classes are coarse by design so profiles cannot identify an individual.
 
+25. Engineering foundations
+
+The engine measures and tunes itself at runtime. This section applies the same discipline to how the engine is built, so that it gets faster and safer with every commit rather than slower as it grows. Every item obeys section 1 and the definition of done in section 15: each is measured, and a test proves it.
+
+25.1 Layered architecture and configuration (slice 48)
+* Onion layers, with imports pointing only inward. Ring 0, core: contracts, types, events, metrics and the registry; it imports nothing and defines the ports. Ring 1, domain: terrain, voxel, vegetation, physics, navigation, animation, lighting, materials, entities, world, assets, and the logic of intelligence and experience; no browser, Node, three.js or input and output. Ring 2, application: the engine orchestrator, scheduler, strategies, streaming plans, zero-settings wiring, event readiness and the SDK. Ring 3, adapters: the three.js renderer, WebGL, WebGPU, workers, Web Audio, input devices, storage, WebCrypto, the WebSocket transport and the Node server. Ring 4, apps: examples, the server command and tools.
+* Known violations at the time of writing: packages/core/src/engine.ts imports 16 outer packages (the orchestrator belongs in ring 2), and four files in intelligence and nine in experience use browser APIs directly or as defaults (those defaults belong in ring 3, injected by the apps).
+* A layer test in npm test reads every import, assigns each package a ring, and fails on an outward import or on browser, Node or three.js use outside rings 3 and 4.
+* One implementation per capability, with behaviour driven by configuration and data. Adapters are chosen in one engine configuration (renderer, storage, audio, transport, workers). Effects, detail levels, sounds, materials, biomes and creatures are data definitions, not separate code paths. Every option has a default, and only options a game would really change are exposed.
+* Ports are plain interfaces: no wrappers or data mapping on hot paths. Old import paths keep working through re-exports.
+Acceptance: the layer test passes and catches a deliberately added outward import; the voxel and showcase benchmarks show no frame-cost regression after the refactor.
+
+25.2 Runtime performance foundations (slice 49)
+* Persistent world cache: generation is seeded and deterministic, so built meshes and density fields are stored in browser storage keyed by seed, edit version, level and engine version, and reused on later visits. A corrupt or stale entry is detected and rebuilt, never drawn.
+* GPU instancing for repeated objects (grass, trees, rocks, herds, players), with per-instance level of detail and culling.
+* No allocations per frame on hot paths: pooled buffers and objects, checked by a test that counts allocations over a measured route.
+* Shared memory between workers (SharedArrayBuffer) where the page is cross-origin isolated, with the current transfer path as the tested fallback.
+* Idle-time preparation: when the frame has measured headroom, likely next areas are built ahead, within the same budget rules as the preparation pacer (slice 43).
+* One parametric shader family for slice 47 with feature switches, compiled once, warmed during loading and cached, instead of one shader per effect.
+* A built-in profiler: cost per system per frame, recorded in the metrics and shown in Origin Studio (slice 39).
+* Network deltas: only changed state is sent, in compact binary, toward the 1,000-connection target in section 14.
+Acceptance: each item reports before and after on reference hardware; the second visit to a cached area shows a measured cut in arrival time and main-thread build work; frame stalls over 50 ms do not increase.
+
+25.3 Engineering practices (slice 50)
+* Performance budgets in continuous integration: every pull request runs a short benchmark route and fails on a regression in P95 or P99 frame time, stalls, coverage or memory beyond set limits (this extends slice 46 to the engine itself). Results are published as a dashboard on the project's GitHub Pages site.
+* Determinism and replay: a recorded input session replays to the same world state, checked by hash, so a bug can be reproduced exactly.
+* Property and fuzz tests for generation, meshing, edits, saves and network messages, so malformed or extreme input cannot crash the engine or open a hole in the ground.
+* Visual regression: reference images of fixed camera poses, compared by measured difference, so a change that alters the picture is caught before merge.
+* Timing-dependent tests use injected clocks and budgets, so they give the same result on a slow continuous integration runner as on a fast machine.
+* Architecture decision records in docs/decisions: each significant choice records the problem, the options, the decision and how it is measured.
+* Semantic versioning with a changelog, and compiled, minified packages (slice 40).
+Acceptance: a deliberately introduced regression in frame time, coverage, determinism or the picture is each caught by continuous integration before merge.
+
+25.4 Order
+Slice 48 comes first, before slice 47, so the new visual work is built on the layered structure. Slice 50's performance gate and timing rules come next, so every later change is measured automatically. Slice 49 runs alongside slice 47: instancing and the shader family are needed by the visual work, and the world cache is a player-visible feature of the zero-settings promise.
