@@ -71,6 +71,28 @@ export const POST_LEVELS: PostLevel[] = [
   { name: "off", on: false, bloom: 0, ao: 0, dof: false, haze: false, samples: 0 },
 ];
 
+export interface WaterLevel extends EffectLevel {
+  /** What the surface reflects: everything (a mirrored render), sky and far land only, or the sky gradient. */
+  reflect: "all" | "far" | "sky";
+  /** Size of the reflection and refraction targets relative to the view. */
+  scale: number;
+  /** See the lakebed bent by the waves (a render of the scene under the surface); otherwise see-through by depth. */
+  refract: boolean;
+  /** Wave detail in the surface normal: 0 is flat. */
+  waves: 0 | 1 | 2;
+}
+
+/**
+ * Water, richest first. There is no "off": lakes are world content, so the cheapest level still
+ * draws every lake at its level with its depth colour and soft shore, reflecting the sky.
+ */
+export const WATER_LEVELS: WaterLevel[] = [
+  { name: "reflections and refraction", reflect: "all", scale: 0.5, refract: true, waves: 2 },
+  { name: "reflections of sky and far land", reflect: "far", scale: 0.35, refract: false, waves: 2 },
+  { name: "sky reflection, waves", reflect: "sky", scale: 0, refract: false, waves: 1 },
+  { name: "sky reflection, calm", reflect: "sky", scale: 0, refract: false, waves: 0 },
+];
+
 export interface EffectSpec<L extends EffectLevel = EffectLevel> {
   id: string;
   label: string;

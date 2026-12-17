@@ -47,7 +47,7 @@ try {
 }
 const T3 = B.THREE;
 // Slice 47 effects (set up once the governor exists; layout() and applyLevel() check them).
-let VQ = null, SHADOW = null, POST = null;
+let VQ = null, SHADOW = null, POST = null, WATER = null;
 $('rnote').textContent = `Renderer: ${B.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}. ${B.reason}`;
 
 // ---------- 24.1: device class (coarse; the GPU string is read, classified, discarded) ----------
@@ -412,11 +412,26 @@ O.view.castShadow = O.view.receiveShadow = false;
 // Post-processing: one shader family, a set of switches per level (bloom, AO, distant blur, haze),
 // tone mapping and grading. "off" draws Origin's half straight to the screen like the baseline.
 POST = new K.PostStack(B);
+// Water is world content: both halves draw the same lakes, flooded from the ground's own
+// valleys, with a cascade down the steepest bank of each. Origin's look scales with the
+// governor; the baseline keeps the cheapest water. Water never changes movement or digs.
+// The valley stops at −24 m: at −20 m it spilled into the hollow the teleport lands in, and
+// the combat after it was fought on a lakebed under 8 m of water.
+const waterT0 = performance.now();
+WATER = new K.WaterMap(F.height, { cell: 8, extent: [-2400, -2400, 2400, 2400], bodies: [
+  { name: 'Long valley lake', level: -24, at: [-700, -300], cascade: 40 },
+  { name: 'East basin', level: -18, at: [500, 600], cascade: 40 },
+] });
+const waterBuildMs = +(performance.now() - waterT0).toFixed(1);
+O.water = new K.WaterView(B, O.world, WATER, { nearDetail: () => [O.view.group, O.world.grass] });
+L.water = new K.WaterView(B, L.world, WATER);
+L.water.setLevel(K.WATER_LEVELS[K.WATER_LEVELS.length - 1]);
 VQ = new K.VisualQuality([
   { id: 'shadows', label: 'Shadows', levels: K.SHADOW_LEVELS, byGovernor: [0, 1, 2, 3, 4] },
   { id: 'post', label: 'Post-processing', levels: K.POST_LEVELS, byGovernor: [0, 1, 2, 3, 4] },
+  { id: 'water', label: 'Water', levels: K.WATER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
 ], CAL.level);
-const fx = { rebuilt: [], gpu: { origin: [], baseline: [] } };
+const fx = { rebuilt: [], gpu: { origin: [], baseline: [] }, waterBuildMs };
 function applyShadows() {
   const lv = VQ.setting('shadows');
   const t0 = performance.now();
@@ -425,8 +440,9 @@ function applyShadows() {
   fx.rebuilt.push({ t: Math.round(clock), level: VQ.level('shadows'), materials: n, ms: +(performance.now() - t0).toFixed(2) });
 }
 function applyPost() { POST.setLevel(VQ.setting('post')); }
-VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); };
-applyShadows(); applyPost();
+function applyWater() { O.water.setLevel(VQ.setting('water')); }
+VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); };
+applyShadows(); applyPost(); applyWater();
 // Time of day: a day passes in under five minutes. One lap of the tour runs from 13:00
 // through golden hour into dusk. Both halves share the sky (it is the world's light, not an effect).
 const SKY = { turn: -0.68, startHour: 13, secondsPerHour: 12, fixed: null };
@@ -434,7 +450,11 @@ let skyNow = K.skyAt(SKY.startHour, { azimuth: SKY.turn });
 function updateSky(force) {
   const hour = SKY.fixed ?? SKY.startHour + clock / 1000 / SKY.secondsPerHour;
   skyNow = K.skyAt(hour, { azimuth: SKY.turn });
-  if (force || frame % 6 === 0) { for (const side of [O, L]) K.applySky(B, side.world, skyNow); POST.setSky(skyNow); }
+  if (force || frame % 6 === 0) { for (const side of [O, L]) { K.applySky(B, side.world, skyNow); side.water.setSky(skyNow); } POST.setSky(skyNow); }
+  // Under a lake the fog closes in, on both halves (applySky has just reset the fog colour).
+  const wet = WATER.underwater(camera.position.x, camera.position.y, camera.position.z);
+  O.water.underwater(wet); L.water.underwater(wet);
+  if (wet && !force) { fx.wetFrames = (fx.wetFrames ?? 0) + 1; const ph = PHASES[tour.i].name; (fx.wetPhases ??= {})[ph] = (fx.wetPhases[ph] ?? 0) + 1; }
   SHADOW.update();
 }
 const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : null);
@@ -449,11 +469,11 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
   for (let g = 0; g < LADDER.length; g++) {
     const t0 = performance.now();
     SHADOW.setLevel(at('shadows', g)); O.view.castShadow = O.view.receiveShadow = at('shadows', g).cascades > 0;
-    POST.setLevel(at('post', g));
-    POST.render(O.world, camera, rect); syncFrame();
+    POST.setLevel(at('post', g)); O.water.setLevel(at('water', g));
+    O.water.update(camera, rect, 0); POST.render(O.world, camera, rect); syncFrame();
     fx.warm.push({ level: g, ms: +(performance.now() - t0).toFixed(1) });
   }
-  applyShadows(); applyPost();
+  applyShadows(); applyPost(); applyWater();
 }
 applyLevel(G.level);
 
@@ -636,6 +656,7 @@ let menuByTour = false;
 const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
   const v = VQ.inspect().find((e) => e.id === 'shadows');
   const pv = VQ.inspect().find((e) => e.id === 'post');
+  const wv = VQ.inspect().find((e) => e.id === 'water');
   return [
     { kind: 'label', id: 'shadows-why', text: v.pinned ? `Shadows: ${v.name}, held by you.` : `Shadows: ${v.name}, chosen for this device. ${v.why}`, tone: 'dim' },
     { kind: 'choice', id: 'shadows', label: 'Shadows', value: v.pinned ? String(v.level) : 'auto',
@@ -645,6 +666,10 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
     { kind: 'choice', id: 'post', label: 'Post-processing', value: pv.pinned ? String(pv.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.POST_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('post', clock); else VQ.pin('post', +val, clock); UI.invalidate(); } },
+    { kind: 'label', id: 'water-why', text: O.water.mode !== 'shaded' ? `Water is plain: ${O.water.reason}` : wv.pinned ? `Water: ${wv.name}, held by you.` : `Water: ${wv.name}, chosen for this device. ${wv.why}`, tone: 'dim' },
+    { kind: 'choice', id: 'water', label: 'Water', value: wv.pinned ? String(wv.level) : 'auto',
+      options: [{ value: 'auto', label: 'Automatic' }, ...K.WATER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
+      onChange: (val) => { if (val === 'auto') VQ.unpin('water', clock); else VQ.pin('water', +val, clock); UI.invalidate(); } },
     { kind: 'choice', id: 'hour', label: 'Time of day', value: SKY.fixed === null ? 'cycle' : String(SKY.fixed),
       options: [{ value: 'cycle', label: 'Passing' }, { value: '8', label: 'Morning' }, { value: '12.5', label: 'Noon' }, { value: '17.5', label: 'Evening' }, { value: '23', label: 'Night' }],
       onChange: (val) => { SKY.fixed = val === 'cycle' ? null : +val; updateSky(true); UI.invalidate(); } },
@@ -1104,10 +1129,12 @@ function loop(now) {
   if (!cap || now - lastRender >= 1000 / cap - 2) {
     updateSky();
     GPU.begin('baseline');
+    L.water.update(camera, half[0], clock / 1000);
     L.calls = B.render(L.world, camera, half[0]).calls;
     GPU.end();
     // Tagged with the shadow level it was drawn at; results arrive a few frames later.
-    GPU.begin(`o${VQ.level('shadows')}.${VQ.level('post')}`);
+    GPU.begin(`o${VQ.level('shadows')}.${VQ.level('post')}.${VQ.level('water')}`);
+    O.water.update(camera, half[1], clock / 1000);
     O.calls = POST.render(O.world, camera, half[1]).calls;
     GPU.end();
     lastRender = now;
@@ -1172,7 +1199,7 @@ function loop(now) {
   if (frame % 30 === 0) SHADOW.adopt();
   GPU.poll();
   if (BENCH) {
-    for (const r of GPU.results) if (r.tag === 'baseline') fx.gpu.baseline.push(+r.ms.toFixed(3)); else { const [sh, po] = r.tag.slice(1).split('.'); fx.gpu.origin.push([+sh, +r.ms.toFixed(3), +po]); }
+    for (const r of GPU.results) if (r.tag === 'baseline') fx.gpu.baseline.push(+r.ms.toFixed(3)); else { const [sh, po, wa] = r.tag.slice(1).split('.'); fx.gpu.origin.push([+sh, +r.ms.toFixed(3), +po, +wa]); }
     if (frame % 60 === 0) fx.unadoptedMax = Math.max(fx.unadoptedMax ?? 0, SHADOW.unadopted());
   }
   GPU.results.length = 0;
@@ -1203,7 +1230,8 @@ async function finish() {
       return { count: ENT.size, tick: ENT.tick, droppedTime: +ENT.droppedTime.toFixed(3), systems: ENT.systemStats.map((s) => ({ name: s.name, runs: s.runs, maxMs: +s.maxMs.toFixed(3), meanMs: +(s.totalMs / Math.max(1, s.runs)).toFixed(4), failures: s.failures, thinned: s.thinned, stopped: s.stopped })), herd: { ...herdStats }, snapshotBytes: snap.length, roundTrip: { loaded: r.loaded, refused: r.refused.length, same: JSON.stringify(w2.snapshot()) === snap } };
     })(),
     fx: {
-      mode: SHADOW.mode, reason: SHADOW.reason, post: { mode: POST.mode, reason: POST.reason, hdr: POST.hdr, compiled: POST.compiled(), sweep: fx.postSweep ?? null }, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
+      mode: SHADOW.mode, reason: SHADOW.reason, post: { mode: POST.mode, reason: POST.reason, hdr: POST.hdr, compiled: POST.compiled(), sweep: fx.postSweep ?? null },
+      water: { mode: O.water.mode, reason: O.water.reason, bodies: WATER.bodies, cascades: WATER.cascades.map((c) => ({ body: c.body, drop: +c.drop.toFixed(1) })), notes: WATER.notes, stats: O.water.stats, compiled: O.water.compiled(), wetFrames: fx.wetFrames ?? 0, wetPhases: fx.wetPhases ?? {}, buildMs: fx.waterBuildMs, sweep: fx.waterSweep ?? null }, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
       sweep: fx.sweep ?? null, warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, gpu: fx.gpu, unadoptedMax: fx.unadoptedMax ?? 0,
       changes: VQ.log.slice(), now: VQ.inspect(), sky: { startHour: SKY.startHour, secondsPerHour: SKY.secondsPerHour, endHour: +skyNow.hour.toFixed(2) },
     },
@@ -1348,6 +1376,50 @@ async function fxSweep() {
     post.push(...rows);
   }
   fx.postSweep = post;
+  // Water, from the lake's shore and from above, at one shadow and post level. The footprint is
+  // the share of the finished picture that changes when the water is hidden: the same lakes
+  // must show at every level.
+  VQ.pin('post', 2, 0);
+  const grab = () => {
+    if (!gl) return null;
+    const x = Math.round(rect[0] * pr), y = Math.round(rect[1] * pr), w = Math.round(rect[2] * pr), h = Math.round(rect[3] * pr);
+    const px = new Uint8Array(w * h * 4);
+    gl.readPixels(x, y, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    return px;
+  };
+  let shore = null;
+  for (let d = 0; d < 1500 && shore === null; d += 4) if (WATER.levelAt(START.x - d, START.z) !== null) shore = START.x - d;
+  const wviews = shore === null ? [] : [
+    { name: 'lakeside', at: [shore + 30, F.height(shore + 30, START.z) + 1.8, START.z], look: [shore - 200, -24, START.z - 20] },
+    { name: 'over the lake', at: [shore + 40, 60, START.z + 40], look: [shore - 160, -24, START.z - 60] },
+  ];
+  const wrows = [];
+  for (const v of wviews) {
+    camera.position.set(...v.at); camera.lookAt(...v.look);
+    for (let level = 0; level < K.WATER_LEVELS.length; level++) {
+      VQ.pin('water', level, 0);
+      const draw = () => { updateSky(); O.water.update(camera, rect, performance.now() / 1000); POST.render(O.world, camera, rect); };
+      const t0 = performance.now();
+      draw(); syncFrame();
+      const firstMs = performance.now() - t0;
+      for (let i = 0; i < 20; i++) { await raf(); draw(); }
+      GPU.poll(); GPU.results.length = 0;
+      for (let i = 0; i < 60; i++) { await raf(); GPU.begin('sweep'); draw(); GPU.end(); GPU.poll(); }
+      for (let i = 0; i < 12; i++) { await raf(); GPU.poll(); }
+      const ms = GPU.take('sweep').sort((a, b) => a - b);
+      await raf(); draw(); const withWater = grab();
+      O.water.group.visible = false; POST.render(O.world, camera, rect); const without = grab(); O.water.group.visible = true;
+      let changed = 0, n = 0;
+      if (withWater && without) for (let i = 0; i < withWater.length; i += 4 * 3) { n++; if (Math.abs(withWater[i] - without[i]) + Math.abs(withWater[i + 1] - without[i + 1]) + Math.abs(withWater[i + 2] - without[i + 2]) > 24) changed++; }
+      const coverage = await probe.measure(O.world, camera);
+      wrows.push({
+        view: v.name, level, name: K.WATER_LEVELS[level].name, firstFrameMs: +firstMs.toFixed(1),
+        gpuMs: ms.length ? { n: ms.length, p50: +ms[ms.length >> 1].toFixed(3), p95: +ms[Math.floor(0.95 * (ms.length - 1))].toFixed(3), max: +ms[ms.length - 1].toFixed(3) } : null,
+        coverage: +coverage.toFixed(4), footprint: n ? +(changed / n).toFixed(4) : null, mode: O.water.mode,
+      });
+    }
+  }
+  fx.waterSweep = { shore, rows: wrows };
   VQ.reset(0);
   SKY.fixed = null;
   // Back to automatic: the rig is rebuilt with new shadow maps. Draw that once here and record

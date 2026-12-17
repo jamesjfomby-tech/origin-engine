@@ -60,9 +60,11 @@ function summarizeFx(fx: any) {
   };
   const byLevel: Record<string, number[]> = {};
   const byPost: Record<string, number[]> = {};
-  for (const [level, ms, post] of fx.gpu.origin as [number, number, number?][]) {
+  const byWater: Record<string, number[]> = {};
+  for (const [level, ms, post, water] of fx.gpu.origin as [number, number, number?, number?][]) {
     (byLevel[`level${level}`] ??= []).push(ms);
     if (post !== undefined) (byPost[`level${post}`] ??= []).push(ms);
+    if (water !== undefined) (byWater[`level${water}`] ??= []).push(ms);
   }
   return {
     mode: fx.mode, reason: fx.reason, gpuTimer: fx.gpuTimer, disjoint: fx.disjoint, dropped: fx.dropped,
@@ -71,8 +73,10 @@ function summarizeFx(fx: any) {
       baseline: q(fx.gpu.baseline),
       originByShadowLevel: Object.fromEntries(Object.entries(byLevel).map(([k, v]) => [k, q(v)])),
       originByPostLevel: Object.fromEntries(Object.entries(byPost).map(([k, v]) => [k, q(v)])),
+      originByWaterLevel: Object.fromEntries(Object.entries(byWater).map(([k, v]) => [k, q(v)])),
     },
     post: fx.post ?? null,
+    water: fx.water ?? null,
     warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, unadoptedMax: fx.unadoptedMax, changes: fx.changes, now: fx.now, sky: fx.sky,
   };
 }
@@ -368,6 +372,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         console.log(`  post ${f.post.mode} (hdr ${f.post.hdr}, ${f.post.compiled} programs): ${f.post.reason}; warm while loading ${JSON.stringify((f.warm ?? []).map((w: any) => w.ms))} ms`);
         console.log(`  post sweep ${ps}`);
         console.log(`  tour gpu by post level: ${pl}`);
+      }
+      if (f.water) {
+        const w = f.water;
+        const ws = (w.sweep?.rows ?? []).map((x: any) => `${x.view}/${x.level}: gpu ${x.gpuMs?.p50 ?? "-"} ms, first ${x.firstFrameMs} ms, cov ${x.coverage}, footprint ${x.footprint}`).join("; ");
+        console.log(`  water ${w.mode} (${w.compiled} programs, built in ${w.buildMs} ms): ${w.bodies.map((b: any) => `${b.name} ${Math.round(b.area / 1e4)} ha`).join(", ")}; cascades ${JSON.stringify(w.cascades)}; notes ${JSON.stringify(w.notes)}; renders ${JSON.stringify(w.stats)}; frames under water ${w.wetFrames} ${JSON.stringify(w.wetPhases ?? {})}`);
+        console.log(`  water sweep (shore x ${w.sweep?.shore}) ${ws}`);
+        console.log(`  tour gpu by water level: ${Object.entries(f.tourGpuMs.originByWaterLevel).map(([k, v]: [string, any]) => `${k} ${v.n} frames p50/p95 ${v.p50}/${v.p95}`).join(", ")}`);
       }
     }
     if (s.spatial) console.log(`  spatial ${s.spatial.panning} on a ${s.spatial.context?.state ?? "missing"} context: frame mean/P95/max ${s.spatial.frameMs.mean}/${s.spatial.frameMs.p95}/${s.spatial.frameMs.max} ms, started ${s.spatial.started}, dropped ${s.spatial.droppedQuiet} too quiet and ${s.spatial.droppedOutranked} outranked, stolen ${s.spatial.stolen}, rays ${s.spatial.rays}, errors ${s.spatial.errors}, cap ${s.spatial.cap}, check ${s.spatial.check ? (s.spatial.check.ok ? "passed" : "FAILED") + " " + JSON.stringify(s.spatial.check) : "missing"}`);
