@@ -263,7 +263,12 @@ test("mute silences the mix and the built-in sounds synthesise without errors", 
 });
 
 test("cost: 500 emitters with a 16-voice pool mix in well under a millisecond", () => {
-  const a = new SpatialAudio({ context: () => fakeContext().ctx, sounds: { call: counted({ loop: true, range: 120 }).sound }, voices: 16, occluded: () => false, raysPerFrame: 6 });
+  // The pool's budget reads an injected clock that charges every mix 0.05 ms (under its 0.3 ms
+  // budget), so the cap cannot step down on a slow runner (section 25.3). The cost itself is
+  // still measured on the real clock below.
+  let fake = 0;
+  const now = () => (fake += 0.05);
+  const a = new SpatialAudio({ context: () => fakeContext().ctx, sounds: { call: counted({ loop: true, range: 120 }).sound }, voices: 16, occluded: () => false, raysPerFrame: 6, now });
   a.start();
   for (let i = 0; i < 500; i++) a.loop("call", { x: Math.cos(i) * (5 + i / 4), y: 0, z: Math.sin(i) * (5 + i / 4) });
   steps(a, L(), 30);
@@ -273,6 +278,8 @@ test("cost: 500 emitters with a 16-voice pool mix in well under a millisecond", 
     for (let i = 0; i < 60; i++) a.update(L(Math.sin(i) * 10, Math.cos(i) * 10, i * 0.05), 1 / 60);
     best = Math.min(best, (performance.now() - t0) / 60);
   }
+  assert.equal(a.voiceCap, 16, "the cap held: the injected clock kept every mix under budget");
   assert.equal(a.stats.voiced, 16);
+  assert.ok(Math.abs(a.stats.lastMs - 0.05) < 1e-9, "the pool read the injected clock, not the real one");
   assert.ok(best < 0.5, `${best.toFixed(3)} ms a frame`);
 });
