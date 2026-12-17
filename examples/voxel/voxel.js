@@ -810,6 +810,70 @@ const warmFrom = Q.get('warm') ? PHASES.findIndex((p) => p.name === 'Fly') : -1;
 
 // ---------- record ----------
 // Why the origin side missed ground, when it did: everything known when the sample was taken.
+// Holes near edits: every edit sphere in front of the camera is projected into the probe's
+// mask, with a margin, when the sample is taken; hole pixels inside any of them count.
+const EDIT_MARGIN = 2;
+function editsInView() {
+  camera.updateMatrixWorld();
+  const { width, height } = probe.size;
+  const tanY = Math.tan((camera.fov * Math.PI) / 360);
+  const out = [];
+  const v = new T3.Vector3();
+  for (const e of O.vox.edits) {
+    v.set(e.x, e.y, e.z).applyMatrix4(camera.matrixWorldInverse);
+    const depth = -v.z;
+    if (depth <= camera.near) {
+      // The camera is inside or beside the edit: the whole view is near it.
+      if (v.length() <= e.r + EDIT_MARGIN) out.push({ cx: width / 2, cy: height / 2, rad: Infinity });
+      continue;
+    }
+    v.applyMatrix4(camera.projectionMatrix);
+    if (Math.abs(v.x) > 1.5 || Math.abs(v.y) > 1.5) continue;
+    const rad = ((e.r + EDIT_MARGIN) / (depth * tanY)) * (height / 2);
+    out.push({ cx: ((v.x + 1) / 2) * width, cy: ((v.y + 1) / 2) * height, rad });
+  }
+  return out;
+}
+// Each such pixel is classed by how deep its ray goes under the exact surface after the
+// expected hit (the field's density is close to the distance from the surface there). Half a
+// voxel or more, at the level drawn there, is see-through ground: a missing or stale surface
+// the ray passes through. Less is a ray grazing a silhouette, where the mesh sits a few
+// centimetres inside the exact surface.
+const holeRay = new T3.Raycaster();
+function drawnVoxelAt(x, z) {
+  let best = null;
+  for (const c of O.vox.drawn()) {
+    const s = c.cells * c.voxel;
+    if (x >= c.cx * s && x < (c.cx + 1) * s && z >= c.cz * s && z < (c.cz + 1) * s && (!best || c.voxel < best.voxel)) best = c;
+  }
+  return best;
+}
+function holesNearEdits(near, pixels, cam) {
+  const { width, height } = probe.size;
+  let n = 0, seeThrough = 0, maxDepth = 0, stale = 0;
+  const detail = [];
+  for (const [i, j] of pixels) {
+    const x = i + 0.5, y = j + 0.5;
+    if (!near.some((c) => (x - c.cx) ** 2 + (y - c.cy) ** 2 <= c.rad * c.rad)) continue;
+    n++;
+    holeRay.setFromCamera({ x: (x / width) * 2 - 1, y: (y / height) * 2 - 1 }, cam);
+    const o = holeRay.ray.origin, d = holeRay.ray.direction;
+    const t0 = col.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 1500, 0.2);
+    if (t0 === null) continue;
+    let depth = 0;
+    for (let t = t0; t < t0 + 3; t += 0.05) depth = Math.max(depth, col.density(o.x + d.x * t, o.y + d.y * t, o.z + d.z * t));
+    const hx = o.x + d.x * t0, hz = o.z + d.z * t0;
+    const c = drawnVoxelAt(hx, hz);
+    const voxel = c ? c.voxel : 1;
+    const old = !!c && c.version < c.want;
+    if (old) stale++;
+    maxDepth = Math.max(maxDepth, depth);
+    const through = depth >= voxel / 2;
+    if (through) seeThrough++;
+    if (detail.length < 8) detail.push({ t: +t0.toFixed(1), depth: +depth.toFixed(2), voxel, stale: old, through });
+  }
+  return { pixels: n, seeThrough, staleChunkPixels: stale, maxDepthM: +maxDepth.toFixed(2), detail };
+}
 function dipContext() {
   const p = camera.position, P = PHASES[tour.i];
   const surface = col.groundY(p.x, p.z);
@@ -834,7 +898,7 @@ function trackEdits() {
   if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
   if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
+const rec = { editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -989,12 +1053,18 @@ function loop(now) {
     for (const a of AV) a.visible = false;
     // The frame is captured now: the result resolves later, once the worker's expectation is back.
     const at = frame, ctx = BENCH ? dipContext() : null;
+    const near = BENCH ? editsInView() : null, snap = near?.length ? camera.clone() : null;
     probe.measure(L.world, camera).then((v) => { L.ground = v; if (BENCH) rec.groundL.push([at, +v.toFixed(4)]); });
     probe.measure(O.world, camera).then((v) => {
       O.ground = v;
       if (!BENCH) return;
       rec.groundR.push([at, +v.toFixed(4)]);
       if (v < 0.99) rec.dips.push({ ...ctx, resolvedFrame: frame, coverage: +v.toFixed(4), holes: { ...probe.lastHoles } });
+      if (near.length) {
+        rec.editSamples++;
+        const px = holesNearEdits(near, probe.lastHolePixels, snap);
+        if (px.pixels) rec.editHoles.push({ ...ctx, resolvedFrame: frame, coverage: +v.toFixed(4), ...px, editsInView: near.length });
+      }
     });
     for (const a of AV) a.visible = true;
   }
@@ -1026,7 +1096,7 @@ async function finish() {
   await saveMemory();
   window.__originBench = {
     version: K.version, backend: B.backend, backendReason: B.reason, renderer: RENDERER_NAME, exec, deviceClass: CLASS,
-    viewport: [W, Hh], calibration: CAL, memory: memNote, rec,
+    viewport: [W, Hh], calibration: CAL, memory: memNote, rec, editSwaps: { together: O.vox.stats.editSwaps, forced: O.vox.stats.forcedEditSwaps },
     changes: G.masker.log, flips10s: G.masker.flipsWithin(10000), events: G.events, moments: G.moments.history,
     gate: GATE.log, pace: PACE.decisions, teleports, zonesLearned: ZM.state.zones, pool: { ...POOL.stats, healthy: POOL.healthy },
     origin: { ...O.vox.stats }, typical: { ...L.vox.stats },
@@ -1097,7 +1167,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, rec, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';

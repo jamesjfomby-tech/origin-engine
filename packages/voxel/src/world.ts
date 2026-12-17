@@ -80,6 +80,12 @@ export interface VoxelChunk extends ChunkJobSpec {
   mainOnly: boolean;
   /** Edits this chunk does not show yet: [edit version, update count when it landed]. */
   pendingEdits?: [number, number][];
+  /**
+   * A rebuilt mesh for a drawn chunk, held until every drawn chunk sharing its edits has one
+   * too, so an edit appears on all of them in the same frame (no seam between a new pit wall
+   * and a neighbour's old surface). `since` is the update it was staged in.
+   */
+  staged?: { mesh: ChunkMesh; version: number; since: number } | null;
 }
 
 export interface VoxelStats {
@@ -96,6 +102,9 @@ export interface VoxelStats {
   staleVisibleAge: number;
   builtMain: number;
   builtOffThread: number;
+  /** Edited meshes swapped in together, and swaps forced after waiting maxStageUpdates for a group. */
+  editSwaps: number;
+  forcedEditSwaps: number;
   inflight: number;
   lastMs: number;
 }
@@ -123,7 +132,12 @@ export class VoxelWorld {
   editVersion = 0;
   /** Calls to update(), the clock for edit lag. */
   updates = 0;
-  readonly stats: VoxelStats = { desired: 0, ready: 0, visible: 0, uncovered: 0, missingNear: 0, stale: 0, staleVisible: 0, staleVisibleAge: 0, builtMain: 0, builtOffThread: 0, inflight: 0, lastMs: 0 };
+  /**
+   * Updates a staged edit mesh waits for the rest of its group before it is swapped in
+   * anyway (digging that never pauses would otherwise hold a group back for good).
+   */
+  maxStageUpdates = 180;
+  readonly stats: VoxelStats = { desired: 0, ready: 0, visible: 0, uncovered: 0, missingNear: 0, stale: 0, staleVisible: 0, staleVisibleAge: 0, builtMain: 0, builtOffThread: 0, editSwaps: 0, forcedEditSwaps: 0, inflight: 0, lastMs: 0 };
   private field;
   private columnBounds = new Map<string, [number, number]>();
   private focus: Focus = { id: "traveler", x: 0, y: 0, z: 0 };
@@ -317,12 +331,68 @@ export class VoxelWorld {
     return { spec: this.spec, edits, version: c.want, level: c.level, cx: c.cx, cy: c.cy, cz: c.cz, cells: c.cells, voxel: c.voxel };
   }
 
-  private install(c: VoxelChunk, mesh: ChunkMesh, version: number): void {
-    if (version < c.version) return;
+  /** Returns true when the mesh on screen changed. */
+  private install(c: VoxelChunk, mesh: ChunkMesh, version: number): boolean {
+    if (version < c.version) return false;
+    // A drawn chunk catching up with an edit: hold the mesh until its edit group is ready.
+    if (c.mesh && c.visible && c.pendingEdits?.some((e) => e[0] <= version)) {
+      if (!c.staged || version >= c.staged.version) c.staged = { mesh, version, since: c.staged?.since ?? this.updates };
+      return false;
+    }
+    this.swapIn(c, mesh, version);
+    return true;
+  }
+
+  private swapIn(c: VoxelChunk, mesh: ChunkMesh, version: number): void {
     c.mesh = mesh;
     c.version = version;
     c.revision++;
     if (c.pendingEdits) c.pendingEdits = c.pendingEdits.filter((e) => e[0] > version);
+    if (c.staged && c.staged.version <= version) c.staged = null;
+  }
+
+  /** The newest edit version a chunk has a mesh for, drawn or staged. */
+  private built(c: VoxelChunk): number {
+    return Math.max(c.version, c.staged?.version ?? -1);
+  }
+
+  /**
+   * Swap staged edit meshes in by group: a staged mesh goes in once every drawn, wanted chunk
+   * that also lacks one of the edits it shows has a mesh for that edit as well. Chunks that
+   * are no longer drawn need no group. Returns meshes swapped in.
+   */
+  private commitStaged(): number {
+    const staged = [...this.chunks.values()].filter((c) => c.staged);
+    if (!staged.length) return 0;
+    // Drawn chunks still missing an edit, by edit version.
+    const lacking = new Map<number, VoxelChunk[]>();
+    for (const c of this.chunks.values()) {
+      if (!c.visible || !c.desired || !c.mesh || !c.pendingEdits) continue;
+      for (const [v] of c.pendingEdits) {
+        let l = lacking.get(v);
+        if (!l) lacking.set(v, (l = []));
+        l.push(c);
+      }
+    }
+    let n = 0;
+    for (const c of staged) {
+      const st = c.staged!;
+      let ready = !c.visible;
+      if (!ready) {
+        ready = true;
+        for (const [v] of c.pendingEdits ?? []) {
+          if (v > st.version) continue;
+          if ((lacking.get(v) ?? []).some((o) => this.built(o) < v)) { ready = false; break; }
+        }
+      }
+      const forced = !ready && this.updates - st.since >= this.maxStageUpdates;
+      if (!ready && !forced) continue;
+      this.swapIn(c, st.mesh, st.version);
+      if (forced) this.stats.forcedEditSwaps++;
+      else this.stats.editSwaps++;
+      n++;
+    }
+    return n;
   }
 
   /** Advance streaming for a traveler at (x, y, z). Returns chunks whose mesh changed. */
@@ -367,9 +437,8 @@ export class VoxelWorld {
         if (!c) continue;
         if (c.requested === r.version) c.requested = -1;
         if (r.version >= c.version) {
-          this.install(c, r, r.version);
+          if (this.install(c, r, r.version)) changed++;
           this.stats.builtOffThread++;
-          changed++;
         }
       }
       for (const j of this.builder.failed()) {
@@ -419,7 +488,7 @@ export class VoxelWorld {
     //    nearest first, weighted by attention.
     const todo: { c: VoxelChunk; p: number; edited: boolean }[] = [];
     for (const c of this.chunks.values()) {
-      if (!c.desired || (c.mesh && c.version >= c.want)) continue;
+      if (!c.desired || (c.mesh && this.built(c) >= c.want)) continue;
       const s = this.chunkSize(c.level);
       const mx = (c.cx + 0.5) * s, my = (c.cy + 0.5) * s, mz = (c.cz + 0.5) * s;
       let dist = Infinity;
@@ -457,12 +526,12 @@ export class VoxelWorld {
         c.buildingVersion = c.want;
       }
       if (c.building.step(deadline)) {
-        this.install(c, c.building.result!, c.buildingVersion);
+        if (this.install(c, c.building.result!, c.buildingVersion)) changed++;
         c.building = null;
         this.stats.builtMain++;
-        changed++;
       }
     }
+    changed += this.commitStaged();
 
     if (changed) dirty = true;
     this.dirty = false;

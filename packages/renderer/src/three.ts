@@ -603,6 +603,17 @@ export class CoverageProbe {
   last = 1;
   /** Where the last measurement's holes were: counts by image third (bottom, middle, top) and the mask size. */
   lastHoles = { bottom: 0, middle: 0, top: 0, expected: 0, width: 0, height: 0 };
+  /**
+   * The last measurement's hole pixels as probe coordinates (x, y from the bottom-left, in
+   * pixels of the width × height mask), at most holePixelLimit of them, so a caller can tell
+   * where the holes were (for example, near a dig).
+   */
+  lastHolePixels: [number, number][] = [];
+  holePixelLimit = 2000;
+  /** Mask size in pixels (the height follows the camera's aspect). */
+  get size(): { width: number; height: number } {
+    return { width: this.width, height: this.height };
+  }
 
   /** Optional exact expectation: does a ray from the camera hit ground within maxDistance? */
   hits?: (ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, maxDistance: number) => boolean;
@@ -686,7 +697,7 @@ export class CoverageProbe {
       expectation = this.expectAsync(cam, this.width, this.height, this.maxDistance);
     } else {
       this.computeExpect(camera);
-      if (!this.expect.length) return (this.last = 1);
+      if (!this.expect.length) { this.lastHolePixels = []; return (this.last = 1); }
     }
     const r = this.b.renderer;
     const scene = world.scene;
@@ -736,7 +747,7 @@ export class CoverageProbe {
       const mask = await expectation;
       expect = [];
       for (let k = 0; k < mask.length; k++) if (mask[k]) expect.push(k);
-      if (!expect.length) return (this.last = 1);
+      if (!expect.length) { this.lastHolePixels = []; return (this.last = 1); }
     }
     const width = this.width;
     const height = this.height;
@@ -744,16 +755,19 @@ export class CoverageProbe {
     const rowBytes = pixels.length / height;
     let holes = 0;
     const where = { bottom: 0, middle: 0, top: 0, expected: expect.length, width, height };
+    const at: [number, number][] = [];
     for (const k of expect) {
       const i = k % width;
       const j = (k / width) | 0;
       const row = flip ? height - 1 - j : j;
       if (pixels[row * rowBytes + i * 4]! < 128) {
         holes++;
+        if (at.length < this.holePixelLimit) at.push([i, j]);
         if (j < height / 3) where.bottom++; else if (j < (2 * height) / 3) where.middle++; else where.top++;
       }
     }
     this.lastHoles = where;
+    this.lastHolePixels = at;
     return (this.last = 1 - holes / expect.length);
   }
 }

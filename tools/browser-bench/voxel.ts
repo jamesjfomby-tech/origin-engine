@@ -106,6 +106,9 @@ export function summarizeVisit(raw: any) {
     edits: rec.edits.length,
     // Every origin-side sample under 0.99, with what was known when it was taken.
     groundDips: rec.dips ?? [],
+    // Samples where an edit was in view, and those with any hole pixel within 2 m of one.
+    // See-through: the hole pixel's ray crosses 1 m or more of solid ground after the expected hit.
+    holesNearEdits: { samplesWithEditInView: rec.editSamples ?? 0, samplesWithHoles: (rec.editHoles ?? []).length, samplesSeeThrough: (rec.editHoles ?? []).filter((h: any) => h.seeThrough > 0).length, maxPixels: Math.max(0, ...(rec.editHoles ?? []).map((h: any) => h.pixels)), maxSeeThroughPixels: Math.max(0, ...(rec.editHoles ?? []).map((h: any) => h.seeThrough ?? 0)), editSwaps: raw.editSwaps ?? null, samples: rec.editHoles ?? [] },
     // Edit to render. visible: frames until no drawn origin chunk showed a pre-edit mesh;
     // all: until no chunk at any level waited on the edit. Each entry: [edit frame, frames, phase].
     // Each frame: frames since the oldest edit a drawn origin chunk does not show yet
@@ -321,6 +324,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   for (const [i, s] of r.visits.entries()) {
     console.log(`visit ${i + 1}: ${s.frames} frames, FPS ${s.fps}, P95 ${s.frameMs.p95} P99 ${s.frameMs.p99}, stalls>50 ${s.stallsOver50ms}`);
     console.log(`  ground min typical ${s.groundCoverage.typical.min} origin ${s.groundCoverage.origin.min}; near missing max typical ${s.nearChunksMissing.typical.max} origin ${s.nearChunksMissing.origin.max}`);
+    const hn = s.holesNearEdits, st = hn.samples.filter((h: any) => h.seeThrough > 0);
+    console.log(`  holes near edits: see-through in ${hn.samplesSeeThrough} of ${hn.samplesWithEditInView} samples (max ${hn.maxSeeThroughPixels} px)${st.length ? " " + JSON.stringify(st.slice(0, 6).map((h: any) => [h.phase, h.frame, h.seeThrough, h.coverage, h.sinceEditFrames])) : ""}; grazing only in ${hn.samplesWithHoles - hn.samplesSeeThrough} (max ${hn.maxPixels} px); edit swaps ${JSON.stringify(hn.editSwaps)}`);
     console.log(`  streaming P95/max typical ${s.mainThreadStreamingMs.typical.p95}/${s.mainThreadStreamingMs.typical.max} origin ${s.mainThreadStreamingMs.origin.p95}/${s.mainThreadStreamingMs.origin.max}`);
     if (s.slice38) console.log(`  input sample P95/max ${s.slice38.sampleMs.p95}/${s.slice38.sampleMs.max} ms over ${s.slice38.events} events, latency max ${s.slice38.latencyMsMax} ms, ${s.slice38.health.status}`);
     if (s.spatial) console.log(`  spatial ${s.spatial.panning} on a ${s.spatial.context?.state ?? "missing"} context: frame mean/P95/max ${s.spatial.frameMs.mean}/${s.spatial.frameMs.p95}/${s.spatial.frameMs.max} ms, started ${s.spatial.started}, dropped ${s.spatial.droppedQuiet} too quiet and ${s.spatial.droppedOutranked} outranked, stolen ${s.spatial.stolen}, rays ${s.spatial.rays}, errors ${s.spatial.errors}, cap ${s.spatial.cap}, check ${s.spatial.check ? (s.spatial.check.ok ? "passed" : "FAILED") + " " + JSON.stringify(s.spatial.check) : "missing"}`);
