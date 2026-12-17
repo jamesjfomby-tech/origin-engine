@@ -538,6 +538,9 @@ export class VoxelView {
   private meshes = new Map<string, any>();
   private material: any;
   uploads = 0;
+  /** Shadow flags for chunk meshes, set on each new mesh (slice 47 sun shadows). */
+  castShadow = false;
+  receiveShadow = false;
 
   constructor(b: ThreeBackend, world: ThreeWorld, source: { chunks: Map<string, VoxelChunkLike> }) {
     this.b = b;
@@ -574,6 +577,8 @@ export class VoxelView {
           m.geometry = g;
         } else {
           m = new T.Mesh(g, this.material);
+          m.castShadow = this.castShadow;
+          m.receiveShadow = this.receiveShadow;
           this.group.add(m);
           this.meshes.set(c.key, m);
         }
@@ -719,6 +724,9 @@ export class CoverageProbe {
       o.material = this.whiteFor(o.material);
     });
     r.setScissorTest(false);
+    // The mask is flat white: shadow maps are not needed for it, so they are not redrawn.
+    const shadowAuto = r.shadowMap?.autoUpdate;
+    if (r.shadowMap) r.shadowMap.autoUpdate = false;
     r.setRenderTarget(this.target);
     r.setViewport(0, 0, this.width, this.height);
     r.clear();
@@ -735,6 +743,7 @@ export class CoverageProbe {
       pixels = buf;
     }
     r.setRenderTarget(null);
+    if (r.shadowMap) r.shadowMap.autoUpdate = shadowAuto;
     scene.background = saved.bg;
     scene.fog = saved.fog;
     if (world.sky) world.sky.visible = saved.sky;

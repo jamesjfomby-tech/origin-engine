@@ -1,0 +1,253 @@
+/**
+ * Adaptive visual quality (spec 23.4, slice 47): the levels of each optional effect and the
+ * rules that move them. Nothing here draws; the three.js side (look.ts) applies a level.
+ *
+ *  - Every effect is optional detail (section 1). Its levels run richest first, and the last
+ *    level is the cheapest the effect has (often off). No level may change ground, terrain,
+ *    dungeon geometry or gameplay: effects only change how the same surfaces are lit and
+ *    shaded, so the coverage probe must read the same at every level (measured).
+ *  - VisualQuality follows the zero-settings governor (section 24). The governor already
+ *    measures frame cost, waits for a masking moment (slice 42) and records why it moved, so
+ *    an effect changes only when the governor's level changes, in the same masked frame, and
+ *    the effect's log carries the governor's reason. Each effect maps governor levels to its
+ *    own levels, so a device the governor runs richer gets richer effects.
+ *  - A pin holds an effect at a level whatever the governor does; reset() removes every pin
+ *    and returns each effect to the governor's mapping.
+ *  - GpuTimer measures what a draw costs on the GPU (EXT_disjoint_timer_query_webgl2), so
+ *    each level's cost is measured rather than inferred from a vsync-locked frame time.
+ */
+
+export interface EffectLevel {
+  /** Short name for logs and menus. */
+  name: string;
+}
+
+export interface ShadowLevel extends EffectLevel {
+  /** Cascades of the sun's shadow map; 0 is off. */
+  cascades: number;
+  /** Shadow map size per cascade, texels. */
+  size: number;
+  /** How far from the camera shadows are drawn, m. */
+  far: number;
+  /** Softer, wider shadow filtering at the richest levels. */
+  soft: boolean;
+}
+
+/** Sun shadows, richest first. The last level is off: lighting stays, shadows go. */
+export const SHADOW_LEVELS: ShadowLevel[] = [
+  { name: "4 cascades, 2048", cascades: 4, size: 2048, far: 420, soft: true },
+  { name: "3 cascades, 2048", cascades: 3, size: 2048, far: 300, soft: true },
+  { name: "2 cascades, 1024", cascades: 2, size: 1024, far: 200, soft: false },
+  { name: "1 cascade, 1024", cascades: 1, size: 1024, far: 110, soft: false },
+  { name: "off", cascades: 0, size: 0, far: 0, soft: false },
+];
+
+export interface EffectSpec<L extends EffectLevel = EffectLevel> {
+  id: string;
+  label: string;
+  levels: L[];
+  /** The effect's level at each governor level (governor level 0 is the richest). */
+  byGovernor: number[];
+}
+
+export interface VisualChange {
+  t: number;
+  effect: string;
+  from: number;
+  to: number;
+  /** "governor", "pin", "unpin" or "reset". */
+  cause: string;
+  /** How the change was hidden (the governor's mask), when it followed the governor. */
+  maskedBy?: string;
+  reason: string;
+}
+
+export class VisualQuality {
+  readonly effects = new Map<string, EffectSpec>();
+  readonly log: VisualChange[] = [];
+  private levels = new Map<string, number>();
+  private pins = new Map<string, number>();
+  private governor: number;
+  /** Called with each change, after it is applied and logged. */
+  onChange?: (change: VisualChange, spec: EffectSpec) => void;
+
+  constructor(effects: EffectSpec[], governorLevel: number) {
+    this.governor = governorLevel;
+    for (const e of effects) this.add(e);
+  }
+
+  add(spec: EffectSpec): void {
+    if (!spec.levels.length) throw new Error(`${spec.id}: an effect needs at least one level`);
+    if (!spec.byGovernor.length) throw new Error(`${spec.id}: byGovernor is empty`);
+    for (const l of spec.byGovernor) if (!(l >= 0 && l < spec.levels.length)) throw new Error(`${spec.id}: byGovernor names level ${l}, which does not exist`);
+    this.effects.set(spec.id, spec);
+    this.levels.set(spec.id, this.mapped(spec));
+  }
+
+  private mapped(spec: EffectSpec): number {
+    const g = Math.max(0, Math.min(spec.byGovernor.length - 1, this.governor));
+    return spec.byGovernor[g]!;
+  }
+
+  level(id: string): number {
+    const l = this.levels.get(id);
+    if (l === undefined) throw new Error(`unknown effect ${id}`);
+    return l;
+  }
+
+  setting<L extends EffectLevel>(id: string): L {
+    return this.effects.get(id)!.levels[this.level(id)] as L;
+  }
+
+  pinned(id: string): number | null {
+    return this.pins.get(id) ?? null;
+  }
+
+  private move(id: string, to: number, t: number, cause: string, reason: string, maskedBy?: string): void {
+    const from = this.level(id);
+    if (from === to) return;
+    this.levels.set(id, to);
+    const spec = this.effects.get(id)!;
+    const change: VisualChange = { t, effect: id, from, to, cause, reason, ...(maskedBy ? { maskedBy } : {}) };
+    this.log.push(change);
+    if (this.log.length > 500) this.log.splice(0, this.log.length - 500);
+    this.onChange?.(change, spec);
+  }
+
+  /**
+   * The governor's level changed (or was set). Call in the frame the governor applies it,
+   * with its reason and mask. Pinned effects stay where they are.
+   */
+  follow(governorLevel: number, t: number, reason: string, maskedBy?: string): void {
+    this.governor = governorLevel;
+    for (const [id, spec] of this.effects) {
+      if (this.pins.has(id)) continue;
+      const to = this.mapped(spec);
+      const name = spec.levels[to]!.name;
+      this.move(id, to, t, "governor", `${spec.label} ${name}: detail level ${governorLevel + 1}. ${reason}`, maskedBy);
+    }
+  }
+
+  /** Hold an effect at a level whatever the governor does (the player's choice). */
+  pin(id: string, level: number, t: number): void {
+    const spec = this.effects.get(id);
+    if (!spec) throw new Error(`unknown effect ${id}`);
+    if (!(level >= 0 && level < spec.levels.length)) throw new Error(`${id} has no level ${level}`);
+    this.pins.set(id, level);
+    this.move(id, level, t, "pin", `${spec.label} pinned to ${spec.levels[level]!.name}.`);
+  }
+
+  unpin(id: string, t: number): void {
+    const spec = this.effects.get(id);
+    if (!spec || !this.pins.delete(id)) return;
+    this.move(id, this.mapped(spec), t, "unpin", `${spec.label} back to automatic: ${spec.levels[this.mapped(spec)]!.name}.`);
+  }
+
+  /** Remove every pin; every effect follows the governor again. */
+  reset(t: number): void {
+    const pinned = [...this.pins.keys()];
+    this.pins.clear();
+    for (const id of pinned) {
+      const spec = this.effects.get(id)!;
+      this.move(id, this.mapped(spec), t, "reset", `${spec.label} reset to automatic: ${spec.levels[this.mapped(spec)]!.name}.`);
+    }
+  }
+
+  /** Where every effect is and why, for a panel or a benchmark. */
+  inspect(): { id: string; label: string; level: number; name: string; pinned: boolean; why: string }[] {
+    return [...this.effects.values()].map((spec) => {
+      const level = this.level(spec.id);
+      const last = [...this.log].reverse().find((c) => c.effect === spec.id);
+      return { id: spec.id, label: spec.label, level, name: spec.levels[level]!.name, pinned: this.pins.has(spec.id), why: last?.reason ?? `${spec.label} ${spec.levels[level]!.name}: starting detail level ${this.governor + 1}.` };
+    });
+  }
+}
+
+/** The subset of WebGL 2 the timer needs (so it can be tested without a GPU). */
+export interface TimerGL {
+  getExtension(name: string): any;
+  createQuery(): any;
+  deleteQuery(q: any): void;
+  beginQuery(target: number, q: any): void;
+  endQuery(target: number): void;
+  getQueryParameter(q: any, pname: number): any;
+  getParameter(pname: number): any;
+  QUERY_RESULT_AVAILABLE: number;
+  QUERY_RESULT: number;
+}
+
+/**
+ * GPU time of what is drawn between begin() and end(), read a few frames later without
+ * stalling. Results from a disjoint period (the GPU was interrupted) are thrown away and
+ * counted. Without the extension it reports available = false and measures nothing.
+ */
+export class GpuTimer {
+  readonly available: boolean;
+  private gl: TimerGL | null;
+  private ext: any;
+  private pending: { q: any; tag: string }[] = [];
+  private active: { q: any; tag: string } | null = null;
+  readonly results: { tag: string; ms: number }[] = [];
+  disjoint = 0;
+  /** Queries dropped because too many were still waiting (the GPU fell far behind). */
+  dropped = 0;
+
+  constructor(gl: TimerGL | null | undefined) {
+    this.gl = gl ?? null;
+    this.ext = this.gl?.getExtension("EXT_disjoint_timer_query_webgl2") ?? null;
+    this.available = !!this.ext;
+  }
+
+  begin(tag: string): void {
+    if (!this.available || this.active) return;
+    if (this.pending.length >= 16) {
+      this.dropped++;
+      return;
+    }
+    const q = this.gl!.createQuery();
+    this.gl!.beginQuery(this.ext.TIME_ELAPSED_EXT, q);
+    this.active = { q, tag };
+  }
+
+  end(): void {
+    if (!this.active) return;
+    this.gl!.endQuery(this.ext.TIME_ELAPSED_EXT);
+    this.pending.push(this.active);
+    this.active = null;
+  }
+
+  /** Collect finished queries, oldest first. Returns how many arrived. */
+  poll(): number {
+    if (!this.available) return 0;
+    const gl = this.gl!;
+    let n = 0;
+    while (this.pending.length) {
+      const p = this.pending[0]!;
+      if (!gl.getQueryParameter(p.q, gl.QUERY_RESULT_AVAILABLE)) break;
+      this.pending.shift();
+      const disjoint = gl.getParameter(this.ext.GPU_DISJOINT_EXT);
+      const ns = gl.getQueryParameter(p.q, gl.QUERY_RESULT);
+      gl.deleteQuery(p.q);
+      if (disjoint) {
+        this.disjoint++;
+        continue;
+      }
+      this.results.push({ tag: p.tag, ms: ns / 1e6 });
+      n++;
+    }
+    if (this.results.length > 20000) this.results.splice(0, this.results.length - 20000);
+    return n;
+  }
+
+  /** Results for one tag (and clear them). */
+  take(tag: string): number[] {
+    const out: number[] = [];
+    for (let i = this.results.length - 1; i >= 0; i--) {
+      if (this.results[i]!.tag === tag) {
+        out.unshift(this.results[i]!.ms);
+        this.results.splice(i, 1);
+      }
+    }
+    return out;
+  }
+}

@@ -46,6 +46,8 @@ try {
   return;
 }
 const T3 = B.THREE;
+// Slice 47 effects (set up once the governor exists; layout() and applyLevel() check them).
+let VQ = null, SHADOW = null;
 $('rnote').textContent = `Renderer: ${B.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}. ${B.reason}`;
 
 // ---------- 24.1: device class (coarse; the GPU string is read, classified, discarded) ----------
@@ -202,7 +204,7 @@ ENT.addSystem({ name: 'follow', stage: 'fixed', order: 3, run(w) {
 const HERD_MESH = [O, L].map((side) => {
   const g = new T3.CapsuleGeometry(0.34, 0.75, 3, 8); g.rotateZ(Math.PI / 2); g.translate(0, 0.55, 0);
   const m = new T3.InstancedMesh(g, new T3.MeshLambertMaterial({ color: 0xffffff }), HERD * 2);
-  m.count = 0; m.frustumCulled = false;
+  m.count = 0; m.frustumCulled = false; m.userData.casts = true;
   side.world.scene.add(m);
   return m;
 });
@@ -316,11 +318,12 @@ function layout() {
     Object.assign(dv, { left: '0', top: Hh / 2 - 1 + 'px', width: W + 'px', height: '2px' }); camera.aspect = W / (Hh / 2);
   }
   Object.assign(st, { left: '0', width: W + 'px', top: Hh * 0.4 + 'px' });
-  camera.updateProjectionMatrix(); probe.resize(camera.aspect);
+  camera.updateProjectionMatrix(); probe.resize(camera.aspect); SHADOW?.updateFrustums();
 }
 addEventListener('resize', layout);
 layout();
 
+let clock = 0; // simulated ms
 let applied = -1;
 function applyLevel(level) {
   if (level === applied) return;
@@ -329,6 +332,9 @@ function applyLevel(level) {
   B.renderer.setPixelRatio(BASE_PR * d.scale);
   B.setSize(W, Hh);
   O.vox.minLevel = d.min;
+  // Slice 47: effects follow the governor in the same masked frame, with its reason.
+  // (Calibration runs before the governor exists; effects are set up after it.)
+  if (VQ) { const last = G.masker.log.at(-1); VQ.follow(level, clock, last?.reason ?? 'Starting level.', last?.maskedBy); }
 }
 
 // ---------- streaming, shared by loading and play ----------
@@ -397,6 +403,34 @@ pendingHandler = 0; lastUploads = O.view.uploads;
 // ---------- the governor: the only "settings" there are ----------
 const G = new K.ZeroSettings({ length: LADDER.length, start: CAL.level, zones: ZM, thermal: new K.ThermalEstimator(0.25, 8000) });
 G.masker.set(CAL.level, 0, `Calibrated during loading: ${CAL.reason}`);
+
+// ---------- slice 47: the look, as optional detail under the governor ----------
+// Origin's half gets the effects; the baseline half keeps plain lighting, side by side.
+// Shadows only darken lit pixels: ground, digs and collision are the same at every level.
+SHADOW = new K.SunShadows(B, O.world, camera, { casts: (o) => o.parent === O.view.group || !!o.userData.casts });
+O.view.castShadow = O.view.receiveShadow = false;
+VQ = new K.VisualQuality([{ id: 'shadows', label: 'Shadows', levels: K.SHADOW_LEVELS, byGovernor: [0, 1, 2, 3, 4] }], CAL.level);
+const fx = { rebuilt: [], gpu: { origin: [], baseline: [] } };
+function applyShadows() {
+  const lv = VQ.setting('shadows');
+  const t0 = performance.now();
+  const n = SHADOW.setLevel(lv);
+  O.view.castShadow = O.view.receiveShadow = lv.cascades > 0;
+  fx.rebuilt.push({ t: Math.round(clock), level: VQ.level('shadows'), materials: n, ms: +(performance.now() - t0).toFixed(2) });
+}
+VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); };
+applyShadows();
+// Time of day: a day passes in under five minutes. One lap of the tour runs from 13:00
+// through golden hour into dusk. Both halves share the sky (it is the world's light, not an effect).
+const SKY = { turn: -0.68, startHour: 13, secondsPerHour: 12, fixed: null };
+let skyNow = K.skyAt(SKY.startHour, { azimuth: SKY.turn });
+function updateSky(force) {
+  const hour = SKY.fixed ?? SKY.startHour + clock / 1000 / SKY.secondsPerHour;
+  skyNow = K.skyAt(hour, { azimuth: SKY.turn });
+  if (force || frame % 6 === 0) for (const side of [O, L]) K.applySky(B, side.world, skyNow);
+  SHADOW.update();
+}
+const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : null);
 applyLevel(G.level);
 
 // ---------- 24.3: readiness for game events ----------
@@ -447,7 +481,6 @@ $('warm').onclick = () => { warm = !warm; warmSince = clock; $('warm').classList
 $('dig').onclick = () => dig('remove');
 $('forget').onclick = async () => { await ZM.forget(ls); G.reset(CAL.level, clock); stamp('Learning forgotten', '#fff'); };
 
-let clock = 0; // simulated ms
 let tp = null; const teleports = [];
 function forward() { return [-Math.sin(tour.yaw), -Math.cos(tour.yaw)]; }
 function dig(op) {
@@ -555,6 +588,7 @@ const pauseMenu = {
     { kind: 'label', id: 'where', text: drive.on ? 'You have control. The world keeps streaming behind this menu.' : 'The tour keeps running behind this menu.', tone: 'dim' },
     { kind: 'button', id: 'resume', label: 'Resume', onActivate: () => UI.close() },
     { kind: 'button', id: 'controls', label: 'Controls', detail: 'Change keys and gamepad buttons', onActivate: () => UI.push(K.controlsScreen(UI, INPUT.map, { persist: () => INPUT.persist() })) },
+    { kind: 'button', id: 'visuals', label: 'Visuals', detail: 'Shadows and time of day', onActivate: () => UI.push(visualsScreen) },
     { kind: 'toggle', id: 'sound', label: 'Sound', value: SND.enabled && !SND.muted, onChange: (v) => { if (v && !SND.enabled && !SND.start()) throw new Error('there is no sound device here'); SND.setMuted(!v); soundLabel(); } },
     { kind: 'slider', id: 'look', label: 'Look speed', value: drive.lookSpeed, min: 0.4, max: 2, step: 0.1, format: (v) => v.toFixed(1) + '×', onChange: (v) => { drive.lookSpeed = v; SAVE?.markDirty(); } },
     { kind: 'label', id: 'saveNote', text: saveLine(), tone: SAVE?.getHealth().status === 'degraded' ? 'warn' : 'dim' },
@@ -574,6 +608,20 @@ function saveLine() {
   return saveNote;
 }
 let menuByTour = false;
+// Slice 47: every effect is automatic; a pin holds one, Reset visuals undoes every pin.
+const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
+  const v = VQ.inspect().find((e) => e.id === 'shadows');
+  return [
+    { kind: 'label', id: 'shadows-why', text: v.pinned ? `Shadows: ${v.name}, held by you.` : `Shadows: ${v.name}, chosen for this device. ${v.why}`, tone: 'dim' },
+    { kind: 'choice', id: 'shadows', label: 'Shadows', value: v.pinned ? String(v.level) : 'auto',
+      options: [{ value: 'auto', label: 'Automatic' }, ...K.SHADOW_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
+      onChange: (val) => { if (val === 'auto') VQ.unpin('shadows', clock); else VQ.pin('shadows', +val, clock); UI.invalidate(); } },
+    { kind: 'choice', id: 'hour', label: 'Time of day', value: SKY.fixed === null ? 'cycle' : String(SKY.fixed),
+      options: [{ value: 'cycle', label: 'Passing' }, { value: '8', label: 'Morning' }, { value: '12.5', label: 'Noon' }, { value: '17.5', label: 'Evening' }, { value: '23', label: 'Night' }],
+      onChange: (val) => { SKY.fixed = val === 'cycle' ? null : +val; updateSky(true); UI.invalidate(); } },
+    { kind: 'button', id: 'reset-visuals', label: 'Reset visuals', detail: 'Every effect back to automatic', onActivate: () => { VQ.reset(clock); SKY.fixed = null; updateSky(true); UI.setStatus('Visuals are automatic again.'); UI.invalidate(); } },
+  ];
+} };
 // Keep what was done when the page goes away.
 if (SAVE && !BENCH) { addEventListener('pagehide', () => { SAVE.flush(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) SAVE.flush(); }); }
 $('menuBtn').onclick = () => UI.open(pauseMenu);
@@ -723,7 +771,7 @@ function tierOf(id) {
 const AV = [O, L].map((side) => {
   const g = new T3.CapsuleGeometry(0.32, 1.1, 4, 10); g.translate(0, 0.87, 0);
   const m = new T3.InstancedMesh(g, new T3.MeshLambertMaterial({ color: 0xffffff }), 64);
-  m.count = 0; m.frustumCulled = false;
+  m.count = 0; m.frustumCulled = false; m.userData.casts = true;
   side.world.scene.add(m);
   return m;
 });
@@ -1025,8 +1073,14 @@ function loop(now) {
   if (MP.on && MP.me) { const v = mpDraw(); if (frame % 6 === 0) MP.frames.push({ frame, ...v }); }
   const half = split === 'x' ? [[0, 0, W / 2, Hh], [W / 2, 0, W / 2, Hh]] : [[0, Hh / 2, W, Hh / 2], [0, 0, W, Hh / 2]];
   if (!cap || now - lastRender >= 1000 / cap - 2) {
+    updateSky();
+    GPU.begin('baseline');
     L.calls = B.render(L.world, camera, half[0]).calls;
+    GPU.end();
+    // Tagged with the shadow level it was drawn at; results arrive a few frames later.
+    GPU.begin('o' + VQ.level('shadows'));
     O.calls = B.render(O.world, camera, half[1]).calls;
+    GPU.end();
     lastRender = now;
   }
   const workMs = performance.now() - f0;
@@ -1085,6 +1139,14 @@ function loop(now) {
     if (tour.laps >= 1) finish();
   }
   pendingHandler = 0;
+  // Slice 47: new meshes (herd, players) get the shadow setup; GPU times arrive late.
+  if (frame % 30 === 0) SHADOW.adopt();
+  GPU.poll();
+  if (BENCH) {
+    for (const r of GPU.results) if (r.tag === 'baseline') fx.gpu.baseline.push(+r.ms.toFixed(3)); else fx.gpu.origin.push([+r.tag.slice(1), +r.ms.toFixed(3)]);
+    if (frame % 60 === 0) fx.unadoptedMax = Math.max(fx.unadoptedMax ?? 0, SHADOW.unadopted());
+  }
+  GPU.results.length = 0;
   frame++;
   if (frame % 6 === 0) hud();
 }
@@ -1111,6 +1173,11 @@ async function finish() {
       const r = w2.restore(JSON.parse(snap));
       return { count: ENT.size, tick: ENT.tick, droppedTime: +ENT.droppedTime.toFixed(3), systems: ENT.systemStats.map((s) => ({ name: s.name, runs: s.runs, maxMs: +s.maxMs.toFixed(3), meanMs: +(s.totalMs / Math.max(1, s.runs)).toFixed(4), failures: s.failures, thinned: s.thinned, stopped: s.stopped })), herd: { ...herdStats }, snapshotBytes: snap.length, roundTrip: { loaded: r.loaded, refused: r.refused.length, same: JSON.stringify(w2.snapshot()) === snap } };
     })(),
+    fx: {
+      mode: SHADOW.mode, reason: SHADOW.reason, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
+      sweep: fx.sweep ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, gpu: fx.gpu, unadoptedMax: fx.unadoptedMax ?? 0,
+      changes: VQ.log.slice(), now: VQ.inspect(), sky: { startHour: SKY.startHour, secondsPerHour: SKY.secondsPerHour, endHour: +skyNow.hour.toFixed(2) },
+    },
     spatial: { ...SPA.stats, cap: SPA.voiceCap, decisions: SPA.decisions.slice(), context: benchCtx ? { state: benchCtx.state, sampleRate: benchCtx.sampleRate, baseLatency: benchCtx.baseLatency ?? null } : null, check: SPA_CHECK, bells: herdBells.size },
     phases: PHASES.map((p) => p.name), net: { mode: netMode, laps: MP.laps, log: MP.log.map((l) => ({ t: Math.round(l.t), s: l.s })) },
   };
@@ -1159,6 +1226,7 @@ function hud() {
     ...G.masker.log.slice(-4).map((r) => ({ t: r.t, s: `Detail ${r.from + 1}→${r.to + 1}, hidden by ${r.maskedBy}: ${r.reason}` })),
     ...GATE.log.slice(-3).map((g) => ({ t: g.t, s: `${g.id} ${g.phase}: ${g.detail}` })),
     ...G.events.filter((e) => e.kind !== 'remember').slice(-3).map((e) => ({ t: e.t, s: `${e.kind}: ${e.detail}` })),
+    ...VQ.log.slice(-2).map((c) => ({ t: c.t, s: c.reason })),
   ].sort((a, b) => b.t - a.t).slice(0, 6);
   $('why').innerHTML = why.map((w) => `<div>${(w.t / 1000).toFixed(1)} s · ${w.s.replace(/</g, '&lt;')}</div>`).join('') + `<div>${memNote.replace(/</g, '&lt;')}</div>`;
 }
@@ -1167,11 +1235,57 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, rec, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, SKY, GPU, rec, fx, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
 $('start').onclick = () => { if (SND.start()) SPA.start(); soundLabel(); start(); };
 requestAnimationFrame(loop);
-if (BENCH) { SPA.start(); start(); }
+// Slice 47 measurement, before the tour: every shadow level drawn from the same two views at
+// the same hour. GPU time per draw, the first frame after the change (programs rebuild), and
+// the coverage probe, which must read the same at every level.
+async function fxSweep() {
+  const raf = () => new Promise((r) => requestAnimationFrame(r));
+  const gy = col.groundY(START.x, START.z) ?? F.height(START.x, START.z);
+  const views = [
+    { name: 'eye level', at: [START.x, gy + 1.8, START.z], look: [START.x, gy - 0.6, START.z - 40] },
+    { name: 'overhead', at: [START.x + 30, gy + 45, START.z + 30], look: [START.x - 20, gy, START.z - 30] },
+  ];
+  const rect = split === 'x' ? [W / 2, 0, W / 2, Hh] : [0, 0, W, Hh / 2];
+  SKY.fixed = 17.5; // golden hour: long shadows, the hardest case for the shadow maps
+  const out = [];
+  for (const v of views) {
+    camera.position.set(...v.at); camera.lookAt(...v.look);
+    for (let level = 0; level < K.SHADOW_LEVELS.length; level++) {
+      VQ.pin('shadows', level, 0);
+      const t0 = performance.now();
+      updateSky(true); B.render(O.world, camera, rect); syncFrame();
+      const firstMs = performance.now() - t0;
+      for (let i = 0; i < 20; i++) { await raf(); updateSky(); B.render(O.world, camera, rect); }
+      GPU.poll(); GPU.results.length = 0;
+      for (let i = 0; i < 60; i++) { await raf(); updateSky(); GPU.begin('sweep'); B.render(O.world, camera, rect); GPU.end(); GPU.poll(); }
+      for (let i = 0; i < 12; i++) { await raf(); GPU.poll(); }
+      const ms = GPU.take('sweep').sort((a, b) => a - b);
+      const coverage = await probe.measure(O.world, camera);
+      out.push({
+        view: v.name, level, name: K.SHADOW_LEVELS[level].name, firstFrameMs: +firstMs.toFixed(1),
+        gpuMs: ms.length ? { n: ms.length, p50: +ms[ms.length >> 1].toFixed(3), p95: +ms[Math.floor(0.95 * (ms.length - 1))].toFixed(3), max: +ms[ms.length - 1].toFixed(3) } : null,
+        coverage: +coverage.toFixed(4), unadopted: SHADOW.unadopted(),
+      });
+    }
+  }
+  VQ.reset(0);
+  SKY.fixed = null;
+  // Back to automatic: the rig is rebuilt with new shadow maps. Draw that once here and record
+  // it, so the tour's first frame does not also carry it.
+  const t0 = performance.now();
+  updateSky(true); B.render(O.world, camera, rect); syncFrame();
+  fx.resetFrameMs = +(performance.now() - t0).toFixed(1);
+  for (let i = 0; i < 10; i++) { await raf(); updateSky(); B.render(O.world, camera, rect); }
+  GPU.poll(); GPU.results.length = 0;
+  fx.sweep = out;
+}
+// Audio starts first, as before the sweep existed: creating the audio graph takes over 100 ms
+// (recorded), which would otherwise land in the tour's first measured frame.
+if (BENCH) { const s0 = performance.now(); SPA.start(); fx.audioStartMs = +(performance.now() - s0).toFixed(1); await fxSweep(); start(); }
 })();

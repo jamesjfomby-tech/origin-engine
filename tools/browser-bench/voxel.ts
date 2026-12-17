@@ -52,6 +52,22 @@ export function parseVoxelArgs(argv: string[]): VoxelBenchOptions {
 }
 
 /** Summary of one visit's raw record. Every level in the output is 1-based (L1 is the richest). */
+/** Slice 47: the shadow sweep as measured, and GPU time per shadow level during the tour. */
+function summarizeFx(fx: any) {
+  const q = (v: number[]) => {
+    const s = [...v].sort((a, b) => a - b);
+    return s.length ? { n: s.length, p50: quantile(s, 0.5), p95: quantile(s, 0.95), p99: quantile(s, 0.99), max: s[s.length - 1] } : null;
+  };
+  const byLevel: Record<string, number[]> = {};
+  for (const [level, ms] of fx.gpu.origin as [number, number][]) (byLevel[`level${level}`] ??= []).push(ms);
+  return {
+    mode: fx.mode, reason: fx.reason, gpuTimer: fx.gpuTimer, disjoint: fx.disjoint, dropped: fx.dropped,
+    sweep: fx.sweep,
+    tourGpuMs: { baseline: q(fx.gpu.baseline), originByShadowLevel: Object.fromEntries(Object.entries(byLevel).map(([k, v]) => [k, q(v)])) },
+    resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, unadoptedMax: fx.unadoptedMax, changes: fx.changes, now: fx.now, sky: fx.sky,
+  };
+}
+
 export function summarizeVisit(raw: any) {
   const rec = raw.rec;
   const PHASES: string[] = raw.phases ?? PHASES_V1;
@@ -94,6 +110,8 @@ export function summarizeVisit(raw: any) {
     fps: r3(1000 / (frames.reduce((a, b) => a + b, 0) / Math.max(1, frames.length))),
     frameMs: describe(frames),
     stallsOver50ms: over(frames, 50),
+    // Where each long frame fell, to tell a tuning or compile hitch from a streaming one.
+    stallFrames: frames.flatMap((ms, i) => (ms > 50 ? [{ frame: i, ms: r3(ms), phase: PHASES[rec.phase[i] ?? 0], level: rec.level[i] }] : [])),
     mainThreadStreamingMs: {
       typical: { ...describe(rec.streamMsL), framesOver2ms: over(rec.streamMsL, 2) },
       origin: { ...describe(rec.streamMsR), framesOver2ms: over(rec.streamMsR, 2), workerMessages: describe(rec.handlerMs) },
@@ -135,6 +153,7 @@ export function summarizeVisit(raw: any) {
     // Slice 38 spatial audio: herd calls, hooves and bells and the tour's digs, placed in the
     // world, 16 voices, voxel occlusion; plus an offline render checked from its samples.
     spatial: raw.spatial ? { frameMs: describe(rec.spaMs ?? []), ...raw.spatial } : null,
+    slice47: raw.fx ? summarizeFx(raw.fx) : null,
     slice38: raw.input ? {
       sampleMs: describe(rec.inputMs ?? []),
       events: raw.input.events,
@@ -322,12 +341,19 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const o = parseVoxelArgs(process.argv.slice(2));
   const r = await runVoxel(o);
   for (const [i, s] of r.visits.entries()) {
-    console.log(`visit ${i + 1}: ${s.frames} frames, FPS ${s.fps}, P95 ${s.frameMs.p95} P99 ${s.frameMs.p99}, stalls>50 ${s.stallsOver50ms}`);
+    console.log(`visit ${i + 1}: ${s.frames} frames, FPS ${s.fps}, P95 ${s.frameMs.p95} P99 ${s.frameMs.p99}, stalls>50 ${s.stallsOver50ms}${s.stallFrames.length ? " " + JSON.stringify(s.stallFrames) : ""}`);
     console.log(`  ground min typical ${s.groundCoverage.typical.min} origin ${s.groundCoverage.origin.min}; near missing max typical ${s.nearChunksMissing.typical.max} origin ${s.nearChunksMissing.origin.max}`);
     const hn = s.holesNearEdits, st = hn.samples.filter((h: any) => h.seeThrough > 0);
     console.log(`  holes near edits: see-through in ${hn.samplesSeeThrough} of ${hn.samplesWithEditInView} samples (max ${hn.maxSeeThroughPixels} px)${st.length ? " " + JSON.stringify(st.slice(0, 6).map((h: any) => [h.phase, h.frame, h.seeThrough, h.coverage, h.sinceEditFrames])) : ""}; grazing only in ${hn.samplesWithHoles - hn.samplesSeeThrough} (max ${hn.maxPixels} px); edit swaps ${JSON.stringify(hn.editSwaps)}`);
     console.log(`  streaming P95/max typical ${s.mainThreadStreamingMs.typical.p95}/${s.mainThreadStreamingMs.typical.max} origin ${s.mainThreadStreamingMs.origin.p95}/${s.mainThreadStreamingMs.origin.max}`);
     if (s.slice38) console.log(`  input sample P95/max ${s.slice38.sampleMs.p95}/${s.slice38.sampleMs.max} ms over ${s.slice38.events} events, latency max ${s.slice38.latencyMsMax} ms, ${s.slice38.health.status}`);
+    if (s.slice47) {
+      const f = s.slice47;
+      const sw = (f.sweep ?? []).map((x: any) => `${x.view}/${x.level}: gpu ${x.gpuMs?.p50 ?? "-"} ms, first ${x.firstFrameMs} ms, cov ${x.coverage}`).join("; ");
+      const tl = Object.entries(f.tourGpuMs.originByShadowLevel).map(([k, v]: [string, any]) => `${k} ${v.n} frames p50/p95 ${v.p50}/${v.p95}`).join(", ");
+      console.log(`  shadows ${f.mode}, timer ${f.gpuTimer}, unadopted max ${f.unadoptedMax}, changes ${f.changes.length}, reset frame ${f.resetFrameMs} ms, audio start ${f.audioStartMs} ms; sweep ${sw}`);
+      console.log(`  tour gpu: baseline p50/p95 ${f.tourGpuMs.baseline?.p50}/${f.tourGpuMs.baseline?.p95} ms; origin ${tl}`);
+    }
     if (s.spatial) console.log(`  spatial ${s.spatial.panning} on a ${s.spatial.context?.state ?? "missing"} context: frame mean/P95/max ${s.spatial.frameMs.mean}/${s.spatial.frameMs.p95}/${s.spatial.frameMs.max} ms, started ${s.spatial.started}, dropped ${s.spatial.droppedQuiet} too quiet and ${s.spatial.droppedOutranked} outranked, stolen ${s.spatial.stolen}, rays ${s.spatial.rays}, errors ${s.spatial.errors}, cap ${s.spatial.cap}, check ${s.spatial.check ? (s.spatial.check.ok ? "passed" : "FAILED") + " " + JSON.stringify(s.spatial.check) : "missing"}`);
     if (s.entities) console.log(`  entities ${s.entities.count} at tick ${s.entities.tick}: frame mean/P95/max ${s.entities.frameMs.mean}/${s.entities.frameMs.p95}/${s.entities.frameMs.max} ms, fell ${s.entities.herd.fell}, relocated ${s.entities.herd.relocated}, failures ${s.entities.systems.reduce((n: number, x: any) => n + x.failures, 0)}, round trip ${s.entities.roundTrip.same ? "identical" : "DIFFERENT"} (${s.entities.snapshotBytes} bytes)`);
     if (s.save) console.log(`  save ${s.save.saves} saves (${s.save.failed} failed, ${s.save.roundTripsMatching} round-trips match), save P95/max ${s.save.saveMs.p95}/${s.save.saveMs.max} ms, load max ${s.save.loadMs.max} ms, up to ${s.save.maxEdits} edits in ${s.save.maxBytes} bytes`);
