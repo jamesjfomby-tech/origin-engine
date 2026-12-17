@@ -59,12 +59,21 @@ function summarizeFx(fx: any) {
     return s.length ? { n: s.length, p50: quantile(s, 0.5), p95: quantile(s, 0.95), p99: quantile(s, 0.99), max: s[s.length - 1] } : null;
   };
   const byLevel: Record<string, number[]> = {};
-  for (const [level, ms] of fx.gpu.origin as [number, number][]) (byLevel[`level${level}`] ??= []).push(ms);
+  const byPost: Record<string, number[]> = {};
+  for (const [level, ms, post] of fx.gpu.origin as [number, number, number?][]) {
+    (byLevel[`level${level}`] ??= []).push(ms);
+    if (post !== undefined) (byPost[`level${post}`] ??= []).push(ms);
+  }
   return {
     mode: fx.mode, reason: fx.reason, gpuTimer: fx.gpuTimer, disjoint: fx.disjoint, dropped: fx.dropped,
     sweep: fx.sweep,
-    tourGpuMs: { baseline: q(fx.gpu.baseline), originByShadowLevel: Object.fromEntries(Object.entries(byLevel).map(([k, v]) => [k, q(v)])) },
-    resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, unadoptedMax: fx.unadoptedMax, changes: fx.changes, now: fx.now, sky: fx.sky,
+    tourGpuMs: {
+      baseline: q(fx.gpu.baseline),
+      originByShadowLevel: Object.fromEntries(Object.entries(byLevel).map(([k, v]) => [k, q(v)])),
+      originByPostLevel: Object.fromEntries(Object.entries(byPost).map(([k, v]) => [k, q(v)])),
+    },
+    post: fx.post ?? null,
+    warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, unadoptedMax: fx.unadoptedMax, changes: fx.changes, now: fx.now, sky: fx.sky,
   };
 }
 
@@ -353,6 +362,13 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const tl = Object.entries(f.tourGpuMs.originByShadowLevel).map(([k, v]: [string, any]) => `${k} ${v.n} frames p50/p95 ${v.p50}/${v.p95}`).join(", ");
       console.log(`  shadows ${f.mode}, timer ${f.gpuTimer}, unadopted max ${f.unadoptedMax}, changes ${f.changes.length}, reset frame ${f.resetFrameMs} ms, audio start ${f.audioStartMs} ms; sweep ${sw}`);
       console.log(`  tour gpu: baseline p50/p95 ${f.tourGpuMs.baseline?.p50}/${f.tourGpuMs.baseline?.p95} ms; origin ${tl}`);
+      if (f.post) {
+        const ps = (f.post.sweep ?? []).map((x: any) => `${x.view}/${x.level}: gpu ${x.gpuMs?.p50 ?? "-"} ms, first ${x.firstFrameMs} ms, cov ${x.coverage}, contrast ${x.contrastVsOff}`).join("; ");
+        const pl = Object.entries(f.tourGpuMs.originByPostLevel).map(([k, v]: [string, any]) => `${k} ${v.n} frames p50/p95 ${v.p50}/${v.p95}`).join(", ");
+        console.log(`  post ${f.post.mode} (hdr ${f.post.hdr}, ${f.post.compiled} programs): ${f.post.reason}; warm while loading ${JSON.stringify((f.warm ?? []).map((w: any) => w.ms))} ms`);
+        console.log(`  post sweep ${ps}`);
+        console.log(`  tour gpu by post level: ${pl}`);
+      }
     }
     if (s.spatial) console.log(`  spatial ${s.spatial.panning} on a ${s.spatial.context?.state ?? "missing"} context: frame mean/P95/max ${s.spatial.frameMs.mean}/${s.spatial.frameMs.p95}/${s.spatial.frameMs.max} ms, started ${s.spatial.started}, dropped ${s.spatial.droppedQuiet} too quiet and ${s.spatial.droppedOutranked} outranked, stolen ${s.spatial.stolen}, rays ${s.spatial.rays}, errors ${s.spatial.errors}, cap ${s.spatial.cap}, check ${s.spatial.check ? (s.spatial.check.ok ? "passed" : "FAILED") + " " + JSON.stringify(s.spatial.check) : "missing"}`);
     if (s.entities) console.log(`  entities ${s.entities.count} at tick ${s.entities.tick}: frame mean/P95/max ${s.entities.frameMs.mean}/${s.entities.frameMs.p95}/${s.entities.frameMs.max} ms, fell ${s.entities.herd.fell}, relocated ${s.entities.herd.relocated}, failures ${s.entities.systems.reduce((n: number, x: any) => n + x.failures, 0)}, round trip ${s.entities.roundTrip.same ? "identical" : "DIFFERENT"} (${s.entities.snapshotBytes} bytes)`);

@@ -47,7 +47,7 @@ try {
 }
 const T3 = B.THREE;
 // Slice 47 effects (set up once the governor exists; layout() and applyLevel() check them).
-let VQ = null, SHADOW = null;
+let VQ = null, SHADOW = null, POST = null;
 $('rnote').textContent = `Renderer: ${B.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}. ${B.reason}`;
 
 // ---------- 24.1: device class (coarse; the GPU string is read, classified, discarded) ----------
@@ -409,7 +409,13 @@ G.masker.set(CAL.level, 0, `Calibrated during loading: ${CAL.reason}`);
 // Shadows only darken lit pixels: ground, digs and collision are the same at every level.
 SHADOW = new K.SunShadows(B, O.world, camera, { casts: (o) => o.parent === O.view.group || !!o.userData.casts });
 O.view.castShadow = O.view.receiveShadow = false;
-VQ = new K.VisualQuality([{ id: 'shadows', label: 'Shadows', levels: K.SHADOW_LEVELS, byGovernor: [0, 1, 2, 3, 4] }], CAL.level);
+// Post-processing: one shader family, a set of switches per level (bloom, AO, distant blur, haze),
+// tone mapping and grading. "off" draws Origin's half straight to the screen like the baseline.
+POST = new K.PostStack(B);
+VQ = new K.VisualQuality([
+  { id: 'shadows', label: 'Shadows', levels: K.SHADOW_LEVELS, byGovernor: [0, 1, 2, 3, 4] },
+  { id: 'post', label: 'Post-processing', levels: K.POST_LEVELS, byGovernor: [0, 1, 2, 3, 4] },
+], CAL.level);
 const fx = { rebuilt: [], gpu: { origin: [], baseline: [] } };
 function applyShadows() {
   const lv = VQ.setting('shadows');
@@ -418,8 +424,9 @@ function applyShadows() {
   O.view.castShadow = O.view.receiveShadow = lv.cascades > 0;
   fx.rebuilt.push({ t: Math.round(clock), level: VQ.level('shadows'), materials: n, ms: +(performance.now() - t0).toFixed(2) });
 }
-VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); };
-applyShadows();
+function applyPost() { POST.setLevel(VQ.setting('post')); }
+VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); };
+applyShadows(); applyPost();
 // Time of day: a day passes in under five minutes. One lap of the tour runs from 13:00
 // through golden hour into dusk. Both halves share the sky (it is the world's light, not an effect).
 const SKY = { turn: -0.68, startHour: 13, secondsPerHour: 12, fixed: null };
@@ -427,10 +434,27 @@ let skyNow = K.skyAt(SKY.startHour, { azimuth: SKY.turn });
 function updateSky(force) {
   const hour = SKY.fixed ?? SKY.startHour + clock / 1000 / SKY.secondsPerHour;
   skyNow = K.skyAt(hour, { azimuth: SKY.turn });
-  if (force || frame % 6 === 0) for (const side of [O, L]) K.applySky(B, side.world, skyNow);
+  if (force || frame % 6 === 0) { for (const side of [O, L]) K.applySky(B, side.world, skyNow); POST.setSky(skyNow); }
   SHADOW.update();
 }
 const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : null);
+// Warm the look while the loading screen is up: the scene's materials compile separately for the
+// post target and for the screen, so every governor level's pair of shadow and post levels is
+// drawn once here. Otherwise the first move to a level compiles in the middle of play.
+{
+  const rect = split === 'x' ? [W / 2, 0, W / 2, Hh] : [0, 0, W, Hh / 2];
+  const at = (id, g) => { const e = VQ.effects.get(id); return e.levels[e.byGovernor[Math.min(g, e.byGovernor.length - 1)]]; };
+  camera.position.set(...POSES[0].at); camera.lookAt(...POSES[0].look);
+  fx.warm = [];
+  for (let g = 0; g < LADDER.length; g++) {
+    const t0 = performance.now();
+    SHADOW.setLevel(at('shadows', g)); O.view.castShadow = O.view.receiveShadow = at('shadows', g).cascades > 0;
+    POST.setLevel(at('post', g));
+    POST.render(O.world, camera, rect); syncFrame();
+    fx.warm.push({ level: g, ms: +(performance.now() - t0).toFixed(1) });
+  }
+  applyShadows(); applyPost();
+}
 applyLevel(G.level);
 
 // ---------- 24.3: readiness for game events ----------
@@ -611,11 +635,16 @@ let menuByTour = false;
 // Slice 47: every effect is automatic; a pin holds one, Reset visuals undoes every pin.
 const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
   const v = VQ.inspect().find((e) => e.id === 'shadows');
+  const pv = VQ.inspect().find((e) => e.id === 'post');
   return [
     { kind: 'label', id: 'shadows-why', text: v.pinned ? `Shadows: ${v.name}, held by you.` : `Shadows: ${v.name}, chosen for this device. ${v.why}`, tone: 'dim' },
     { kind: 'choice', id: 'shadows', label: 'Shadows', value: v.pinned ? String(v.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.SHADOW_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('shadows', clock); else VQ.pin('shadows', +val, clock); UI.invalidate(); } },
+    { kind: 'label', id: 'post-why', text: POST.mode === 'off' ? `Post-processing is off: ${POST.reason}` : pv.pinned ? `Post-processing: ${pv.name}, held by you.` : `Post-processing: ${pv.name}, chosen for this device. ${pv.why}`, tone: 'dim' },
+    { kind: 'choice', id: 'post', label: 'Post-processing', value: pv.pinned ? String(pv.level) : 'auto',
+      options: [{ value: 'auto', label: 'Automatic' }, ...K.POST_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
+      onChange: (val) => { if (val === 'auto') VQ.unpin('post', clock); else VQ.pin('post', +val, clock); UI.invalidate(); } },
     { kind: 'choice', id: 'hour', label: 'Time of day', value: SKY.fixed === null ? 'cycle' : String(SKY.fixed),
       options: [{ value: 'cycle', label: 'Passing' }, { value: '8', label: 'Morning' }, { value: '12.5', label: 'Noon' }, { value: '17.5', label: 'Evening' }, { value: '23', label: 'Night' }],
       onChange: (val) => { SKY.fixed = val === 'cycle' ? null : +val; updateSky(true); UI.invalidate(); } },
@@ -1078,8 +1107,8 @@ function loop(now) {
     L.calls = B.render(L.world, camera, half[0]).calls;
     GPU.end();
     // Tagged with the shadow level it was drawn at; results arrive a few frames later.
-    GPU.begin('o' + VQ.level('shadows'));
-    O.calls = B.render(O.world, camera, half[1]).calls;
+    GPU.begin(`o${VQ.level('shadows')}.${VQ.level('post')}`);
+    O.calls = POST.render(O.world, camera, half[1]).calls;
     GPU.end();
     lastRender = now;
   }
@@ -1143,7 +1172,7 @@ function loop(now) {
   if (frame % 30 === 0) SHADOW.adopt();
   GPU.poll();
   if (BENCH) {
-    for (const r of GPU.results) if (r.tag === 'baseline') fx.gpu.baseline.push(+r.ms.toFixed(3)); else fx.gpu.origin.push([+r.tag.slice(1), +r.ms.toFixed(3)]);
+    for (const r of GPU.results) if (r.tag === 'baseline') fx.gpu.baseline.push(+r.ms.toFixed(3)); else { const [sh, po] = r.tag.slice(1).split('.'); fx.gpu.origin.push([+sh, +r.ms.toFixed(3), +po]); }
     if (frame % 60 === 0) fx.unadoptedMax = Math.max(fx.unadoptedMax ?? 0, SHADOW.unadopted());
   }
   GPU.results.length = 0;
@@ -1174,8 +1203,8 @@ async function finish() {
       return { count: ENT.size, tick: ENT.tick, droppedTime: +ENT.droppedTime.toFixed(3), systems: ENT.systemStats.map((s) => ({ name: s.name, runs: s.runs, maxMs: +s.maxMs.toFixed(3), meanMs: +(s.totalMs / Math.max(1, s.runs)).toFixed(4), failures: s.failures, thinned: s.thinned, stopped: s.stopped })), herd: { ...herdStats }, snapshotBytes: snap.length, roundTrip: { loaded: r.loaded, refused: r.refused.length, same: JSON.stringify(w2.snapshot()) === snap } };
     })(),
     fx: {
-      mode: SHADOW.mode, reason: SHADOW.reason, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
-      sweep: fx.sweep ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, gpu: fx.gpu, unadoptedMax: fx.unadoptedMax ?? 0,
+      mode: SHADOW.mode, reason: SHADOW.reason, post: { mode: POST.mode, reason: POST.reason, hdr: POST.hdr, compiled: POST.compiled(), sweep: fx.postSweep ?? null }, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
+      sweep: fx.sweep ?? null, warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, gpu: fx.gpu, unadoptedMax: fx.unadoptedMax ?? 0,
       changes: VQ.log.slice(), now: VQ.inspect(), sky: { startHour: SKY.startHour, secondsPerHour: SKY.secondsPerHour, endHour: +skyNow.hour.toFixed(2) },
     },
     spatial: { ...SPA.stats, cap: SPA.voiceCap, decisions: SPA.decisions.slice(), context: benchCtx ? { state: benchCtx.state, sampleRate: benchCtx.sampleRate, baseLatency: benchCtx.baseLatency ?? null } : null, check: SPA_CHECK, bells: herdBells.size },
@@ -1235,7 +1264,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, SKY, GPU, rec, fx, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
@@ -1274,14 +1303,59 @@ async function fxSweep() {
       });
     }
   }
+  // Post-processing, at one shadow level: GPU time per level, the first frame after a change,
+  // the coverage probe, and ground contrast read from the finished pixels (the probe draws the
+  // scene, not the post picture, so this shows haze and AO never wash the ground out).
+  VQ.pin('shadows', 2, 0);
+  const gl = B.backend === 'webgl2' ? B.renderer.getContext() : null, pr = B.renderer.getPixelRatio?.() ?? 1;
+  const contrast = (v) => {
+    if (!gl) return null;
+    const x = Math.round(rect[0] * pr), w = Math.round(rect[2] * pr), h = Math.round(rect[3] * pr);
+    const rows = v.name === 'eye level' ? Math.round(h * 0.45) : h;
+    const px = new Uint8Array(w * rows * 4);
+    gl.readPixels(x, Math.round(rect[1] * pr), w, rows, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    let n = 0, sum = 0, sq = 0;
+    for (let i = 0; i < px.length; i += 4 * 7) { const l = (0.2126 * px[i] + 0.7152 * px[i + 1] + 0.0722 * px[i + 2]) / 255; n++; sum += l; sq += l * l; }
+    const mean = sum / n;
+    return { mean: +mean.toFixed(4), std: +Math.sqrt(Math.max(0, sq / n - mean * mean)).toFixed(4) };
+  };
+  const post = [];
+  for (const v of views) {
+    camera.position.set(...v.at); camera.lookAt(...v.look);
+    const rows = [];
+    for (let level = 0; level < K.POST_LEVELS.length; level++) {
+      VQ.pin('post', level, 0);
+      const t0 = performance.now();
+      updateSky(true); POST.render(O.world, camera, rect); syncFrame();
+      const firstMs = performance.now() - t0;
+      for (let i = 0; i < 20; i++) { await raf(); updateSky(); POST.render(O.world, camera, rect); }
+      GPU.poll(); GPU.results.length = 0;
+      for (let i = 0; i < 60; i++) { await raf(); updateSky(); GPU.begin('sweep'); POST.render(O.world, camera, rect); GPU.end(); GPU.poll(); }
+      for (let i = 0; i < 12; i++) { await raf(); GPU.poll(); }
+      const ms = GPU.take('sweep').sort((a, b) => a - b);
+      await raf(); updateSky(); POST.render(O.world, camera, rect);
+      const c = contrast(v);
+      const coverage = await probe.measure(O.world, camera);
+      rows.push({
+        view: v.name, level, name: K.POST_LEVELS[level].name, passes: POST.lastPasses.length, firstFrameMs: +firstMs.toFixed(1),
+        gpuMs: ms.length ? { n: ms.length, p50: +ms[ms.length >> 1].toFixed(3), p95: +ms[Math.floor(0.95 * (ms.length - 1))].toFixed(3), max: +ms[ms.length - 1].toFixed(3) } : null,
+        coverage: +coverage.toFixed(4), ground: c, mode: POST.mode,
+      });
+    }
+    // Ground contrast against "off", the picture without post-processing.
+    const off = rows[rows.length - 1].ground?.std;
+    for (const r of rows) r.contrastVsOff = off && r.ground ? +(r.ground.std / off).toFixed(3) : null;
+    post.push(...rows);
+  }
+  fx.postSweep = post;
   VQ.reset(0);
   SKY.fixed = null;
   // Back to automatic: the rig is rebuilt with new shadow maps. Draw that once here and record
   // it, so the tour's first frame does not also carry it.
   const t0 = performance.now();
-  updateSky(true); B.render(O.world, camera, rect); syncFrame();
+  updateSky(true); POST.render(O.world, camera, rect); syncFrame();
   fx.resetFrameMs = +(performance.now() - t0).toFixed(1);
-  for (let i = 0; i < 10; i++) { await raf(); updateSky(); B.render(O.world, camera, rect); }
+  for (let i = 0; i < 10; i++) { await raf(); updateSky(); POST.render(O.world, camera, rect); }
   GPU.poll(); GPU.results.length = 0;
   fx.sweep = out;
 }

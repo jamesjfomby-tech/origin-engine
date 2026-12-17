@@ -42,6 +42,35 @@ export const SHADOW_LEVELS: ShadowLevel[] = [
   { name: "off", cascades: 0, size: 0, far: 0, soft: false },
 ];
 
+export interface PostLevel extends EffectLevel {
+  /** Draw the scene into an HDR target and finish it with tone mapping and grading; false is "off". */
+  on: boolean;
+  /** Bloom mip levels below half resolution; 0 is no bloom. */
+  bloom: number;
+  /** Ambient occlusion samples per pixel at half resolution; 0 is no AO. */
+  ao: number;
+  /** Distant blur from a quarter-resolution copy. Near ground stays sharp (gameplay). */
+  dof: boolean;
+  /** Aerial perspective toward the sky colour, with a glow around the sun. */
+  haze: boolean;
+  /** Multisampling of the scene target. */
+  samples: number;
+}
+
+/**
+ * Post-processing, richest first. One shader family (post.ts) with a switch per feature, so a
+ * level is a set of switches, not another shader. The last level is off: the scene is drawn
+ * straight to the screen as before. Every level keeps every surface: haze is capped and AO only
+ * darkens, so ground contrast stays (measured from rendered pixels in the showcase).
+ */
+export const POST_LEVELS: PostLevel[] = [
+  { name: "full: bloom, AO, depth of field, haze", on: true, bloom: 5, ao: 12, dof: true, haze: true, samples: 4 },
+  { name: "bloom, AO, haze", on: true, bloom: 4, ao: 6, dof: false, haze: true, samples: 4 },
+  { name: "bloom and haze", on: true, bloom: 3, ao: 0, dof: false, haze: true, samples: 4 },
+  { name: "tone mapping and haze", on: true, bloom: 0, ao: 0, dof: false, haze: true, samples: 2 },
+  { name: "off", on: false, bloom: 0, ao: 0, dof: false, haze: false, samples: 0 },
+];
+
 export interface EffectSpec<L extends EffectLevel = EffectLevel> {
   id: string;
   label: string;
