@@ -55,6 +55,11 @@ export interface VoxelWorldOptions {
   builder?: VoxelBuilder;
   /** Importance of a point (≥ 0, 1 = normal). Higher is built sooner. See AttentionMap. */
   attention?: (x: number, y: number, z: number) => number;
+  /**
+   * The clock (ms) that update() budgets and main-thread builds are measured against. Real
+   * time unless a test injects one, so a result does not depend on the machine (spec 25.3).
+   */
+  now?: () => number;
 }
 
 export interface VoxelBudget {
@@ -155,6 +160,9 @@ export class VoxelWorld {
   protect: { x: number; z: number; r: number }[] = [];
   private dirty = true;
 
+  /** See VoxelWorldOptions.now. */
+  private now: () => number;
+
   constructor(options: VoxelWorldOptions) {
     this.spec = options.spec;
     this.levels = options.levels ?? 5;
@@ -162,6 +170,7 @@ export class VoxelWorld {
     this.baseVoxel = options.baseVoxel ?? 1;
     this.radius = options.radius ?? 2;
     this.builder = options.builder;
+    this.now = options.now ?? clock;
     this.attention = options.attention;
     this.field = fieldFor(this.spec);
   }
@@ -397,7 +406,7 @@ export class VoxelWorld {
 
   /** Advance streaming for a traveler at (x, y, z). Returns chunks whose mesh changed. */
   update(x: number, y: number, z: number, budget: VoxelBudget = { ms: 1.5 }): number {
-    const t0 = clock();
+    const t0 = this.now();
     const deadline = t0 + budget.ms;
     this.updates++;
     this.focus = { id: "traveler", x, y, z };
@@ -520,9 +529,9 @@ export class VoxelWorld {
     }
     for (const { c } of todo) {
       if (offThread && !c.mainOnly) continue;
-      if (clock() >= deadline) break;
+      if (this.now() >= deadline) break;
       if (!c.building || c.buildingVersion !== c.want) {
-        c.building = new ChunkMesher(this.field, c, this.job(c).edits);
+        c.building = new ChunkMesher(this.field, c, this.job(c).edits, this.now);
         c.buildingVersion = c.want;
       }
       if (c.building.step(deadline)) {
@@ -536,7 +545,7 @@ export class VoxelWorld {
     if (changed) dirty = true;
     this.dirty = false;
     if (!dirty) {
-      this.stats.lastMs = clock() - t0;
+      this.stats.lastMs = this.now() - t0;
       return 0;
     }
     // 6. Visibility: a chunk is hidden only when every child that holds surface is built
@@ -570,7 +579,7 @@ export class VoxelWorld {
         if (oldest) staleVisibleAge = Math.max(staleVisibleAge, this.updates - oldest[1]);
       }
     }
-    Object.assign(this.stats, { desired: want.size, ready, visible, uncovered, missingNear, stale, staleVisible, staleVisibleAge, inflight: this.builder?.inflight ?? 0, lastMs: clock() - t0 });
+    Object.assign(this.stats, { desired: want.size, ready, visible, uncovered, missingNear, stale, staleVisible, staleVisibleAge, inflight: this.builder?.inflight ?? 0, lastMs: this.now() - t0 });
     return changed;
   }
 

@@ -424,8 +424,13 @@ test("an edit across chunks appears on every drawn chunk in the same update, so 
   // Built a slice at a time on the main thread (the order that showed a one-frame seam in the
   // showcase with workers off), and again with a builder that returns one chunk per update.
   const y = F.height(16, 4);
+  // An injected clock (0.01 ms per read), so each update does the same work on any machine
+  // (spec 25.3). On a slow CI runner the real clock let two staged swaps be forced.
+  let t = 0;
+  const now = () => (t += 0.01);
+  const estimate = ChunkMesher.meshEstimateMs;
   const runs: [string, () => VoxelWorld][] = [
-    ["main thread", () => new VoxelWorld({ spec: SPEC, levels: 3, radius: 2 })],
+    ["main thread", () => new VoxelWorld({ spec: SPEC, levels: 3, radius: 2, now })],
     ["one result per update", () => {
       let queue: any[] = [];
       const builder = {
@@ -435,7 +440,7 @@ test("an edit across chunks appears on every drawn chunk in the same update, so 
         collect() { const j = queue.shift(); return j ? [{ ...meshChunk(SPEC, j, j.edits), level: j.level, cx: j.cx, cy: j.cy, cz: j.cz, version: j.version }] as any : []; },
         failed: () => [],
       };
-      return new VoxelWorld({ spec: SPEC, levels: 3, radius: 2, builder });
+      return new VoxelWorld({ spec: SPEC, levels: 3, radius: 2, builder, now });
     }],
   ];
   for (const [name, make] of runs) {
@@ -458,6 +463,7 @@ test("an edit across chunks appears on every drawn chunk in the same update, so 
     assert.ok(touched.every((c) => c.version >= v), `${name}: the pit is drawn`);
     assert.ok(w.stats.editSwaps >= 2 && w.stats.forcedEditSwaps === 0, `${name}: swapped together, none forced`);
   }
+  ChunkMesher.meshEstimateMs = estimate;
 });
 
 test("staged edit meshes are swapped in anyway after maxStageUpdates, and counted", () => {
