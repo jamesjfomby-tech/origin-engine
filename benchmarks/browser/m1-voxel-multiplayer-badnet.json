@@ -1,0 +1,1111 @@
+{
+  "label": "m1-voxel-multiplayer-badnet",
+  "date": "2026-12-17T03:03:01.406Z",
+  "engine": "0.5.0",
+  "params": {
+    "backend": "webgl2",
+    "backendReason": "WebGL 2 was requested.",
+    "exec": "workers",
+    "warm": false,
+    "net": "bad",
+    "visits": 1,
+    "viewport": [
+      1280,
+      720
+    ]
+  },
+  "env": {
+    "browser": "Chromium 160.0.8195.19 (Playwright), headless",
+    "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)",
+    "softwareRendering": false,
+    "cpu": "Apple M1 Max",
+    "cores": 10,
+    "platform": "darwin 24.6.0",
+    "node": "v25.9.0",
+    "wallSeconds": 85
+  },
+  "visits": [
+    {
+      "frames": 4984,
+      "fps": 59.99,
+      "frameMs": {
+        "n": 4984,
+        "mean": 16.669,
+        "p50": 16.7,
+        "p95": 16.8,
+        "p99": 16.8,
+        "max": 33.3,
+        "min": 16.5
+      },
+      "stallsOver50ms": 0,
+      "mainThreadStreamingMs": {
+        "typical": {
+          "n": 4984,
+          "mean": 0.233,
+          "p50": 0.2,
+          "p95": 0.4,
+          "p99": 0.6,
+          "max": 2.8,
+          "min": 0,
+          "framesOver2ms": 1
+        },
+        "origin": {
+          "n": 4984,
+          "mean": 0.171,
+          "p50": 0.1,
+          "p95": 0.5,
+          "p99": 0.8,
+          "max": 2.4,
+          "min": 0,
+          "framesOver2ms": 3,
+          "workerMessages": {
+            "n": 4984,
+            "mean": 0.004,
+            "p50": 0,
+            "p95": 0,
+            "p99": 0.1,
+            "max": 0.2,
+            "min": 0
+          }
+        }
+      },
+      "groundCoverage": {
+        "typical": {
+          "n": 416,
+          "mean": 0.874,
+          "p50": 0.954,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 0.334,
+          "shareAtLeast995": 0.236,
+          "minByPhase": {
+            "Walk": 0.941,
+            "Dig": 0.6088,
+            "Gallop": 0.8907,
+            "Teleport": 0.9481,
+            "Combat": 0.8595,
+            "Fly": 0.3338,
+            "Land": 0.4546,
+            "Together": 0.5364,
+            "Menu": 0.9998
+          }
+        },
+        "origin": {
+          "n": 416,
+          "mean": 1,
+          "p50": 1,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 0.995,
+          "shareAtLeast995": 0.998,
+          "minByPhase": {
+            "Walk": 0.9997,
+            "Dig": 0.9997,
+            "Gallop": 0.9984,
+            "Teleport": 0.9988,
+            "Combat": 0.9965,
+            "Fly": 0.9946,
+            "Land": 1,
+            "Together": 0.9995,
+            "Menu": 0.9998
+          }
+        }
+      },
+      "nearChunksMissing": {
+        "typical": {
+          "max": 39,
+          "framesWithAny": 50
+        },
+        "origin": {
+          "max": 0,
+          "framesWithAny": 0
+        }
+      },
+      "edits": 4,
+      "groundDips": [],
+      "staleAgeFrames": {
+        "framesWithStale": 68,
+        "n": 68,
+        "mean": 2.059,
+        "p50": 1,
+        "p95": 5,
+        "p99": 6,
+        "max": 6,
+        "min": 1,
+        "over10": 0,
+        "over30": 0
+      },
+      "editLag": {
+        "visible": {
+          "n": 34,
+          "mean": 3.029,
+          "p50": 2,
+          "p95": 8,
+          "p99": 8,
+          "max": 8,
+          "min": 2,
+          "entries": [
+            [
+              779,
+              2,
+              "Dig"
+            ],
+            [
+              870,
+              2,
+              "Dig"
+            ],
+            [
+              960,
+              2,
+              "Dig"
+            ],
+            [
+              1050,
+              2,
+              "Dig"
+            ],
+            [
+              3997,
+              2,
+              "Together"
+            ],
+            [
+              4008,
+              2,
+              "Together"
+            ],
+            [
+              4014,
+              2,
+              "Together"
+            ],
+            [
+              4081,
+              4,
+              "Together"
+            ],
+            [
+              4104,
+              2,
+              "Together"
+            ],
+            [
+              4134,
+              4,
+              "Together"
+            ],
+            [
+              4151,
+              2,
+              "Together"
+            ],
+            [
+              4154,
+              2,
+              "Together"
+            ],
+            [
+              4215,
+              4,
+              "Together"
+            ],
+            [
+              4280,
+              2,
+              "Together"
+            ],
+            [
+              4296,
+              2,
+              "Together"
+            ],
+            [
+              4302,
+              2,
+              "Together"
+            ],
+            [
+              4309,
+              8,
+              "Together"
+            ],
+            [
+              4365,
+              2,
+              "Together"
+            ],
+            [
+              4383,
+              7,
+              "Together"
+            ],
+            [
+              4398,
+              4,
+              "Together"
+            ],
+            [
+              4447,
+              2,
+              "Together"
+            ],
+            [
+              4469,
+              2,
+              "Together"
+            ],
+            [
+              4517,
+              8,
+              "Together"
+            ],
+            [
+              4527,
+              2,
+              "Together"
+            ],
+            [
+              4542,
+              2,
+              "Together"
+            ],
+            [
+              4577,
+              6,
+              "Together"
+            ],
+            [
+              4605,
+              2,
+              "Together"
+            ],
+            [
+              4616,
+              3,
+              "Together"
+            ],
+            [
+              4628,
+              2,
+              "Together"
+            ],
+            [
+              4651,
+              2,
+              "Together"
+            ],
+            [
+              4658,
+              2,
+              "Together"
+            ],
+            [
+              4672,
+              7,
+              "Together"
+            ],
+            [
+              4697,
+              2,
+              "Together"
+            ],
+            [
+              4728,
+              2,
+              "Together"
+            ]
+          ]
+        },
+        "all": {
+          "n": 32,
+          "mean": 5.813,
+          "p50": 5,
+          "p95": 10,
+          "p99": 21,
+          "max": 21,
+          "min": 3,
+          "entries": [
+            [
+              779,
+              7,
+              "Dig"
+            ],
+            [
+              870,
+              6,
+              "Dig"
+            ],
+            [
+              960,
+              6,
+              "Dig"
+            ],
+            [
+              1050,
+              5,
+              "Dig"
+            ],
+            [
+              3997,
+              3,
+              "Together"
+            ],
+            [
+              4008,
+              5,
+              "Together"
+            ],
+            [
+              4014,
+              3,
+              "Together"
+            ],
+            [
+              4081,
+              6,
+              "Together"
+            ],
+            [
+              4104,
+              6,
+              "Together"
+            ],
+            [
+              4134,
+              5,
+              "Together"
+            ],
+            [
+              4151,
+              8,
+              "Together"
+            ],
+            [
+              4215,
+              5,
+              "Together"
+            ],
+            [
+              4280,
+              3,
+              "Together"
+            ],
+            [
+              4296,
+              3,
+              "Together"
+            ],
+            [
+              4302,
+              3,
+              "Together"
+            ],
+            [
+              4309,
+              8,
+              "Together"
+            ],
+            [
+              4365,
+              4,
+              "Together"
+            ],
+            [
+              4383,
+              7,
+              "Together"
+            ],
+            [
+              4398,
+              4,
+              "Together"
+            ],
+            [
+              4447,
+              4,
+              "Together"
+            ],
+            [
+              4469,
+              6,
+              "Together"
+            ],
+            [
+              4517,
+              21,
+              "Together"
+            ],
+            [
+              4542,
+              5,
+              "Together"
+            ],
+            [
+              4577,
+              7,
+              "Together"
+            ],
+            [
+              4605,
+              3,
+              "Together"
+            ],
+            [
+              4616,
+              4,
+              "Together"
+            ],
+            [
+              4628,
+              4,
+              "Together"
+            ],
+            [
+              4651,
+              4,
+              "Together"
+            ],
+            [
+              4658,
+              9,
+              "Together"
+            ],
+            [
+              4672,
+              7,
+              "Together"
+            ],
+            [
+              4697,
+              5,
+              "Together"
+            ],
+            [
+              4728,
+              10,
+              "Together"
+            ]
+          ]
+        }
+      },
+      "save": {
+        "saves": 10,
+        "failed": 0,
+        "roundTripsMatching": 10,
+        "saveMs": {
+          "n": 10,
+          "mean": 0.42,
+          "p50": 0.2,
+          "p95": 2.4,
+          "p99": 2.4,
+          "max": 2.4,
+          "min": 0.1
+        },
+        "loadMs": {
+          "n": 10,
+          "mean": 0.54,
+          "p50": 0.5,
+          "p95": 0.7,
+          "p99": 0.7,
+          "max": 0.7,
+          "min": 0.5
+        },
+        "maxBytes": 28453,
+        "maxEdits": 53,
+        "health": {
+          "status": "healthy",
+          "message": "Saved."
+        }
+      },
+      "entities": {
+        "frameMs": {
+          "n": 4984,
+          "mean": 0.102,
+          "p50": 0.1,
+          "p95": 0.3,
+          "p99": 0.4,
+          "max": 1.5,
+          "min": 0
+        },
+        "count": 120,
+        "tick": 2492,
+        "droppedTime": 0,
+        "systems": [
+          {
+            "name": "draw",
+            "runs": 4984,
+            "maxMs": 0.3,
+            "meanMs": 0.0182,
+            "failures": 0,
+            "thinned": 0,
+            "stopped": null
+          },
+          {
+            "name": "tally",
+            "runs": 4984,
+            "maxMs": 0.1,
+            "meanMs": 0.0004,
+            "failures": 0,
+            "thinned": 0,
+            "stopped": null
+          },
+          {
+            "name": "sound",
+            "runs": 4984,
+            "maxMs": 0.2,
+            "meanMs": 0.0096,
+            "failures": 0,
+            "thinned": 0,
+            "stopped": null
+          },
+          {
+            "name": "think",
+            "runs": 2492,
+            "maxMs": 0.1,
+            "meanMs": 0.0098,
+            "failures": 0,
+            "thinned": 0,
+            "stopped": null
+          },
+          {
+            "name": "move",
+            "runs": 2492,
+            "maxMs": 1.1,
+            "meanMs": 0.1224,
+            "failures": 0,
+            "thinned": 0,
+            "stopped": null
+          },
+          {
+            "name": "follow",
+            "runs": 2492,
+            "maxMs": 0.8,
+            "meanMs": 0.0086,
+            "failures": 0,
+            "thinned": 0,
+            "stopped": null
+          }
+        ],
+        "herd": {
+          "fell": 0,
+          "trapped": 0,
+          "relocated": 480,
+          "groundMs": 0.19999980926513672
+        },
+        "snapshotBytes": 24687,
+        "roundTrip": {
+          "loaded": 120,
+          "refused": 0,
+          "same": true
+        }
+      },
+      "spatial": {
+        "frameMs": {
+          "n": 4984,
+          "mean": 0.034,
+          "p50": 0,
+          "p95": 0.1,
+          "p99": 0.2,
+          "max": 1.7,
+          "min": 0
+        },
+        "emitters": 12,
+        "voiced": 0,
+        "virtual": 12,
+        "started": 334,
+        "dropped": 167,
+        "droppedQuiet": 167,
+        "droppedOutranked": 0,
+        "stolen": 0,
+        "resumed": 8,
+        "rays": 14290,
+        "errors": 0,
+        "lastError": "",
+        "lastMs": 0,
+        "maxMs": 1.7000007629394531,
+        "totalMs": 171.4000654220581,
+        "updates": 4984,
+        "panning": "hrtf",
+        "cap": 16,
+        "decisions": [],
+        "context": {
+          "state": "running",
+          "sampleRate": 48000,
+          "baseLatency": 0.005333333333333333
+        },
+        "check": {
+          "panning": "hrtf",
+          "rightRatio": 3.841,
+          "leftRatio": 3.887,
+          "turnedRatio": 3.841,
+          "distanceRatio": 4,
+          "occludedLoudness": 0.137,
+          "occludedBrightness": 0.073,
+          "ok": true
+        },
+        "bells": 12
+      },
+      "slice38": {
+        "sampleMs": {
+          "n": 4984,
+          "mean": 0.015,
+          "p50": 0,
+          "p95": 0.1,
+          "p99": 0.1,
+          "max": 0.2,
+          "min": 0
+        },
+        "events": 666,
+        "latencyMsMax": 0.2,
+        "forcedReleases": 0,
+        "dropped": 0,
+        "health": {
+          "status": "healthy",
+          "message": "No saved bindings; using the defaults."
+        },
+        "ui": {
+          "frameMs": {
+            "n": 4984,
+            "mean": 0.002,
+            "p50": 0,
+            "p95": 0,
+            "p99": 0,
+            "max": 2.3,
+            "min": 0
+          },
+          "menuFrameMs": {
+            "n": 241,
+            "mean": 0.028,
+            "p50": 0,
+            "p95": 0.1,
+            "p99": 0.5,
+            "max": 2.3,
+            "min": 0
+          },
+          "renders": 11,
+          "maxRenderMs": 2.2,
+          "steps": 8,
+          "errors": 0,
+          "hasView": true
+        }
+      },
+      "slice41": {
+        "deviceClass": "desktop-high",
+        "start": {
+          "deviceClass": "desktop-high",
+          "level": 1,
+          "source": "defaults",
+          "reason": "Built-in default for desktop-high."
+        },
+        "calibration": {
+          "level": 1,
+          "costsMs": [
+            1.5,
+            null,
+            null,
+            null,
+            null
+          ],
+          "probeFrames": 12,
+          "loadMs": 812,
+          "reason": "Level 1 of 5 measured 1.5 ms, within 13.4 ms."
+        },
+        "firstMinute": {
+          "frames": 3600,
+          "over50ms": 0,
+          "tuningStalls": 0
+        },
+        "settledLevel": 3,
+        "workMsByLevel": {
+          "level1": {
+            "frames": 2334,
+            "workMsP50": 1
+          },
+          "level2": {
+            "frames": 10,
+            "workMsP50": 1.4
+          },
+          "level3": {
+            "frames": 2640,
+            "workMsP50": 1.1
+          }
+        }
+      },
+      "slice42": {
+        "changes": 4,
+        "maskedBy": {
+          "cut": 1,
+          "turn": 1,
+          "ui": 2
+        },
+        "quickReversals10s": 0,
+        "perceptualScore": 96.987
+      },
+      "slice43": {
+        "moments": [
+          {
+            "t": 35033.33333333396,
+            "moment": "combat",
+            "source": "declared"
+          },
+          {
+            "t": 45049.99999999917,
+            "moment": "exploration",
+            "source": "inferred"
+          },
+          {
+            "t": 46883.33333333224,
+            "moment": "travel",
+            "source": "inferred"
+          },
+          {
+            "t": 60949.99999999686,
+            "moment": "exploration",
+            "source": "inferred"
+          },
+          {
+            "t": 79050.00000000012,
+            "moment": "menu",
+            "source": "inferred"
+          }
+        ],
+        "teleports": [
+          {
+            "waitAfterCastMs": 17,
+            "readyAtMs": 1816.6666666665697,
+            "castMs": 3000,
+            "framesAfterArrival": 121,
+            "over50msAfterArrival": 0,
+            "p99AfterArrival": 16.8,
+            "nearChunksMissingAfterArrival": {
+              "typical": 39,
+              "origin": 0
+            }
+          }
+        ],
+        "gate": [
+          {
+            "t": 32016.666666667566,
+            "id": "teleport-0",
+            "phase": "scheduled",
+            "detail": "teleport at (243, -2030)"
+          },
+          {
+            "t": 32016.666666667566,
+            "id": "teleport-0",
+            "phase": "residency",
+            "detail": "Building the destination."
+          },
+          {
+            "t": 33783.33333333414,
+            "id": "teleport-0",
+            "phase": "collision",
+            "detail": "Destination built."
+          },
+          {
+            "t": 33800.00000000081,
+            "id": "teleport-0",
+            "phase": "shaders",
+            "detail": "Ground at y -26.5."
+          },
+          {
+            "t": 33816.66666666747,
+            "id": "teleport-0",
+            "phase": "budget",
+            "detail": "Headroom reserved for arrival."
+          },
+          {
+            "t": 33833.333333334136,
+            "id": "teleport-0",
+            "phase": "ready",
+            "detail": "Ready 1183 ms before the expected arrival."
+          },
+          {
+            "t": 35033.33333333396,
+            "id": "teleport-0",
+            "phase": "arrived",
+            "detail": "Arrived ready."
+          }
+        ]
+      },
+      "slice44": {
+        "zonesVisited": [
+          {
+            "zone": "-1,-1",
+            "remembered": null,
+            "level": 1,
+            "arrivalP99": 16.8,
+            "frames": 181
+          },
+          {
+            "zone": "0,-4",
+            "remembered": null,
+            "level": 2,
+            "arrivalP99": 16.8,
+            "frames": 180
+          },
+          {
+            "zone": "0,-5",
+            "remembered": null,
+            "level": 3,
+            "arrivalP99": 16.8,
+            "frames": 181
+          },
+          {
+            "zone": "0,-6",
+            "remembered": null,
+            "level": 3,
+            "arrivalP99": 16.8,
+            "frames": 180
+          },
+          {
+            "zone": "-1,-6",
+            "remembered": null,
+            "level": 3,
+            "arrivalP99": 16.8,
+            "frames": 181
+          }
+        ],
+        "zonesLearned": {
+          "-1,-1": {
+            "level": 1,
+            "p99": 16.800000000000978,
+            "visits": 4,
+            "seen": 4
+          },
+          "0,-4": {
+            "level": 3,
+            "p99": 16.80000000000291,
+            "visits": 1,
+            "seen": 5
+          },
+          "0,-5": {
+            "level": 3,
+            "p99": 16.80000000000291,
+            "visits": 1,
+            "seen": 6
+          },
+          "-1,-6": {
+            "level": 3,
+            "p99": 16.80000000000291,
+            "visits": 2,
+            "seen": 8
+          },
+          "*": {
+            "level": 3,
+            "p99": 16.8,
+            "visits": 1,
+            "seen": 9
+          }
+        },
+        "memory": "No zones remembered on this device yet.",
+        "targetsMs": [
+          16.7,
+          33.3
+        ],
+        "warmFrames": 0,
+        "events": [
+          {
+            "t": 35033.33333333396,
+            "kind": "moment",
+            "detail": "combat: Responsiveness and readability first."
+          },
+          {
+            "t": 45049.99999999917,
+            "kind": "moment",
+            "detail": "exploration: Scenery and view distance first."
+          },
+          {
+            "t": 46883.33333333224,
+            "kind": "moment",
+            "detail": "travel: Balanced; streaming is busiest."
+          },
+          {
+            "t": 60949.99999999686,
+            "kind": "moment",
+            "detail": "exploration: Scenery and view distance first."
+          },
+          {
+            "t": 79050.00000000012,
+            "kind": "target",
+            "detail": "33.3 ms: On mains power."
+          },
+          {
+            "t": 79050.00000000012,
+            "kind": "moment",
+            "detail": "menu: Save power: the world is paused behind the menu."
+          }
+        ]
+      },
+      "slice20": {
+        "startLink": "bad",
+        "visits": [
+          {
+            "lap": 1,
+            "link": "in-page realm · 120±80 ms · 8% loss",
+            "others": 24,
+            "outsideInterest": 2,
+            "visible": {
+              "min": 18,
+              "max": 22,
+              "last": {
+                "frame": 4740,
+                "visible": 22,
+                "tiers": {
+                  "0": 0,
+                  "1": 16,
+                  "2": 4,
+                  "4": 2
+                }
+              }
+            },
+            "rttMs": {
+              "p50": 356.4000005722046,
+              "p95": 414.8999996185303,
+              "samples": 161
+            },
+            "corrections": 0,
+            "maxCorrectionM": 0,
+            "edits": {
+              "committed": 50,
+              "rendered": 49,
+              "rejected": {
+                "occupied": 2
+              }
+            },
+            "pendingInputs": 7,
+            "refusals": [
+              {
+                "who": "you",
+                "reason": "occupied",
+                "op": "add",
+                "fromEyeM": 2.73,
+                "pending": 7
+              },
+              {
+                "who": "bot2",
+                "reason": "occupied",
+                "op": "add",
+                "fromEyeM": 2.72,
+                "pending": 6
+              }
+            ],
+            "reconnect": {
+              "offlineMs": 636,
+              "sameId": true
+            },
+            "playerIds": [
+              20,
+              20
+            ],
+            "ore": 2,
+            "clientWorkMs": {
+              "p50": 0.09999942779541016,
+              "p95": 0.19999980926513672,
+              "max": 0.3000001907348633
+            },
+            "realmTickMs": {
+              "p50": 0.2,
+              "p95": 0.3,
+              "max": 0.9
+            },
+            "link0": {
+              "carried": 16625,
+              "dropped": 1423,
+              "cuts": 26,
+              "ticks": 1583,
+              "tickMs": 81.5,
+              "lateTicks": 2,
+              "skippedTicks": 0
+            }
+          }
+        ],
+        "frameMs": {
+          "together": {
+            "n": 840,
+            "mean": 16.666,
+            "p50": 16.7,
+            "p95": 16.8,
+            "p99": 16.8,
+            "max": 16.8,
+            "min": 16.5
+          },
+          "land": {
+            "n": 361,
+            "mean": 16.666,
+            "p50": 16.7,
+            "p95": 16.7,
+            "p99": 16.8,
+            "max": 16.8,
+            "min": 16.6
+          }
+        },
+        "groundCoverageMin": {
+          "together": {
+            "typical": 0.5364,
+            "origin": 0.9995
+          }
+        },
+        "eyeAboveUneditedSurfaceM": {
+          "min": 0.02,
+          "probes": 70
+        },
+        "decisions": [
+          {
+            "t": 65050,
+            "s": "24 other players join: 16 close by, 4 at 40-55 m, 2 at 80 m and 2 at 130 m (outside the 96 m interest radius)."
+          },
+          {
+            "t": 65483,
+            "s": "Joined the realm as player 20."
+          },
+          {
+            "t": 66567,
+            "s": "You dig: shown at once by prediction, rendered when the server commits it."
+          },
+          {
+            "t": 66900,
+            "s": "Your dig was committed as edit #3."
+          },
+          {
+            "t": 69567,
+            "s": "You try to build a block on another player."
+          },
+          {
+            "t": 69933,
+            "s": "Your build was refused by the server (occupied) and rolled back."
+          },
+          {
+            "t": 72067,
+            "s": "Link cut. Your dig while offline is kept and sent again on reconnect."
+          },
+          {
+            "t": 72700,
+            "s": "Back as player 20: the server kept you for 30 s and resumed you."
+          },
+          {
+            "t": 73050,
+            "s": "Your dig was committed as edit #27."
+          }
+        ]
+      },
+      "pool": {
+        "submitted": 9548,
+        "completed": 9546,
+        "retried": 0,
+        "failed": 0,
+        "crashes": 0,
+        "respawned": 0,
+        "workerMs": 54524.09994029999,
+        "handlerMs": 22.700008392333984,
+        "healthy": true
+      },
+      "streamingSpikesOver4ms": []
+    }
+  ],
+  "secondVisit": null,
+  "consoleErrors": []
+}

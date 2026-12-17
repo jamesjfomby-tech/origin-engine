@@ -1,0 +1,211 @@
+{
+  "label": "m1-s14-on-rule",
+  "date": "2026-12-17T03:07:32.502Z",
+  "engine": "0.5.0",
+  "params": {
+    "requestedBackend": "webgl2",
+    "backend": "webgl2",
+    "backendReason": "WebGL 2 was requested.",
+    "exec": "workers",
+    "controller": "rule",
+    "budget": "tight",
+    "throttle": true,
+    "viewport": [
+      1280,
+      720
+    ]
+  },
+  "env": {
+    "browser": "Chromium 160.0.8195.19",
+    "headless": true,
+    "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)",
+    "softwareRendering": false,
+    "cpu": "Apple M1 Max",
+    "cores": 10,
+    "platform": "darwin 24.6.0",
+    "node": "v25.9.0",
+    "wallSeconds": 54
+  },
+  "summary": {
+    "frames": 3182,
+    "fps": 59.777,
+    "frameMs": {
+      "n": 3182,
+      "mean": 16.729,
+      "p50": 16.7,
+      "p95": 16.7,
+      "p99": 16.8,
+      "max": 216.6,
+      "min": 16.5
+    },
+    "stallsOver50ms": 1,
+    "framesOver16_67ms": 1971,
+    "framesOver25ms": 1,
+    "mainThreadStreamingMs": {
+      "typical": {
+        "n": 3183,
+        "mean": 0.413,
+        "p50": 0.3,
+        "p95": 1,
+        "p99": 2,
+        "max": 5.6,
+        "min": 0,
+        "framesOver2ms": 26
+      },
+      "origin": {
+        "n": 3183,
+        "mean": 0.164,
+        "p50": 0.1,
+        "p95": 0.4,
+        "p99": 0.6,
+        "max": 2.3,
+        "min": 0,
+        "framesOver2ms": 1
+      },
+      "originBreakdown": {
+        "generation": {
+          "n": 3183,
+          "mean": 0.103,
+          "p50": 0.1,
+          "p95": 0.3,
+          "p99": 0.4,
+          "max": 0.6,
+          "min": 0
+        },
+        "workerMessages": {
+          "n": 3183,
+          "mean": 0.002,
+          "p50": 0,
+          "p95": 0,
+          "p99": 0.1,
+          "max": 0.1,
+          "min": 0
+        }
+      },
+      "noiseFloor": {
+        "n": 3183,
+        "mean": 0.064,
+        "p50": 0.1,
+        "p95": 0.2,
+        "p99": 0.2,
+        "max": 2.6,
+        "min": 0,
+        "framesOver2ms": 2
+      }
+    },
+    "groundCoverage": {
+      "typical": {
+        "n": 397,
+        "mean": 1,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1,
+        "min": 0.987,
+        "holeSamples": 14
+      },
+      "origin": {
+        "n": 397,
+        "mean": 1,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1,
+        "min": 1,
+        "holeSamples": 0
+      }
+    },
+    "nearGrassCoverage": {
+      "typical": {
+        "n": 2208,
+        "mean": 0.307,
+        "p50": 0,
+        "p95": 1,
+        "p99": 1,
+        "max": 1,
+        "min": 0
+      },
+      "origin": {
+        "n": 2208,
+        "mean": 1,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1,
+        "min": 1
+      }
+    },
+    "grassFillSecondsAfterStop": {
+      "typical": [
+        2.2,
+        3.733
+      ],
+      "origin": [
+        0,
+        0
+      ]
+    },
+    "blankSeconds": {
+      "ground": {
+        "typical": 1.866666666666665,
+        "origin": 0
+      },
+      "grass": {
+        "typical": 26.883333333333088,
+        "origin": 0
+      }
+    },
+    "intelligence": {
+      "controller": "rule",
+      "amortizedMsPerFrame": 0.001,
+      "decisionMs": {
+        "n": 29,
+        "mean": 0.107,
+        "p50": 0.1,
+        "p95": 0.2,
+        "p99": 0.2,
+        "max": 0.2,
+        "min": 0.1
+      },
+      "choiceShare": {
+        "grass.full": 0.019,
+        "grass.lod": 0.981
+      },
+      "budgetMs": 1,
+      "throttle": "1",
+      "windows": 265,
+      "overrunShare": 0.019,
+      "costMs": {
+        "n": 265,
+        "mean": 0.565,
+        "p50": 0.5,
+        "p95": 0.767,
+        "p99": 3.342,
+        "max": 3.917,
+        "min": 0.217
+      },
+      "detail": 0.512,
+      "switches": 8
+    },
+    "workers": {
+      "mode": "workers",
+      "size": 4,
+      "alive": 4,
+      "stats": {
+        "submitted": 1599,
+        "completed": 1599,
+        "retried": 0,
+        "failed": 0,
+        "crashes": 0,
+        "respawned": 0,
+        "workerMs": 287.59999656677246,
+        "handlerMs": 5.700000762939453
+      },
+      "events": [],
+      "ladderVerticesOffThread": 409825,
+      "ladderVerticesTotal": 435175,
+      "grassCellsOffThread": 1502
+    }
+  },
+  "consoleErrors": []
+}
