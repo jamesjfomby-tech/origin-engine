@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { SaveService, SaveStore, checksum, type SaveBackend, type SaveSchema } from "../packages/experience/src/save.ts";
 
+import { budgetMs } from "./support/timing.ts";
 /** An in-memory store that can be told to fail, or to cut a write short like a crash would. */
 function memory() {
   const m = new Map<string, string>();
@@ -261,16 +262,17 @@ test("saving 2,000 edits stays well inside a frame", async () => {
   const s = new SaveStore(schema, backend);
   const data = { name: "big", edits: Array.from({ length: 2000 }, (_, i) => ({ x: i * 1.5, op: (i % 2 ? "add" : "remove") as "add" | "remove" })), look: 1 };
   let best = Infinity;
+  // timing: budget
   for (let i = 0; i < 5; i++) { const t0 = performance.now(); await s.save(data); best = Math.min(best, performance.now() - t0); }
-  assert.ok(best < 8, `${best.toFixed(2)} ms`);
+  assert.ok(best < budgetMs(8), `${best.toFixed(2)} ms (budget ${budgetMs(8).toFixed(1)})`);
   let load = Infinity;
   for (let i = 0; i < 3; i++) {
-    const t0 = performance.now();
+    const t0 = performance.now(); // timing: budget
     const l = await new SaveStore(schema, backend).load();
     load = Math.min(load, performance.now() - t0);
     assert.equal(l.data.edits.length, 2000);
   }
-  assert.ok(load < 16, `load ${load.toFixed(2)} ms`);
+  assert.ok(load < budgetMs(16), `load ${load.toFixed(2)} ms (budget ${budgetMs(16).toFixed(1)})`);
 });
 
 test("save and load time counts the store's own work, not waiting for storage", async () => {
@@ -280,10 +282,10 @@ test("save and load time counts the store's own work, not waiting for storage", 
     setItem: async (k, v) => { await new Promise((r) => setTimeout(r, 30)); m.set(k, v); },
   };
   const s = new SaveStore(schema, slow);
-  const t0 = performance.now();
+  const t0 = performance.now(); // timing: lower-bound (the waits must have happened; slower only adds)
   const r = await s.save({ name: "slow", edits: [], look: 1 });
   assert.ok(performance.now() - t0 >= 60, "the waits happened");
-  assert.ok(r.ms < 20, `counted ${r.ms.toFixed(2)} ms`);
+  assert.ok(r.ms < budgetMs(20), `counted ${r.ms.toFixed(2)} ms`);
   await s.load();
-  assert.ok(s.stats.lastLoadMs < 20, `load counted ${s.stats.lastLoadMs.toFixed(2)} ms`);
+  assert.ok(s.stats.lastLoadMs < budgetMs(20), `load counted ${s.stats.lastLoadMs.toFixed(2)} ms`);
 });

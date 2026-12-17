@@ -9,6 +9,7 @@ import { generateSigningKeys, signText } from "../packages/intelligence/src/sign
 import { VoxelWorld } from "../packages/voxel/src/world.ts";
 import { VoxelCollision, makeVoxelField } from "../packages/voxel/src/field.ts";
 
+import { budgetMs } from "./support/timing.ts";
 class MapStore {
   data = new Map<string, string>();
   getItem(k: string) {
@@ -323,7 +324,7 @@ test("a zone's settled level is remembered for the next visit", () => {
 test("heat is detected from fixed work slowing down, not from a heavier scene", async () => {
   const { referenceKernel } = await import("../packages/experience/src/zones.ts");
   const ms = referenceKernel();
-  assert.ok(ms > 0 && ms < 50);
+  assert.ok(ms > 0 && ms < budgetMs(50)); // a real cost: scaled like every budget (spec 25.3)
   const g = new ZeroSettings({ length: 5, start: 2, thermal: new ThermalEstimator(0.25, 5000) });
   let t = 0;
   // The scene gets twice as heavy; the reference kernel stays at 0.2 ms: not warm.

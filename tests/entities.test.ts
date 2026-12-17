@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { EntityService, EntityWorld, entityIndex } from "../packages/entities/src/world.ts";
 
+import { budgetMs } from "./support/timing.ts";
 interface Pos { x: number; y: number }
 interface Vel { x: number; y: number }
 
@@ -214,17 +215,18 @@ test("10,000 entities: a moving query and a fixed step stay inside a frame budge
   }
   w.addSystem({ name: "move", stage: "fixed", run: (world, dt) => { world.each([Pos, Vel], (_e, p: Pos, v: Vel) => { p.x += v.x * dt; p.y += v.y * dt; }, [Sleep]); } });
   let best = Infinity;
+  // timing: budget
   for (let i = 0; i < 20; i++) { const t0 = performance.now(); w.step(1 / 30); best = Math.min(best, performance.now() - t0); }
-  assert.ok(best < 4, `${best.toFixed(2)} ms for 7,500 moving entities`);
+  assert.ok(best < budgetMs(4), `${best.toFixed(2)} ms for 7,500 moving entities (budget ${budgetMs(4).toFixed(1)})`);
   // Save and load all 10,000: best of three, since parallel test files only add time.
   let roundTrip = Infinity;
   for (let i = 0; i < 3; i++) {
-    const t0 = performance.now();
+    const t0 = performance.now(); // timing: budget
     const snap = JSON.stringify(w.snapshot());
     const { w: w2 } = setup();
     const r = w2.restore(JSON.parse(snap));
     roundTrip = Math.min(roundTrip, performance.now() - t0);
     assert.equal(r.loaded, 10000);
   }
-  assert.ok(roundTrip < 200, `${roundTrip.toFixed(1)} ms to save and load 10,000`);
+  assert.ok(roundTrip < budgetMs(200), `${roundTrip.toFixed(1)} ms to save and load 10,000 (budget ${budgetMs(200).toFixed(0)})`);
 });

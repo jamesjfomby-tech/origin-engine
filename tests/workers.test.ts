@@ -203,7 +203,7 @@ test("the browser kit runs as a real worker thread and transfers its buffers", a
   try {
     pool.submit({ kind: "ladder", surface: SPEC, level: 2, cx: 64, cz: -32, gridCells: 16, spacing: 8 });
     pool.submit({ kind: "grass", surface: SPEC, cx: -22, cz: 3, cellSize: 12, bladesPerCell: 240, seed: 7, tints: [[1, 0, 0]] });
-    const deadline = Date.now() + 10000;
+    const deadline = Date.now() + 10000; // timing: deadline
     while (pool.pending && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
     const [level] = pool.take("ladder");
     const [cell] = pool.take("grass");

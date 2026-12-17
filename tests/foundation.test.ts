@@ -55,7 +55,7 @@ test("slow frame traces to the instrumented method", () => {
   const store = new MetricsStore();
   store.beginFrame(4);
   store.instrument("terrain", "rebuildMesh", 4, () => {
-    const start = Date.now();
+    const start = Date.now(); // timing: lower-bound (a slow frame only gets slower)
     while (Date.now() - start < 5) {
       /* burn a few ms */
     }
@@ -223,7 +223,7 @@ test("frame pacing sheds vegetation detail without dropping coverage", async () 
     dependencies: ["observability"],
     async initialize() {},
     update() {
-      const start = performance.now();
+      const start = performance.now(); // timing: lower-bound (pressure only grows on a slower machine)
       while (performance.now() - start < 22) {
         /* injected CPU pressure */
       }

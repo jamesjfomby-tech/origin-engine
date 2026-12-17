@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { SpatialAudio, SpatialAudioService, distanceGain, natureSounds, stereoPan, toListener, type SoundDef, type SpatialContextLike } from "../packages/experience/src/spatial.ts";
 
+import { budgetMs } from "./support/timing.ts";
 // A fake Web Audio context that records the nodes spatial audio makes.
 function fakeContext(opts: { panner?: boolean; stereo?: boolean } = {}) {
   const log = { panners: 0, stereos: 0, gains: 0, sources: 0 };
@@ -274,12 +275,12 @@ test("cost: 500 emitters with a 16-voice pool mix in well under a millisecond", 
   steps(a, L(), 30);
   let best = Infinity;
   for (let b = 0; b < 5; b++) {
-    const t0 = performance.now();
+    const t0 = performance.now(); // timing: budget
     for (let i = 0; i < 60; i++) a.update(L(Math.sin(i) * 10, Math.cos(i) * 10, i * 0.05), 1 / 60);
     best = Math.min(best, (performance.now() - t0) / 60);
   }
   assert.equal(a.voiceCap, 16, "the cap held: the injected clock kept every mix under budget");
   assert.equal(a.stats.voiced, 16);
   assert.ok(Math.abs(a.stats.lastMs - 0.05) < 1e-9, "the pool read the injected clock, not the real one");
-  assert.ok(best < 0.5, `${best.toFixed(3)} ms a frame`);
+  assert.ok(best < budgetMs(0.5), `${best.toFixed(3)} ms a frame (budget ${budgetMs(0.5).toFixed(2)})`);
 });

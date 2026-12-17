@@ -94,10 +94,15 @@ test("surface-nets vertices sit on the surface, normals face out, and empty chun
 test("a chunk built in slabs across frames is identical to one built at once", () => {
   const job = { level: 1, cx: 3, cy: Math.floor(F.height(100, 0) / 32), cz: 0, cells: 16, voxel: 2 };
   const whole = meshChunk(SPEC, job, []);
-  const m = new ChunkMesher(fieldFor(SPEC), job, []);
+  // An injected clock that moves 1 ms per read, so the split does not depend on the machine (spec 25.3).
+  let t = 0;
+  const now = () => ++t;
+  const estimate = ChunkMesher.meshEstimateMs;
+  const m = new ChunkMesher(fieldFor(SPEC), job, [], now);
   let steps = 0;
-  while (!m.step(performance.now() + 0.01)) steps++;
-  assert.ok(steps > 2, "the build was spread over several steps");
+  while (!m.step(now() + 3)) steps++;
+  ChunkMesher.meshEstimateMs = estimate;
+  assert.ok(steps >= 6, `the build was spread over several steps (${steps})`);
   assert.deepEqual(m.result!.positions, whole.positions);
   assert.deepEqual(m.result!.indices, whole.indices);
 });

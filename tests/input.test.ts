@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { InputMap, InputService, INPUT_SCHEMA, isBinding, type GamepadLike, type InputTarget } from "../packages/experience/src/input.ts";
 
+import { budgetMs } from "./support/timing.ts";
 function clock() {
   let t = 0;
   return { now: () => t, advance(ms: number) { t += ms; } };
@@ -294,11 +295,11 @@ test("sampling stays cheap: a pad and keys well under the 0.05 ms budget per fra
   // Best of five batches: the suite runs files in parallel, and contention only ever adds time.
   let per = Infinity;
   for (let batch = 0; batch < 5; batch++) {
-    const t0 = performance.now();
+    const t0 = performance.now(); // timing: budget
     for (let i = 0; i < 2000; i++) { if (i % 7 === 0) m.keyDown("KeyW"); if (i % 11 === 0) m.keyUp("KeyW"); m.sample(); }
     per = Math.min(per, (performance.now() - t0) / 2000);
   }
-  assert.ok(per < 0.05, `${per.toFixed(4)} ms per sample`);
+  assert.ok(per < budgetMs(0.05), `${per.toFixed(4)} ms per sample (budget ${budgetMs(0.05).toFixed(3)})`);
 });
 
 test("attached to a page with no gamepad, the Gamepad API is not polled until a pad connects", () => {

@@ -69,7 +69,11 @@ export class ChunkMesher {
   sampleMs = 0;
   meshMs = 0;
 
-  constructor(field: VoxelField, job: ChunkJobSpec, edits: readonly VoxelEdit[]) {
+  /** The clock deadlines are read against (real time unless a test injects one). */
+  private now: () => number;
+
+  constructor(field: VoxelField, job: ChunkJobSpec, edits: readonly VoxelEdit[], now: () => number = clock) {
+    this.now = now;
     this.field = field;
     this.job = job;
     const [ox, oy, oz] = chunkOrigin(job);
@@ -90,7 +94,7 @@ export class ChunkMesher {
     const { n, d, h, job, field, edits } = this;
     const [ox, oy, oz] = chunkOrigin(job);
     const v = job.voxel;
-    const t0 = clock();
+    const t0 = this.now();
     if (this.k === 0) {
       for (let k = 0; k < n; k++) {
         for (let i = 0; i < n; i++) h[k * n + i] = field.height(ox + (i - 1) * v, oz + (k - 1) * v);
@@ -109,15 +113,15 @@ export class ChunkMesher {
           this.signs |= s > 0 ? 1 : 2;
         }
       }
-      if (clock() >= deadline) break;
+      if (this.now() >= deadline) break;
     }
-    this.sampleMs += clock() - t0;
+    this.sampleMs += this.now() - t0;
     if (this.k < n) return false;
     // Wait at most one call for a frame with room; a pass larger than the whole budget runs anyway.
-    if (deadline !== Infinity && clock() + ChunkMesher.meshEstimateMs > deadline && this.waits++ < 1) return false;
-    const t1 = clock();
+    if (deadline !== Infinity && this.now() + ChunkMesher.meshEstimateMs > deadline && this.waits++ < 1) return false;
+    const t1 = this.now();
     this.result = this.signs === 3 ? this.mesh() : { positions: new Float32Array(0), normals: new Float32Array(0), colors: new Float32Array(0), indices: new Uint32Array(0), count: 0 };
-    this.meshMs = clock() - t1;
+    this.meshMs = this.now() - t1;
     if (this.signs === 3) ChunkMesher.meshEstimateMs = ChunkMesher.meshEstimateMs * 0.9 + this.meshMs * 0.1;
     return true;
   }

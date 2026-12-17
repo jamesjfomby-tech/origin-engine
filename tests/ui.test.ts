@@ -3,6 +3,7 @@ import test from "node:test";
 import { InputMap, type GamepadLike } from "../packages/experience/src/input.ts";
 import { UiLayer, UiService, bindingName, controlsScreen, type Screen, type Widget } from "../packages/experience/src/ui.ts";
 
+import { budgetMs } from "./support/timing.ts";
 /** Just enough DOM for the layer: elements, attributes, children, events, focus. */
 function fakeDoc() {
   let focused: any = null;
@@ -367,9 +368,9 @@ test("handling a frame and drawing stay cheap", () => {
   // Best of five batches, as in the input test: parallel test files only add time.
   let idle = Infinity;
   for (let b = 0; b < 5; b++) {
-    const t0 = performance.now();
+    const t0 = performance.now(); // timing: budget
     for (let i = 0; i < 2000; i++) { ui.handle(map.sample(), 1 / 60); ui.update(); }
     idle = Math.min(idle, (performance.now() - t0) / 2000);
   }
-  assert.ok(idle < 0.05, `${idle.toFixed(4)} ms a frame with nothing changing`);
+  assert.ok(idle < budgetMs(0.05), `${idle.toFixed(4)} ms a frame with nothing changing (budget ${budgetMs(0.05).toFixed(3)})`);
 });
