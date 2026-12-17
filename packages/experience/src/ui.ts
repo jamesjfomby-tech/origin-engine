@@ -17,6 +17,7 @@
  *    health says there is no view. A root element removed by someone else is put back.
  *  - Honours accessibility settings: uiScale and reduced motion.
  */
+import { platform } from "../../core/src/platform.ts";
 import type { EngineService, FrameContext, ServiceHealth, ServiceMetrics } from "../../core/src/types.ts";
 import type { Binding, InputFrame, InputMap } from "./input.ts";
 
@@ -95,7 +96,7 @@ export class UiLayer {
   readonly stats: UiStats = { renders: 0, renderMs: 0, maxRenderMs: 0, actions: 0, errors: 0 };
 
   constructor(o: UiOptions = {}) {
-    this.doc = o.doc ?? (o.host as any)?.ownerDocument ?? (globalThis as any).document ?? null;
+    this.doc = o.doc ?? (o.host as any)?.ownerDocument ?? (platform().document as any) ?? null;
     this.host = o.host ?? null;
     const perf = (globalThis as any).performance;
     this.now = o.now ?? (perf && typeof perf.now === "function" ? () => perf.now() : () => Date.now());

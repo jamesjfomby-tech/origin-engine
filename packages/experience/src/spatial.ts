@@ -24,6 +24,7 @@
  * a failing synth, panner or occlusion test is caught, counted and reported through health.
  */
 
+import { platform } from "../../core/src/platform.ts";
 import type { EngineService, FrameContext, ServiceHealth, ServiceMetrics } from "../../core/src/contracts.ts";
 import type { AudioContextLike } from "./ambience.ts";
 
@@ -215,10 +216,8 @@ export function stereoPan(local: Vec3): number {
 }
 
 function defaultContext(): SpatialContextLike | null {
-  const g = globalThis as unknown as { AudioContext?: new () => SpatialContextLike };
-  if (!g.AudioContext) return null;
   try {
-    return new g.AudioContext();
+    return (platform().audioContext?.() as SpatialContextLike | null) ?? null;
   } catch {
     return null;
   }

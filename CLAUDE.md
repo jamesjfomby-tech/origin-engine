@@ -15,6 +15,9 @@ Read both before changing a slice.
   collision or committed progression is disqualified, however fast it is.
 - Works offline. Nothing at runtime may depend on a network service. The browser
   showcase embeds its libraries and loads nothing from a CDN.
+- Onion layers (spec section 25.1): imports point only inward, and only ring 3 adapters and ring 4
+  apps touch browser, Node or three.js. Inner rings reach the host through `platform()` from
+  `packages/core/src/platform.ts`. `tests/layers.test.ts` enforces this; give a new package a ring there.
 - Third-party code must carry a licence that allows commercial distribution (see the
   allow-list in `tests/security`).
 

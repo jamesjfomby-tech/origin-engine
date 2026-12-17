@@ -6,6 +6,7 @@
  *
  * Works with the browser WebSocket and Node's global WebSocket (Node 22+).
  */
+import { platform } from "../../core/src/platform.ts";
 import { SimTerrain, STEP_S, stepPlayer, type CommittedEdit, type PlayerState, type StepInput } from "./sim.ts";
 import {
   PROTOCOL,
@@ -41,7 +42,7 @@ export interface ClientOptions {
   token?: string;
   /** Spawn hint (only honoured by a server started for load tests). */
   spawn?: [number, number];
-  /** Socket factory; defaults to the global WebSocket. */
+  /** Socket factory; defaults to the configured platform's socket (a WebSocket in browsers and Node 22+). */
   socket?: (url: string) => SocketLike;
   /** Remote players are drawn this many ms behind the newest snapshot. */
   interpolationMs?: number;
@@ -134,7 +135,9 @@ export class RealmClient {
   connect(): void {
     this.stopped = false;
     this.setStatus("connecting");
-    const make = this.options.socket ?? ((url: string) => new (globalThis as unknown as { WebSocket: new (u: string) => SocketLike }).WebSocket(url));
+    const open = platform().socket;
+    const make = this.options.socket ?? (open ? (url: string) => open(url) as unknown as SocketLike : null);
+    if (!make) throw new Error("No socket on this platform: pass options.socket or configurePlatform({ socket }).");
     const ws = make(this.options.url);
     ws.binaryType = "arraybuffer";
     this.ws = ws;

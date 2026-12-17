@@ -12,6 +12,7 @@
  *
  * Privacy: device classes are coarse by design. Only performance models are stored.
  */
+import { platform } from "../../core/src/platform.ts";
 import type { AdaptiveLearner, AdaptiveState } from "./adaptive.ts";
 
 export interface KeyValueStore {
@@ -26,7 +27,12 @@ export interface SignedLearnerState {
   signature: string;
 }
 
-const subtle = globalThis.crypto.subtle;
+/** WebCrypto from the configured platform (spec section 25.1: no host globals in this ring). */
+function subtle(): SubtleCrypto {
+  const s = platform().subtle;
+  if (!s) throw new Error("WebCrypto is not configured: configurePlatform({ subtle }) (browserPlatform() and nodePlatform() both supply it).");
+  return s;
+}
 const enc = new TextEncoder();
 
 function toB64(bytes: ArrayBuffer): string {
@@ -66,7 +72,7 @@ export async function signLearnerState(
   state: AdaptiveState,
   privateKey: CryptoKey,
 ): Promise<SignedLearnerState> {
-  const signature = toB64(await subtle.sign({ name: "Ed25519" }, privateKey, enc.encode(body(deviceClass, state))));
+  const signature = toB64(await subtle().sign({ name: "Ed25519" }, privateKey, enc.encode(body(deviceClass, state))));
   return { deviceClass, state, signature };
 }
 
@@ -82,8 +88,8 @@ export async function verifyLearnerState(
     return { ok: false, reason: `Saved learning is for ${signed.deviceClass}, this device is ${deviceClass}.` };
   }
   try {
-    const key = await subtle.importKey("raw", fromB64(publicKey), { name: "Ed25519" }, false, ["verify"]);
-    const ok = await subtle.verify({ name: "Ed25519" }, key, fromB64(signed.signature), enc.encode(body(signed.deviceClass, signed.state)));
+    const key = await subtle().importKey("raw", fromB64(publicKey), { name: "Ed25519" }, false, ["verify"]);
+    const ok = await subtle().verify({ name: "Ed25519" }, key, fromB64(signed.signature), enc.encode(body(signed.deviceClass, signed.state)));
     return ok ? { ok: true, reason: "Signature verified." } : { ok: false, reason: "Saved learning signature does not verify." };
   } catch {
     return { ok: false, reason: "Saved learning signature does not verify." };

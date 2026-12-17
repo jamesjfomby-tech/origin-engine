@@ -17,6 +17,7 @@
  *    fewer sources; sample() still returns a valid frame.
  */
 
+import { platform } from "../../core/src/platform.ts";
 import type { EngineService, FrameContext, ServiceHealth, ServiceMetrics } from "../../core/src/types.ts";
 
 export type ActionKind = "button" | "axis";
@@ -235,8 +236,7 @@ export class InputMap {
     this.defaults = {};
     for (const a of this.actions) this.defaults[a.id] = (src[a.id] ?? []).map((b) => ({ ...b }));
     this.bindings = structuredCloneBindings(this.defaults);
-    const nav = (globalThis as any).navigator;
-    this.gamepads = o.gamepads ?? (nav && typeof nav.getGamepads === "function" ? () => nav.getGamepads() : () => []);
+    this.gamepads = o.gamepads ?? platform().gamepads ?? (() => []);
     const perf = (globalThis as any).performance;
     this.now = o.now ?? (perf && typeof perf.now === "function" ? () => perf.now() : () => Date.now());
     this.deadZone = o.deadZone ?? 0.15;
@@ -573,7 +573,7 @@ export class InputMap {
     this.pollPads = hasPad();
     on(win, "gamepadconnected", () => { this.pollPads = true; this.device = "gamepad"; });
     on(win, "gamepaddisconnected", () => { this.pollPads = true; });
-    on(win, "visibilitychange", () => { if ((globalThis as any).document?.hidden) this.blur(); });
+    on(win, "visibilitychange", () => { if (platform().isHidden?.()) this.blur(); });
     if (surface) {
       let stick: { id: number; x: number; y: number } | null = null;
       let drag: { id: number; x: number; y: number } | null = null;

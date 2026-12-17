@@ -17,6 +17,9 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const entries = [
+  // The host platform first: the kit installs browserPlatform() when it loads (spec 25.1).
+  "packages/core/src/platform.ts",
+  "packages/platform/src/browser.ts",
   "packages/terrain/src/index.ts",
   "packages/terrain/src/horizon.ts",
   "packages/terrain/src/surface.ts",
@@ -104,6 +107,8 @@ const __m = {};
 ${order.map((f) => code.get(f)).join("\n")}
 const kit = { version: ${JSON.stringify(pkg.version)} };
 for (const mod of Object.values(__m)) Object.assign(kit, mod);
+// The page and its workers reach the host only through this platform (spec section 25.1).
+kit.configurePlatform(kit.browserPlatform());
 kit.source = "(" + originEngineKit.toString() + ")();";
 kit.controllerDecision = ${JSON.stringify(decision)};
 globalThis.OriginEngineKit = kit;

@@ -15,6 +15,7 @@
  *  - Mute is a pin: once muted, nothing plays until unmuted.
  *  - Randomness is injectable, so tests are deterministic.
  */
+import { platform } from "../../core/src/platform.ts";
 
 /** The parts of an AudioParam this module uses. */
 interface ParamLike {
@@ -84,11 +85,8 @@ const STEP_FILTER: Record<Surface, { f: number; q: number }> = {
 };
 
 function defaultContext(): AudioContextLike | null {
-  const g = globalThis as unknown as { AudioContext?: new () => AudioContextLike; webkitAudioContext?: new () => AudioContextLike };
-  const Ctor = g.AudioContext ?? g.webkitAudioContext;
-  if (!Ctor) return null;
   try {
-    return new Ctor();
+    return (platform().audioContext?.() as AudioContextLike | null) ?? null;
   } catch {
     return null;
   }

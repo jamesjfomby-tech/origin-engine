@@ -6,9 +6,15 @@
  * Node 22 and current browsers both expose, so a policy or profile can only be produced by
  * whoever holds the private key. Nothing here touches the network.
  */
+import { platform } from "../../core/src/platform.ts";
 import type { LearningSample } from "./index.ts";
 
-const subtle = globalThis.crypto.subtle;
+/** WebCrypto from the configured platform (spec section 25.1: no host globals in this ring). */
+function subtle(): SubtleCrypto {
+  const s = platform().subtle;
+  if (!s) throw new Error("WebCrypto is not configured: configurePlatform({ subtle }) (browserPlatform() and nodePlatform() both supply it).");
+  return s;
+}
 const enc = new TextEncoder();
 
 export interface SigningKeys {
@@ -43,19 +49,19 @@ function fromB64(text: string): Uint8Array {
 }
 
 export async function generateSigningKeys(): Promise<SigningKeys> {
-  const pair = (await subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
-  const raw = await subtle.exportKey("raw", pair.publicKey);
+  const pair = (await subtle().generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  const raw = await subtle().exportKey("raw", pair.publicKey);
   return { publicKey: toB64(raw), privateKey: pair.privateKey };
 }
 
 async function sign(body: string, key: CryptoKey): Promise<string> {
-  return toB64(await subtle.sign({ name: "Ed25519" }, key, enc.encode(body)));
+  return toB64(await subtle().sign({ name: "Ed25519" }, key, enc.encode(body)));
 }
 
 async function verify(body: string, signature: string, publicKey: string): Promise<boolean> {
   try {
-    const key = await subtle.importKey("raw", fromB64(publicKey), { name: "Ed25519" }, false, ["verify"]);
-    return await subtle.verify({ name: "Ed25519" }, key, fromB64(signature), enc.encode(body));
+    const key = await subtle().importKey("raw", fromB64(publicKey), { name: "Ed25519" }, false, ["verify"]);
+    return await subtle().verify({ name: "Ed25519" }, key, fromB64(signature), enc.encode(body));
   } catch {
     return false;
   }
