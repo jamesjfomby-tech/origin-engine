@@ -1317,6 +1317,17 @@ A browser editor with the control center from section 11: live frame metrics, ac
 40 Package distribution, templates and documentation
 Publish compiled JavaScript packages with type declarations to npm (packages currently export TypeScript source), starter templates, tutorials, API reference, and public benchmark pages against plain three.js and Babylon.js.
 
+47 Adaptive visual quality
+Originally: slices 14, 15 and 16 verify lighting, weather, crowds, animation and effects as plans and budgets, and the three.js backend draws a lighting plan, but the demos still look like technical demonstrations: there are no shadows on screen, no material response to light, no water, no trees or bushes, and no post-processing. Required, on screen and measured:
+* Shadows and lighting drawn from the slice 14 plan: cascaded sun shadows, sky and hemisphere light, and a time of day.
+* Physically based materials (base colour, roughness, normal) for terrain, voxels and props, with texture streaming whose resolution adapts per device and never leaves a surface untextured.
+* Water: rivers, lakes and waterfalls, with reflection and refraction that scale with the device.
+* Vegetation beyond grass: trees, bushes and ferns with wind, built on the resident grass system (slice 32) and its world-anchored cells, so a warp cannot reshuffle them.
+* Weather on screen from the slice 14 plan: rain, fog and wet surfaces, with combat readability kept above 0.5.
+* Characters and animation drawn from slices 15 and 16, and particles from the capped effect pool.
+* A post-processing stack: tone mapping, colour grading, bloom, ambient occlusion, depth of field and atmospheric haze.
+Every effect in this slice is optional detail under section 1 and the zero-settings governor (section 24): each has levels that scale down per device, every change records why it was made and is masked as in slice 42, a pin or reset() undoes it, and none may reduce ground coverage, terrain, dungeon geometry or gameplay correctness. Each effect is measured on reference hardware (frame cost at each level, and the coverage probe unchanged) and shown in the voxel showcase beside the baseline. The engine makes the look possible; art direction and assets decide it, so the slice ships a small set of example materials and models and documents how a game supplies its own.
+
 23.5 Recommended order to 1.0
 
 Phase 1, credibility: real three.js renderer, worker execution (37), the Playwright P95/P99 harness, and the deterministic-controller comparison.
@@ -1324,6 +1335,7 @@ Phase 2 status: the voxel world (36) and the zero-settings core (41–44) are bu
 Phase 2, worlds, characters and the player layer: voxel world (36), assets (11), characters, animation and crowds (15, 16), physics and navigation (17), and the zero-settings core from section 24: first launch (41), perceptual objective (42), moment awareness (43) and player memory (44).
 Phase 3, multiplayer: authoritative server and load qualification (20).
 Phase 4, developer experience: Origin Studio (39), gameplay foundations (38), distribution and docs (40), the one-slider preference and explanation panel (45), and developer insight reports (46).
+Phase 4 addition, the look: adaptive visual quality (47), after gameplay foundations (38): shadows and lighting, materials, water, vegetation, weather, characters and animation, particles and post-processing on screen, each scaled by the governor and measured on reference hardware. This is the largest remaining gap between the demos and a shipped game.
 Phase 5, collective intelligence and certification: slices 23, 24 and 30 against section 14 targets on reference hardware.
 
 1.0 is declared when every required slice meets all sixteen criteria in section 15 with published evidence, and the section 14 targets are met on the defined reference hardware.
