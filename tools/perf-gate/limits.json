@@ -1,0 +1,10 @@
+{
+  "_about": "Limits of the CI performance gate (spec section 25.3, slice 50). The base and head of a pull request are built and run back to back on the same runner, and head is compared with base. Each frame-time limit is relative plus an absolute slack, because a shared runner's frame times vary between runs.",
+  "frameP95": { "relative": 0.10, "absoluteMs": 1.0 },
+  "frameP99": { "relative": 0.15, "absoluteMs": 2.0 },
+  "frameWorkP95": { "relative": 0.15, "absoluteMs": 1.0 },
+  "stalls": { "relative": 0.25, "absolute": 2 },
+  "coverageDrop": 0.002,
+  "heapPeak": { "relative": 0.15, "absoluteMB": 8 },
+  "heapGrowth": { "absoluteMB": 16 }
+}

@@ -38,6 +38,12 @@ export interface BenchOptions {
   headed: boolean;
   raw: boolean;
   timeoutMs: number;
+  /** full (default) or short: every phase at 40% length, for the CI performance gate. */
+  route: string;
+  /** Page to load, relative to the repository (default dist/showcase.html). */
+  page: string;
+  /** Directory for the result JSON (default benchmarks/browser). */
+  out: string;
 }
 
 export function parseArgs(argv: string[]): BenchOptions {
@@ -57,6 +63,9 @@ export function parseArgs(argv: string[]): BenchOptions {
     headed: argv.includes("--headed"),
     raw: argv.includes("--raw"),
     timeoutMs: Number(get("timeout", "900000")),
+    route: get("route", "full"),
+    page: get("page", "dist/showcase.html"),
+    out: get("out", "benchmarks/browser"),
   };
   if (!o.label) o.label = [o.backend, o.exec, o.ctl, o.budget, o.throttle !== "off" ? `throttle-${o.throttle}` : ""].filter(Boolean).join("-");
   return o;
@@ -106,6 +115,8 @@ export function summarize(raw: any) {
     frames: frames.length,
     fps: r3(1000 / meanFrame),
     frameMs: f,
+    // From each frame's start to the end of its work on the main thread (the vsync cap hides this in frameMs).
+    frameWorkMs: rec.workMs?.length ? describe(rec.workMs) : undefined,
     stallsOver50ms: over(frames, 50),
     framesOver16_67ms: over(frames, 16.67),
     framesOver25ms: over(frames, 25),
@@ -127,6 +138,8 @@ export function summarize(raw: any) {
       ...controlSummary(raw),
     },
     workers: raw.workers,
+    // JS heap sampled once a second (Chromium only; absent elsewhere).
+    memory: rec.heapMB?.length ? { heapMB: describe(rec.heapMB), heapGrowthMB: r3(rec.heapMB[rec.heapMB.length - 1] - rec.heapMB[0]) } : undefined,
   };
 }
 
@@ -157,7 +170,7 @@ export function serve(): Promise<{ url: string; close: () => void }> {
 }
 
 export async function run(o: BenchOptions) {
-  if (!existsSync(join(root, "dist/showcase.html"))) throw new Error("dist/showcase.html is missing. Run npm run build:browser first.");
+  if (!existsSync(join(root, o.page))) throw new Error(`${o.page} is missing. Run npm run build:browser first.`);
   let chromium: any;
   try {
     ({ chromium } = require("playwright"));
@@ -169,7 +182,7 @@ export async function run(o: BenchOptions) {
     headless: !o.headed,
     // Full Chromium, not the headless shell, which renders WebGL with SwiftShader. On macOS, ANGLE is pinned to Metal.
     channel: "chromium",
-    args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", ...(os.platform() === "darwin" ? ["--use-angle=metal"] : [])],
+    args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist", "--enable-precise-memory-info", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", ...(os.platform() === "darwin" ? ["--use-angle=metal"] : [])],
   });
   try {
     const page = await browser.newPage({ viewport: { width: o.viewport[0], height: o.viewport[1] } });
@@ -180,8 +193,9 @@ export async function run(o: BenchOptions) {
     });
     const q = new URLSearchParams({ bench: "1", backend: o.backend, exec: o.exec, ctl: o.ctl, budget: o.budget });
     if (o.throttle !== "off") q.set("throttle", o.throttle === "mid" ? "mid" : "1");
+    if (o.route !== "full") q.set("route", o.route);
     const started = Date.now();
-    await page.goto(`${url}/dist/showcase.html?${q}`);
+    await page.goto(`${url}/${o.page}?${q}`);
     await page.waitForFunction(() => (window as any).__originBench, null, { timeout: o.timeoutMs, polling: 1000 });
     const raw = await page.evaluate(() => (window as any).__originBench);
     if (raw.error) throw new Error(`The showcase could not run: ${raw.error}`);
@@ -200,13 +214,13 @@ export async function run(o: BenchOptions) {
       label: o.label,
       date: new Date().toISOString(),
       engine: raw.version,
-      params: { requestedBackend: o.backend, backend: raw.backend, backendReason: raw.backendReason, exec: raw.exec ?? o.exec, controller: raw.controller ?? o.ctl, budget: raw.budget, throttle: raw.throttle, viewport: raw.viewport },
+      params: { page: o.page, route: raw.route ?? "full", requestedBackend: o.backend, backend: raw.backend, backendReason: raw.backendReason, exec: raw.exec ?? o.exec, controller: raw.controller ?? o.ctl, budget: raw.budget, throttle: raw.throttle, viewport: raw.viewport },
       env,
       summary: summarize(raw),
       consoleErrors: errors.filter((e) => !/GPU stall due to ReadPixels/.test(e)),
       ...(o.raw ? { raw: raw.rec } : {}),
     };
-    const dir = join(root, "benchmarks/browser");
+    const dir = resolve(root, o.out);
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, `${o.label}.json`), JSON.stringify(result, null, 2) + "\n");
     return result;
@@ -225,5 +239,6 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   console.log(`  main-thread streaming P95/max  typical ${s.mainThreadStreamingMs.typical.p95}/${s.mainThreadStreamingMs.typical.max} ms  origin ${s.mainThreadStreamingMs.origin.p95}/${s.mainThreadStreamingMs.origin.max} ms`);
   console.log(`  ground coverage min  typical ${s.groundCoverage.typical.min}  origin ${s.groundCoverage.origin.min}`);
   console.log(`  intelligence ${s.intelligence.amortizedMsPerFrame} ms/frame amortized`);
-  console.log(`  wrote benchmarks/browser/${r.label}.json`);
+  if (s.memory) console.log(`  JS heap peak ${s.memory.heapMB.max} MB, growth ${s.memory.heapGrowthMB} MB`);
+  console.log(`  wrote ${o.out}/${r.label}.json`);
 }

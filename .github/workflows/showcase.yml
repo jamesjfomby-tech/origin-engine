@@ -45,6 +45,9 @@ jobs:
           cp dist/showcase.html _site/showcase.html
           cp dist/voxel.html _site/voxel.html
           cp dist/origin-engine.browser.js _site/
+          # Performance dashboard (slice 50): reference results from benchmarks/ and the gate's history on main.
+          git fetch -q origin perf-data:perf-data 2>/dev/null && git show perf-data:history.json > /tmp/history.json || echo "[]" > /tmp/history.json
+          node --experimental-strip-types --no-warnings tools/perf-gate/dashboard.ts --history /tmp/history.json --out _site/perf/index.html
       - name: Publish the built site to the site branch
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: |

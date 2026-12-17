@@ -82,6 +82,12 @@ by side with the baseline. Then:
   measurements; `--net bad` starts that phase on a 120±80 ms link with 8% loss).
 - `npm run bench:touch -- [--label touch]`: drives the voxel showcase as a touch phone in Chromium (real touch
   events through the DevTools protocol) and writes `benchmarks/browser/<label>.json` (slice 38).
+- `npm run perf:gate -- --base a.json,b.json --head c.json,d.json [--expect-fail]`: the CI performance gate
+  (slice 50) on bench results made with `bench:browser -- --route short --viewport 640x360 --out dir`.
+  `.github/workflows/perf-gate.yml` runs it on every pull request, base against head on one runner, and checks
+  that two canaries (`perf:canary frame|coverage`) fail it. `perf:dashboard` builds the Pages dashboard.
+- Timing in tests (spec 25.3): inject a clock for adaptive decisions; a real cost check uses `budgetMs()` from
+  `tests/support/timing.ts`, and every real-clock read carries a `// timing:` note (`tests/timing-rules.test.ts`).
 - `npm run server -- [--port 8787] [--data dir] [--load-test]`: runs a realm server (slice 20);
   metrics at `/metrics`.
 - `npm run bench:load -- [--only raid,world-boss,capital-city,realm-1000] [--hold s]`: k6 load
