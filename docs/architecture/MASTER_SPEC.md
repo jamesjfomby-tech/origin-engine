@@ -1322,7 +1322,8 @@ Originally: slices 14, 15 and 16 verify lighting, weather, crowds, animation and
 * Shadows and lighting drawn from the slice 14 plan: cascaded sun shadows, sky and hemisphere light, and a time of day.
 * Physically based materials (base colour, roughness, normal) for terrain, voxels and props, with texture streaming whose resolution adapts per device and never leaves a surface untextured.
 * Water: rivers, lakes and waterfalls, with reflection and refraction that scale with the device.
-* Vegetation beyond grass: trees, bushes and ferns with wind, built on the resident grass system (slice 32) and its world-anchored cells, so a warp cannot reshuffle them.
+* Vegetation beyond grass: trees, bushes and ferns with wind, built on the resident grass system (slice 32) and its world-anchored cells, so a warp cannot reshuffle them. Distant forests and undergrowth are drawn as aggregated voxel volumes through the voxel clipmap and horizon ladder, with full models only near the player, so a dense forest never thins to an empty hillside at range (the approach current desktop engines use for foliage, applied to the browser).
+* Many dynamic lights (lanterns, fires, spells) through clustered lighting on WebGPU, with a capped light count on WebGL 2; the governor sets the shadow-casting light budget per device.
 * Weather on screen from the slice 14 plan: rain, fog and wet surfaces, with combat readability kept above 0.5.
 * Characters and animation drawn from slices 15 and 16, and particles from the capped effect pool.
 * A post-processing stack: tone mapping, colour grading, bloom, ambient occlusion, depth of field and atmospheric haze.
@@ -1411,7 +1412,7 @@ Acceptance: the layer test passes and catches a deliberately added outward impor
 * No allocations per frame on hot paths: pooled buffers and objects, checked by a test that counts allocations over a measured route.
 * Shared memory between workers (SharedArrayBuffer) where the page is cross-origin isolated, with the current transfer path as the tested fallback.
 * Idle-time preparation: when the frame has measured headroom, likely next areas are built ahead, within the same budget rules as the preparation pacer (slice 43).
-* One parametric shader family for slice 47 with feature switches, compiled once, warmed during loading and cached, instead of one shader per effect.
+* One parametric shader family for slice 47 with feature switches, compiled once, warmed during loading and cached, instead of one shader per effect. New shaders are written once in three.js's shading language (TSL), which compiles to WGSL on WebGPU and GLSL on WebGL 2, so one source serves both renderers.
 * A built-in profiler: cost per system per frame, recorded in the metrics and shown in Origin Studio (slice 39).
 * Network deltas: only changed state is sent, in compact binary, toward the 1,000-connection target in section 14.
 Acceptance: each item reports before and after on reference hardware; the second visit to a cached area shows a measured cut in arrival time and main-thread build work; frame stalls over 50 ms do not increase.
@@ -1427,4 +1428,21 @@ Acceptance: each item reports before and after on reference hardware; the second
 Acceptance: a deliberately introduced regression in frame time, coverage, determinism or the picture is each caught by continuous integration before merge.
 
 25.4 Order
-Slice 48 comes first, before slice 47, so the new visual work is built on the layered structure. Slice 50's performance gate and timing rules come next, so every later change is measured automatically. Slice 49 runs alongside slice 47: instancing and the shader family are needed by the visual work, and the world cache is a player-visible feature of the zero-settings promise.
+Slice 48 comes first, before slice 47, so the new visual work is built on the layered structure. Slice 50's performance gate and timing rules come next, so every later change is measured automatically. Slice 49 runs alongside slice 47: instancing and the shader family are needed by the visual work, and the world cache is a player-visible feature of the zero-settings promise. Slice 51 (splats) follows slice 47; slice 52 (on-device AI characters) comes after the look is in place.
+
+25.5 Advances from current engines, without compromising the core (slices 51 and 52)
+These bring techniques that leading engines and the three.js ecosystem adopted in 2025 and 2026 into Origin. Each is accepted only if it keeps every rule in section 1: it is optional detail under the zero-settings governor, it never reduces ground coverage, terrain, dungeon geometry or gameplay correctness, it works fully offline with everything it needs shipped with the game, it has a tested fallback on WebGL 2 and on devices without the feature, its third-party code is on the licence allow-list, and its cost is measured on reference hardware before and after.
+
+51 Captured scenes as Gaussian splats (proposed)
+* An optional layer that draws Gaussian splat captures (scanned landmarks, backdrops and props) in the same scene as terrain, voxels and models, using the splat support in three.js core.
+* Splat files are part of the game's assets and load from its own origin, never from a network service at runtime.
+* The governor sets the splat budget per device (count, sort frequency, resolution), and splats are streamed by distance like other residency.
+* Splats never stand in for walkable ground: collision, navigation and the coverage probe use the authoritative terrain and voxels, so a missing or thinned splat cannot open a hole a player can fall through.
+Acceptance: a captured landmark renders beside voxel terrain on WebGPU and WebGL 2; frame cost at each budget level is measured; turning splats off leaves the world complete and the coverage probe unchanged.
+
+52 On-device AI characters (proposed, after slice 47)
+* Small language and behaviour models run locally in the browser (WebGPU, with a CPU fallback) to drive non-player characters and companions through the entity system (slice 38).
+* Models ship with the game and run offline; nothing is sent to a network service, and the feature is off unless the game enables it.
+* Inference runs in a worker under its own budget, never on the frame's critical path; when the device cannot afford it, characters fall back to scripted behaviour with the reason recorded.
+* Character actions go through the same authoritative rules as player actions, so a model can never change movement, collision or committed progression outside the game's rules.
+Acceptance: a character holds a short conversation and acts on it with no network connection; frame pacing is unchanged with inference running; the scripted fallback is exercised by a test.
