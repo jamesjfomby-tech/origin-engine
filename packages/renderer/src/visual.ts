@@ -93,6 +93,27 @@ export const WATER_LEVELS: WaterLevel[] = [
   { name: "sky reflection, calm", reflect: "sky", scale: 0, refract: false, waves: 0 },
 ];
 
+export interface PlantLevel extends EffectLevel {
+  /** How far each kind is drawn as a model, m. Beyond the trees' radius the canopy shell takes over. */
+  trees: number;
+  bushes: number;
+  ferns: number;
+  /** Trees nearer than this use the detailed model. */
+  detail: number;
+}
+
+/**
+ * Trees, bushes and ferns, richest first. Every level keeps the forest: beyond the trees' radius
+ * the canopy shell draws it as one surface, so a lower level moves where models end, never
+ * where the forest ends.
+ */
+export const PLANT_LEVELS: PlantLevel[] = [
+  { name: "trees to 320 m, ferns", trees: 320, bushes: 140, ferns: 70, detail: 90 },
+  { name: "trees to 240 m, ferns", trees: 240, bushes: 110, ferns: 50, detail: 70 },
+  { name: "trees to 180 m", trees: 180, bushes: 80, ferns: 0, detail: 50 },
+  { name: "trees to 130 m", trees: 130, bushes: 50, ferns: 0, detail: 30 },
+];
+
 export interface EffectSpec<L extends EffectLevel = EffectLevel> {
   id: string;
   label: string;

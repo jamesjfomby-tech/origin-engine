@@ -52,6 +52,28 @@ export function parseVoxelArgs(argv: string[]): VoxelBenchOptions {
 }
 
 /** Summary of one visit's raw record. Every level in the output is 1-based (L1 is the richest). */
+/**
+ * Slice 47 vegetation: the share of the view that is forest, per distance band, summed over the
+ * tour's samples by phase, for Origin (models and canopy) and the baseline (models to 180 m).
+ */
+function summarizePlants(p: any) {
+  if (!p) return null;
+  const bands: number[] = p.bands;
+  const byPhase: Record<string, { o: number[][]; l: number[][] }> = {};
+  for (const s of p.tour ?? []) {
+    const e = (byPhase[s.phase] ??= { o: bands.slice(1).map(() => [0, 0]), l: bands.slice(1).map(() => [0, 0]) });
+    s.o.forEach(([n, v]: number[], i: number) => { e.o[i]![0]! += n!; e.o[i]![1]! += v!; });
+    s.l.forEach(([n, v]: number[], i: number) => { e.l[i]![0]! += n!; e.l[i]![1]! += v!; });
+  }
+  const share = (a: number[][]) => a.map(([n, v]) => (n ? +(v! / n!).toFixed(3) : null));
+  const sm = [...(p.streamMs ?? [])].sort((a: number, b: number) => a - b);
+  return {
+    ...p, tour: undefined, samples: (p.tour ?? []).length,
+    streamMs: sm.length ? { p50: quantile(sm, 0.5), p95: quantile(sm, 0.95), max: sm[sm.length - 1] } : null,
+    tourShares: Object.fromEntries(Object.entries(byPhase).map(([k, v]) => [k, { origin: share(v.o), baseline: share(v.l) }])),
+  };
+}
+
 /** Slice 47: the shadow sweep as measured, and GPU time per shadow level during the tour. */
 function summarizeFx(fx: any) {
   const q = (v: number[]) => {
@@ -77,6 +99,7 @@ function summarizeFx(fx: any) {
     },
     post: fx.post ?? null,
     water: fx.water ?? null,
+    plants: summarizePlants(fx.plants),
     warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, unadoptedMax: fx.unadoptedMax, changes: fx.changes, now: fx.now, sky: fx.sky,
   };
 }
@@ -372,6 +395,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         console.log(`  post ${f.post.mode} (hdr ${f.post.hdr}, ${f.post.compiled} programs): ${f.post.reason}; warm while loading ${JSON.stringify((f.warm ?? []).map((w: any) => w.ms))} ms`);
         console.log(`  post sweep ${ps}`);
         console.log(`  tour gpu by post level: ${pl}`);
+      }
+      if (f.plants) {
+        const p = f.plants;
+        console.log(`  plants: fill ${p.fillMs} ms, stream p50/p95/max ${p.streamMs?.p50}/${p.streamMs?.p95}/${p.streamMs?.max} ms; field ${JSON.stringify(p.field)}; origin instances ${JSON.stringify(p.origin.instances)} writes ${p.origin.writes}; baseline ${JSON.stringify(p.baseline.instances)}`);
+        console.log(`  forest share by band ${JSON.stringify(p.bands)} on the tour (${p.samples} samples): ${Object.entries(p.tourShares).map(([k, v]: [string, any]) => `${k} O ${JSON.stringify(v.origin)} L ${JSON.stringify(v.baseline)}`).join("; ")}`);
+        for (const r of p.sweep?.rows ?? []) console.log(`  plant sweep ${r.view}/${r.level}: gpu ${r.gpuMs?.p50 ?? "-"} ms, first ${r.firstFrameMs ?? "-"} ms, cov ${r.coverage ?? "-"}, instances ${JSON.stringify(r.instances)}, shares ${JSON.stringify(r.shares)}`);
       }
       if (f.water) {
         const w = f.water;

@@ -29,6 +29,8 @@ const entries = [
   "packages/renderer/src/look.ts",
   "packages/renderer/src/post.ts",
   "packages/renderer/src/water.ts",
+  "packages/renderer/src/plants.ts",
+  "packages/vegetation/src/plants.ts",
   "packages/water/src/index.ts",
   "packages/lighting/src/index.ts",
   "packages/voxel/src/field.ts",

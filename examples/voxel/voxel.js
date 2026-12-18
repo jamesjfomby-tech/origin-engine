@@ -47,7 +47,7 @@ try {
 }
 const T3 = B.THREE;
 // Slice 47 effects (set up once the governor exists; layout() and applyLevel() check them).
-let VQ = null, SHADOW = null, POST = null, WATER = null;
+let VQ = null, SHADOW = null, POST = null, WATER = null, PLANTS = null, plantGround = null, plantEdits = 0;
 $('rnote').textContent = `Renderer: ${B.backend === 'webgpu' ? 'WebGPU' : 'WebGL 2'}. ${B.reason}`;
 
 // ---------- 24.1: device class (coarse; the GPU string is read, classified, discarded) ----------
@@ -352,6 +352,7 @@ function stream(x, y, z, ms, inflight, originMs = ms) {
   L.vox.update(x, y, z, { ms, maxInFlight: inflight });
   L.view.sync();
   const t2 = performance.now();
+  if (PLANTS) streamPlants(x, z);
   POOL.tick();
   pendingHandler += POOL.stats.handlerMs - lastHandler; lastHandler = POOL.stats.handlerMs;
   O.streamMs = t1 - t0; L.streamMs = t2 - t1;
@@ -423,13 +424,48 @@ WATER = new K.WaterMap(F.height, { cell: 8, extent: [-2400, -2400, 2400, 2400], 
   { name: 'East basin', level: -18, at: [500, 600], cascade: 40 },
 ] });
 const waterBuildMs = +(performance.now() - waterT0).toFixed(1);
-O.water = new K.WaterView(B, O.world, WATER, { nearDetail: () => [O.view.group, O.world.grass] });
+
+// Trees, bushes and ferns: world-anchored cells from one forest density field, as instanced
+// models near the player; beyond them Origin draws the same forest as a canopy shell through a
+// second horizon ladder. The baseline draws the same models to a fixed 180 m and nothing beyond,
+// the usual approach. Nothing grows in the lakes or their shores, or on dug ground; plants never
+// collide. Digs regrow the cells they touch.
+const FOREST = { seed: 7 };
+const wetBank = (x, z) => WATER.levelAt(x, z) !== null || WATER.levelAt(x + 6, z) !== null || WATER.levelAt(x - 6, z) !== null || WATER.levelAt(x, z + 6) !== null || WATER.levelAt(x, z - 6) !== null;
+plantGround = K.editedHeight(F, O.vox.edits); plantEdits = O.vox.edits.length;
+PLANTS = new K.PlantField({ forest: FOREST, height: F.height, ground: (x, z) => plantGround(x, z), exclude: wetBank, radius: 320 });
+O.plants = new K.PlantView(B, O.world, PLANTS, { casts: true });
+L.plants = new K.PlantView(B, L.world, PLANTS);
+const TYPICAL_PLANTS = { name: 'typical: models to 180 m, nothing beyond', trees: 180, bushes: 80, ferns: 40, detail: 60 };
+L.plants.setLevel(TYPICAL_PLANTS);
+const SHELL = K.canopyShell(FOREST, F.height, wetBank);
+const VPROBE = new K.VegetationProbe(B, 320, 180), VEG_MAX = 2400, VEG_BANDS = [0, 60, 120, 180, 240, 320, 450, 650, 900, 1300, 2000];
+O.canopyLadder = new K.HorizonLadder(START.x, START.z, { height: SHELL.height, color: SHELL.color, levels: 4, gridCells: 64, baseSpacing: 16 });
+O.canopy = new K.CanopyView(B, O.world, O.canopyLadder);
+function streamPlants(x, z) {
+  const t0 = performance.now();
+  // A dig regrows the cells it touched; the ground plants stand on follows the digs.
+  const edits = O.vox.edits;
+  if (edits.length !== plantEdits) {
+    if (edits.length < plantEdits) for (const c of PLANTS.cells.values()) PLANTS.invalidate((c.cx + 0.5) * PLANTS.cellSize, (c.cz + 0.5) * PLANTS.cellSize, 1);
+    else for (let i = plantEdits; i < edits.length; i++) PLANTS.invalidate(edits[i].x, edits[i].z, edits[i].r + 2);
+    plantGround = K.editedHeight(F, edits); plantEdits = edits.length;
+  }
+  PLANTS.update(x, z, { maxCells: 6, maxMs: 0.4 });
+  const lv = VQ ? VQ.setting('plants') : K.PLANT_LEVELS[0];
+  O.plants.sync(x, z); L.plants.sync(x, z);
+  O.canopyLadder.update(x, z, { maxVertices: 2048 });
+  O.canopy.sync(); O.canopy.setHole(x, z, lv.trees);
+  if (BENCH) (fx.plantMs ??= []).push(+(performance.now() - t0).toFixed(3));
+}
+O.water = new K.WaterView(B, O.world, WATER, { nearDetail: () => [O.view.group, O.world.grass, O.plants.group] });
 L.water = new K.WaterView(B, L.world, WATER);
 L.water.setLevel(K.WATER_LEVELS[K.WATER_LEVELS.length - 1]);
 VQ = new K.VisualQuality([
   { id: 'shadows', label: 'Shadows', levels: K.SHADOW_LEVELS, byGovernor: [0, 1, 2, 3, 4] },
   { id: 'post', label: 'Post-processing', levels: K.POST_LEVELS, byGovernor: [0, 1, 2, 3, 4] },
   { id: 'water', label: 'Water', levels: K.WATER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
+  { id: 'plants', label: 'Trees', levels: K.PLANT_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
 ], CAL.level);
 const fx = { rebuilt: [], gpu: { origin: [], baseline: [] }, waterBuildMs };
 function applyShadows() {
@@ -441,8 +477,11 @@ function applyShadows() {
 }
 function applyPost() { POST.setLevel(VQ.setting('post')); }
 function applyWater() { O.water.setLevel(VQ.setting('water')); }
-VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); };
-applyShadows(); applyPost(); applyWater();
+function applyPlants() { O.plants.setLevel(VQ.setting('plants')); }
+VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); };
+applyShadows(); applyPost(); applyWater(); applyPlants();
+// The start area's plants are made while the loading screen is still up.
+{ const t0 = performance.now(); PLANTS.update(START.x, START.z, {}); streamPlants(START.x, START.z); fx.plantFillMs = +(performance.now() - t0).toFixed(1); }
 // Time of day: a day passes in under five minutes. One lap of the tour runs from 13:00
 // through golden hour into dusk. Both halves share the sky (it is the world's light, not an effect).
 const SKY = { turn: -0.68, startHour: 13, secondsPerHour: 12, fixed: null };
@@ -466,14 +505,17 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
   const at = (id, g) => { const e = VQ.effects.get(id); return e.levels[e.byGovernor[Math.min(g, e.byGovernor.length - 1)]]; };
   camera.position.set(...POSES[0].at); camera.lookAt(...POSES[0].look);
   fx.warm = [];
+  O.plants.warm(true); L.plants.warm(true);
+  B.render(L.world, camera, split === 'x' ? [0, 0, W / 2, Hh] : [0, Hh / 2, W, Hh / 2]);
   for (let g = 0; g < LADDER.length; g++) {
     const t0 = performance.now();
     SHADOW.setLevel(at('shadows', g)); O.view.castShadow = O.view.receiveShadow = at('shadows', g).cascades > 0;
-    POST.setLevel(at('post', g)); O.water.setLevel(at('water', g));
+    POST.setLevel(at('post', g)); O.water.setLevel(at('water', g)); O.plants.setLevel(at('plants', g)); O.plants.sync(START.x, START.z);
     O.water.update(camera, rect, 0); POST.render(O.world, camera, rect); syncFrame();
     fx.warm.push({ level: g, ms: +(performance.now() - t0).toFixed(1) });
   }
-  applyShadows(); applyPost(); applyWater();
+  O.plants.warm(false); L.plants.warm(false);
+  applyShadows(); applyPost(); applyWater(); applyPlants(); O.plants.sync(START.x, START.z);
 }
 applyLevel(G.level);
 
@@ -1000,7 +1042,7 @@ function trackEdits() {
   if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
   if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [] };
+const rec = { editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [], veg: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -1130,6 +1172,7 @@ function loop(now) {
     updateSky();
     GPU.begin('baseline');
     L.water.update(camera, half[0], clock / 1000);
+    L.plants.setTime(clock / 1000); O.plants.setTime(clock / 1000);
     L.calls = B.render(L.world, camera, half[0]).calls;
     GPU.end();
     // Tagged with the shadow level it was drawn at; results arrive a few frames later.
@@ -1156,6 +1199,12 @@ function loop(now) {
   if (change) stamp(`Detail ${change.from + 1} → ${change.to + 1} (${change.maskedBy})`, '#5ff0d0');
   applyLevel(G.level);
   cut = false;
+  // Slice 47 vegetation: how much of each half is forest at each distance, from rendered pixels.
+  if (BENCH && frame % 90 === 45) {
+    const o = VPROBE.measure(O.world, camera, [O.plants.group, O.canopy.group], VEG_MAX, VEG_BANDS);
+    const l = VPROBE.measure(L.world, camera, [L.plants.group], VEG_MAX, VEG_BANDS);
+    rec.veg.push({ frame, phase: PHASES[tour.i].name, o: o.map((b) => [b.pixels, b.vegetation]), l: l.map((b) => [b.pixels, b.vegetation]) });
+  }
   if (frame % 12 === 0) {
     // Players are not ground: they are hidden while the probe draws its mask. The expectation
     // follows the digs, so a camera standing in a dug pit is judged against the pit.
@@ -1231,6 +1280,7 @@ async function finish() {
     })(),
     fx: {
       mode: SHADOW.mode, reason: SHADOW.reason, post: { mode: POST.mode, reason: POST.reason, hdr: POST.hdr, compiled: POST.compiled(), sweep: fx.postSweep ?? null },
+      plants: { levels: K.PLANT_LEVELS.map((l) => l.name), typical: TYPICAL_PLANTS.name, fillMs: fx.plantFillMs, streamMs: fx.plantMs ?? [], field: PLANTS.stats(), origin: O.plants.stats, baseline: L.plants.stats, canopyUploads: O.canopy.view.uploads, bands: VEG_BANDS, tour: rec.veg, sweep: fx.plantSweep ?? null },
       water: { mode: O.water.mode, reason: O.water.reason, bodies: WATER.bodies, cascades: WATER.cascades.map((c) => ({ body: c.body, drop: +c.drop.toFixed(1) })), notes: WATER.notes, stats: O.water.stats, compiled: O.water.compiled(), wetFrames: fx.wetFrames ?? 0, wetPhases: fx.wetPhases ?? {}, buildMs: fx.waterBuildMs, sweep: fx.waterSweep ?? null }, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
       sweep: fx.sweep ?? null, warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, gpu: fx.gpu, unadoptedMax: fx.unadoptedMax ?? 0,
       changes: VQ.log.slice(), now: VQ.inspect(), sky: { startHour: SKY.startHour, secondsPerHour: SKY.secondsPerHour, endHour: +skyNow.hour.toFixed(2) },
@@ -1292,7 +1342,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
@@ -1420,6 +1470,55 @@ async function fxSweep() {
     }
   }
   fx.waterSweep = { shore, rows: wrows };
+  // Trees: from eye level and from the air, at each level, with the forest's share of the view
+  // per distance band for Origin (models, then the canopy) and the baseline (models to 180 m).
+  VQ.unpin('water', 0);
+  let wood = null, best = -1;
+  for (let x = START.x - 600; x <= START.x + 600; x += 24) for (let z = START.z - 600; z <= START.z + 600; z += 24) {
+    if (wetBank(x, z)) continue;
+    const v = K.forestDensity(x, z, F.height(x, z), FOREST);
+    if (v > best) { best = v; wood = [x, z]; }
+  }
+  const pviews = [
+    { name: 'in the forest', at: [wood[0] - 90, F.height(wood[0] - 90, wood[1] + 20) + 1.8, wood[1] + 20], look: [wood[0], F.height(wood[0], wood[1]) + 6, wood[1]] },
+    { name: 'eye level', at: [START.x, F.height(START.x, START.z) + 1.8, START.z], look: [wood[0], F.height(wood[0], wood[1]) + 4, wood[1]] },
+    { name: 'from the air', at: [START.x, F.height(START.x, START.z) + 140, START.z], look: [START.x + (wood[0] - START.x) * 3, F.height(wood[0], wood[1]), START.z + (wood[1] - START.z) * 3] },
+  ];
+  const prows = [];
+  for (const v of pviews) {
+    camera.position.set(...v.at); camera.lookAt(...v.look);
+    const lrect = split === 'x' ? [0, 0, W / 2, Hh] : [0, Hh / 2, W, Hh / 2];
+    const settle = () => { for (let i = 0; i < 60; i++) { PLANTS.update(camera.position.x, camera.position.z, {}); O.plants.sync(camera.position.x, camera.position.z); L.plants.sync(camera.position.x, camera.position.z); O.canopyLadder.update(camera.position.x, camera.position.z, { maxVertices: 1e9 }); O.canopy.sync(); } };
+    for (let level = 0; level < K.PLANT_LEVELS.length; level++) {
+      VQ.pin('plants', level, 0);
+      settle(); O.canopy.setHole(camera.position.x, camera.position.z, K.PLANT_LEVELS[level].trees);
+      const draw = () => { updateSky(); O.plants.setTime(performance.now() / 1000); O.water.update(camera, rect, performance.now() / 1000); POST.render(O.world, camera, rect); };
+      const t0 = performance.now();
+      draw(); syncFrame();
+      const firstMs = performance.now() - t0;
+      for (let i = 0; i < 20; i++) { await raf(); draw(); }
+      GPU.poll(); GPU.results.length = 0;
+      for (let i = 0; i < 60; i++) { await raf(); GPU.begin('sweep'); draw(); GPU.end(); GPU.poll(); }
+      for (let i = 0; i < 12; i++) { await raf(); GPU.poll(); }
+      const ms = GPU.take('sweep').sort((a, b) => a - b);
+      const coverage = await probe.measure(O.world, camera);
+      const veg = VPROBE.measure(O.world, camera, [O.plants.group, O.canopy.group], VEG_MAX, VEG_BANDS);
+      prows.push({
+        view: v.name, level, name: K.PLANT_LEVELS[level].name, firstFrameMs: +firstMs.toFixed(1), instances: [...O.plants.stats.instances],
+        gpuMs: ms.length ? { n: ms.length, p50: +ms[ms.length >> 1].toFixed(3), p95: +ms[Math.floor(0.95 * (ms.length - 1))].toFixed(3), max: +ms[ms.length - 1].toFixed(3) } : null,
+        coverage: +coverage.toFixed(4), shares: veg.map((b) => b.share),
+      });
+    }
+    // The baseline at the same view, and its GPU time.
+    GPU.poll(); GPU.results.length = 0;
+    for (let i = 0; i < 60; i++) { await raf(); GPU.begin('sweepL'); updateSky(); B.render(L.world, camera, lrect); GPU.end(); GPU.poll(); }
+    for (let i = 0; i < 12; i++) { await raf(); GPU.poll(); }
+    const lms = GPU.take('sweepL').sort((a, b) => a - b);
+    prows.push({ view: v.name, level: 'baseline', name: TYPICAL_PLANTS.name, instances: [...L.plants.stats.instances], gpuMs: lms.length ? { n: lms.length, p50: +lms[lms.length >> 1].toFixed(3) } : null,
+      shares: VPROBE.measure(L.world, camera, [L.plants.group], VEG_MAX, VEG_BANDS).map((b) => b.share) });
+  }
+  fx.plantSweep = { wood, density: +best.toFixed(3), bands: VEG_BANDS, rows: prows };
+  PLANTS.update(START.x, START.z, {}); streamPlants(START.x, START.z);
   VQ.reset(0);
   SKY.fixed = null;
   // Back to automatic: the rig is rebuilt with new shadow maps. Draw that once here and record
