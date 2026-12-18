@@ -1,4 +1,5 @@
 import { OriginEngine, type EngineConfig, type EngineSnapshot } from "../../packages/core/src/index.ts";
+import { profileMetrics, type ProfileRow } from "../../packages/observability/src/profiler.ts";
 
 export interface StudioServiceRow {
   id: string;
@@ -16,6 +17,8 @@ export interface StudioReport {
   strategy: string;
   bottleneck: string;
   services: StudioServiceRow[];
+  /** Cost per system over the frames the metrics hold, dearest first. */
+  profile: ProfileRow[];
   decision: {
     chosenId: string;
     outcome: string;
@@ -48,7 +51,7 @@ export async function runStudio(options?: {
     }
     const snap = engine.snapshot();
     const replay = engine.replay(engine.captureFrame());
-    return toReport(snap, replay);
+    return toReport(snap, replay, profileMetrics(engine.metrics().frames));
   } finally {
     await engine.dispose();
   }
@@ -57,6 +60,7 @@ export async function runStudio(options?: {
 function toReport(
   snap: EngineSnapshot,
   replay: { coverage: number; strategyId: string },
+  profile: ProfileRow[],
 ): StudioReport {
   const decision = snap.decisions.at(-1) ?? null;
   return {
@@ -73,6 +77,7 @@ function toReport(
       budgetMs: service.budgetMs,
       status: snap.health[service.id]?.status ?? "unknown",
     })),
+    profile,
     decision: decision
       ? {
           chosenId: decision.chosenId,
@@ -105,5 +110,7 @@ export function formatStudio(report: StudioReport): string {
     `replay coverage ${report.replay.coverage} strategy ${report.replay.strategyId}`,
     "services",
     services,
+    "cost per system (ms per frame: mean, P50, P95, max, share)",
+    ...report.profile.map((r) => `  ${r.system}: ${r.mean.toFixed(3)} ${r.p50.toFixed(3)} ${r.p95.toFixed(3)} ${r.max.toFixed(3)} ${(r.share * 100).toFixed(0)}%`),
   ].join("\n");
 }

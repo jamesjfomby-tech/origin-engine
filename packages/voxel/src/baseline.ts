@@ -82,7 +82,7 @@ export class TypicalVoxelStreamer {
     const get = (t: (typeof todo)[number]) => {
       let c = this.chunks.get(t.k);
       if (!c) {
-        c = { key: t.k, level: 0, cx: t.cx, cy: t.cy, cz: t.cz, cells: this.cells, voxel: v, mesh: null, version: -1, want: this.editVersion, revision: 0, desired: true, visible: false, building: null, buildingVersion: -1, requested: -1, mainOnly: false };
+        c = { key: t.k, level: 0, cx: t.cx, cy: t.cy, cz: t.cz, cells: this.cells, voxel: v, mesh: null, version: -1, want: this.editVersion, revision: 0, desired: true, visible: false, building: null, buildingVersion: -1, requested: -1, mainOnly: false, asked: -1, recalling: -1, sent: null };
         this.chunks.set(t.k, c);
       }
       return c;

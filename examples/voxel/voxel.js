@@ -103,15 +103,24 @@ const START = { x: -260, z: 0 };
 const BUDGET_MS = 1.2; // main-thread streaming per frame, both sides
 const POOL = K.GenerationPool.browser(K.source, { size: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2)) });
 const ATT = new K.AttentionMap();
+// The profiler (slice 49): what each system costs per frame, always on. The menu shows it.
+const PROF = new K.FrameProfiler(['input and menus', 'movement', 'multiplayer', 'entities', 'sound', 'ground', 'trees', 'textures and cache', 'characters', 'particles', 'lights', 'sky and weather', 'drawing', 'governor', 'baseline half', 'coverage probe'], { frames: BENCH ? 6000 : 240 });
+const P_ = Object.fromEntries(PROF.systems.map((n) => [n, PROF.id(n)]));
+// The world cache (slice 49): ground and textures made on an earlier visit are read back instead of made
+// again. Origin's half only; the baseline builds everything each time. ?cache=off leaves it out.
+const CACHE = new K.WorldCache({ engine: K.generatorId });
+if (Q.get('cache') === 'off') CACHE.off('Turned off for this visit.');
+else await CACHE.open(Q.get('cache') === 'broken' ? () => Promise.reject(new Error('refused, as asked by ?cache=broken')) : K.platform().blobs && (() => K.platform().blobs('origin-world-cache')));
+const cacheAtStart = { entries: CACHE.entries, bytes: CACHE.bytes, openMs: +CACHE.stats.openMs.toFixed(1) };
 
 const O = { world: B.createWorld(WORLD), calls: 0, ground: 1, streamMs: 0 };
-O.vox = new K.VoxelWorld({ spec: SPEC, levels: 5, cells: 16, baseVoxel: 1, radius: 2, attention: (x, y, z) => ATT.importance(x, y, z) });
+O.vox = new K.VoxelWorld({ spec: SPEC, store: new K.CachedChunks(CACHE), levels: 5, cells: 16, baseVoxel: 1, radius: 2, attention: (x, y, z) => ATT.importance(x, y, z) });
 O.ladder = new K.HorizonLadder(START.x, START.z, { height: F.height, color: SURF.color, levels: 4, gridCells: 64, baseSpacing: 16 });
 // Surface materials (slice 47): grass, straw, soil, rock, snow and bark with real relief and shine on
 // Origin's half; the baseline keeps plain vertex colours. The textures are made here, in a worker of their
 // own so a dig never waits behind one, and stream in at the size the governor's level asks for.
 const TEXPOOL = K.GenerationPool.browser(K.source, { size: 1, maxInFlight: 1, timeoutMs: 20000 });
-const SURFACES = new K.SurfaceView(B, new K.SurfaceLibrary(K.SURFACE_MATERIALS, TEXPOOL.surfaceBuilder(), () => performance.now()), { now: () => performance.now() });
+const SURFACES = new K.SurfaceView(B, new K.SurfaceLibrary(K.SURFACE_MATERIALS, new K.CachedSurfaces(CACHE, TEXPOOL.surfaceBuilder()), () => performance.now()), { now: () => performance.now() });
 O.hole = B.holedGroundMaterial(SURFACES.material());
 O.ladderView = B.ladderView(O.world, O.ladder, O.hole.material);
 O.view = B.voxelView(O.world, O.vox, SURFACES.material());
@@ -403,13 +412,17 @@ function stream(x, y, z, ms, inflight, originMs = ms) {
   lastSync = performance.now() - s0;
   O.hole.setHole(O.vox.coverSquare());
   const t1 = performance.now();
+  PROF.lap(P_.ground);
   L.vox.update(x, y, z, { ms, maxInFlight: inflight });
   L.view.sync();
   const t2 = performance.now();
+  PROF.lap(P_['baseline half']);
   if (PLANTS) streamPlants(x, z);
+  PROF.lap(P_.trees);
   const t3 = performance.now();
-  TEXPOOL.tick(); SURFACES.update(!VQ);
+  TEXPOOL.tick(); SURFACES.update(!VQ); CACHE.tick();
   const texMs = performance.now() - t3;
+  PROF.lap(P_['textures and cache']);
   if (BENCH && VQ) rec.surfMs.push(+texMs.toFixed(3));
   POOL.tick();
   pendingHandler += POOL.stats.handlerMs - lastHandler; lastHandler = POOL.stats.handlerMs;
@@ -439,6 +452,7 @@ const cal = new K.Calibrator({
   }),
 });
 const loadT0 = performance.now();
+let residentMs = null;
 // The likely size is made while the ground loads.
 { const e = K.SURFACE_LEVELS[Math.min(START_PROFILE.level, K.SURFACE_LEVELS.length - 1)]; SURFACES.setLevel(e); }
 await new Promise((resolve) => {
@@ -446,6 +460,7 @@ await new Promise((resolve) => {
   const tick = () => {
     stream(START.x, gy0 + 1.8, START.z, 8, 12);
     const resident = O.vox.coverSquare() && O.vox.stats.uncovered === 0 && O.vox.stats.ready >= O.vox.stats.desired * 0.9;
+    if (resident && residentMs === null) residentMs = Math.round(performance.now() - loadT0);
     if (!calibrating && (resident || performance.now() - loadT0 > 20000)) calibrating = true;
     if (calibrating && cal.step()) return resolve();
     const done = calibrating ? cal.frames / (POSES.length * 4 * 2) : Math.min(0.5, O.vox.stats.ready / Math.max(1, O.vox.stats.desired) / 2);
@@ -455,7 +470,7 @@ await new Promise((resolve) => {
   };
   requestAnimationFrame(tick);
 });
-const CAL = { ...cal.result(), loadMs: Math.round(performance.now() - loadT0), start: START_PROFILE };
+const CAL = { ...cal.result(), residentMs, loadMs: Math.round(performance.now() - loadT0), start: START_PROFILE };
 note(`${CAL.reason} Start: ${START_PROFILE.reason}`);
 $('calbar').firstChild.style.width = '100%';
 // Worker results integrated while loading belong to loading, not to the first played frame.
@@ -748,7 +763,7 @@ function applyWeather() { O.weather.setLevel(VQ.setting('weather')); }
 VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); else if (c.effect === 'weather') applyWeather(); else if (c.effect === 'characters') applyCharacters(); else if (c.effect === 'particles') applyParticles(); else if (c.effect === 'materials') applyMaterials(); else if (c.effect === 'lights') applyLights(); };
 applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); applyParticles(); applyMaterials(); applyLights();
 // No frame of play without a texture: wait for the set (or the reason there is none).
-{ const t0 = performance.now(); while (!SURFACES.settled && performance.now() - t0 < 8000) { TEXPOOL.tick(); SURFACES.update(true); await new Promise((r) => setTimeout(r, 4)); } fx.surfaceWaitMs = +(performance.now() - t0).toFixed(1); }
+{ const t0 = performance.now(); while (!SURFACES.settled && performance.now() - t0 < 8000) { TEXPOOL.tick(); CACHE.tick(); SURFACES.update(true); await new Promise((r) => setTimeout(r, 4)); } fx.surfaceWaitMs = +(performance.now() - t0).toFixed(1); }
 // The start area's plants are made while the loading screen is still up.
 { const t0 = performance.now(); PLANTS.update(START.x, START.z, {}); streamPlants(START.x, START.z); fx.plantFillMs = +(performance.now() - t0).toFixed(1); }
 // Time of day: a day passes in under five minutes. One lap of the tour runs from 13:00
@@ -806,11 +821,13 @@ applyLevel(G.level);
 
 // ---------- 24.3: readiness for game events ----------
 let reservedFor = null;
+const WARMER = new K.SceneWarmer(B.renderer);
 const GATE = new K.EventReadiness({
   prepare: (e) => O.vox.prepare(e.id, e.x, e.y, e.z),
   residency: (e) => O.vox.readiness(e.x, e.y, e.z),
   groundAt: (e) => col.groundY(e.x, e.z),
-  warmShaders: () => { try { B.renderer.compile?.(O.world.scene, camera); } catch {} return true; },
+  // A little each frame: preparing the whole scene at once took 17 ms and dropped a frame.
+  warmShaders: () => WARMER.step(O.world.scene, camera, 1),
   reserve: (e) => { reservedFor = e.id; },
   release: (e) => { O.vox.cancelPrepare(e.id); },
 });
@@ -904,7 +921,7 @@ function startPhase() {
     const x = tour.x + (fx * 0.8 - fz * 0.6) * 1800, z = tour.z + (fz * 0.8 + fx * 0.6) * 1800;
     const e = { id: 'teleport-' + tour.laps, kind: 'teleport', x, y: F.height(x, z) + 2, z, at: clock + p.dur * 1000 };
     PACE.reset();
-    tp = { e, scheduledAt: clock, waitMs: 0, arrivedAt: null, peakBudgetMs: BUDGET_MS, extraBudgetMs: 0, after: [], groundL: [], groundR: [], missingL: 0, missingR: 0 };
+    tp = { e, scheduledAt: clock, waitMs: 0, arrivedAt: null, readyMs: null, built: { main: O.vox.stats.builtMain, workers: O.vox.stats.builtOffThread, recalled: O.vox.stats.recalled }, peakBudgetMs: BUDGET_MS, extraBudgetMs: 0, after: [], groundL: [], groundR: [], missingL: 0, missingR: 0 };
     GATE.schedule(e, clock); SND.trigger('teleport');
   }
 }
@@ -1030,6 +1047,9 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
       options: [{ value: 'cycle', label: 'Passing' }, { value: '8', label: 'Morning' }, { value: '12.5', label: 'Noon' }, { value: '17.5', label: 'Evening' }, { value: '23', label: 'Night' }],
       onChange: (val) => { SKY.fixed = val === 'cycle' ? null : +val; updateSky(true); UI.invalidate(); } },
     ...(!PHASES[tour.i].teleport && !PHASES[tour.i].together ? [{ kind: 'button', id: 'flood', label: 'See a flash flood', detail: 'Takes you to the nearest flooded hollow, in a downpour', onActivate: () => { visitFlood(); UI.close(); } }] : []),
+    { kind: 'label', id: 'profile', text: `Cost per frame: ${PROF.total().mean.toFixed(1)} ms. ${PROF.rows().slice(0, 6).map((r) => `${r.system} ${r.mean.toFixed(2)}`).join(', ')}.`, tone: 'dim' },
+    { kind: 'label', id: 'cache-why', text: CACHE.ready ? `World cache: ${CACHE.entries} pieces kept for the next visit (${Math.round(CACHE.bytes / 1e6)} MB); ${CACHE.stats.hits} read back instead of built on this one. ${CACHE.reason}` : `World cache off: ${CACHE.reason}`, tone: 'dim' },
+    { kind: 'button', id: 'cache-clear', label: 'Empty the world cache', detail: 'The next visit builds everything again', disabled: !CACHE.ready, onActivate: () => { CACHE.clear().then((ok) => { UI.setStatus(ok ? 'The world cache is empty.' : 'The world cache could not be emptied.'); UI.invalidate(); }); } },
     { kind: 'button', id: 'reset-visuals', label: 'Reset visuals', detail: 'Every effect back to automatic', onActivate: () => { VQ.reset(clock); SKY.fixed = null; WX.fixed = null; updateSky(true); UI.setStatus('Visuals are automatic again.'); UI.invalidate(); } },
   ];
 } };
@@ -1265,7 +1285,7 @@ function mpSummary() {
     lap: MP.lap, link: linkLabel(), others: MP.bots.length, outsideInterest: RINGS.filter(([r0]) => r0 > 96).length,
     visible: { min: vis.some((v) => v > 0) ? Math.min(...vis.slice(vis.findIndex((v) => v > 0))) : null, max: vis.length ? Math.max(...vis) : null, last: MP.frames.at(-1) ?? null },
     rttMs: { p50: q(rtt, 0.5), p95: q(rtt, 0.95), samples: rtt.length },
-    corrections: me.stats.corrections, maxCorrectionM: +me.stats.maxCorrection.toFixed(3),
+    bytesIn: me.stats.bytesIn, snapshots: me.stats.snapshots, deltas: me.deltas, corrections: me.stats.corrections, maxCorrectionM: +me.stats.maxCorrection.toFixed(3),
     edits: { committed, rendered: MP.seen.size, rejected: { ...MP.rejected } },
     pendingInputs: me.pendingInputs, refusals: MP.refusals.splice(0),
     reconnect: MP.reconnect, playerIds: [...MP.ids], ore: me.progress.ore,
@@ -1283,6 +1303,10 @@ function step(dt) {
     const marks = [1, 2.5, 4];
     if (tour.digs < marks.length && tour.t >= marks[tour.digs]) { dig('remove'); tour.digs++; }
     if (tour.digs === marks.length && tour.t >= 5.5) { dig('add'); tour.digs++; }
+  }
+  if (p.teleport && tp && tp.readyMs === null && O.vox.readiness(tp.e.x, tp.e.y, tp.e.z) >= 1) {
+    tp.readyMs = Math.round(clock - tp.scheduledAt);
+    for (const [k, v] of [['main', O.vox.stats.builtMain], ['workers', O.vox.stats.builtOffThread], ['recalled', O.vox.stats.recalled]]) tp.built[k] = v - tp.built[k];
   }
   if (p.teleport && tp && tp.arrivedAt === null && tour.t >= p.dur) {
     // Arrive only when the destination is ready. The typical side gets no preparation.
@@ -1505,10 +1529,12 @@ function loop(now) {
   const realMs = last ? now - last : 16.7; last = now;
   if (!running) return;
   const f0 = performance.now();
+  PROF.start();
   const dt = BENCH ? 1 / 60 : Math.min(0.05, realMs / 1000);
   let turn = 0;
   // The in-page realm runs from the frame loop: timers in a busy page fire late.
   REALM?.pump();
+  PROF.lap(P_.multiplayer);
   if (BENCH) benchKeys();
   INPUT.update();
   const inp = INPUT.last;
@@ -1517,25 +1543,31 @@ function loop(now) {
   const uiHandleMs = performance.now() - u0;
   const menuHas = UI.captures;
   if (BENCH) rec.inputMs.push(+INPUT.map.stats.sampleMs.toFixed(4)); else if (!menuHas) handInput(inp);
+  PROF.lap(P_['input and menus']);
   if (drive.on && (tour.paused || menuHas)) { /* in control and in a menu: hold still */ }
   else if (drive.on) { clock += dt * 1000; turn = driveStep(dt, inp); SND.update({ speed: tour.speed, altitude: tour.alt, weather: soundWeather(), surface: underfoot('grass') }, dt); }
   else if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: soundWeather(), surface: underfoot(PHASES[tour.i].dig ? 'dirt' : 'grass') }, dt); }
   lastTurn = turn;
   thunder();
+  PROF.lap(P_.movement);
   // Entities: logic on its fixed step after the camera moved; drawing once a frame.
   const e0 = performance.now();
   if (!tour.paused && !(drive.on && menuHas)) ENT.step(dt); else ENT.step(0);
   if (BENCH) rec.entMs.push(+(performance.now() - e0).toFixed(4));
+  PROF.lap(P_.entities);
   SPA.update(listener(), dt);
+  PROF.lap(P_.sound);
   if (BENCH) rec.spaMs.push(+SPA.stats.lastMs.toFixed(4));
   const u1 = performance.now();
   UI.update();
   if (BENCH) { const ms = +(uiHandleMs + performance.now() - u1).toFixed(4); rec.uiMs.push(ms); if (UI.isOpen) rec.uiMenuMs.push(ms); }
   else SAVE?.update();
   if (BENCH) { trackEdits(); rec.staleAge.push(O.vox.stats.staleVisibleAge); }
+  PROF.lap(P_['input and menus']);
   const y = camera.position.y;
   stream(tour.x, y, tour.z, BUDGET_MS, 6, originBudget());
   GATE.tick(clock);
+  PROF.lap(P_.ground);
   // Simulated heat: everything slows down by a factor that grows to 2× over 20 s, the way a
   // throttling phone does. Frame work is padded, and the reference kernel runs that much slower.
   const slow = warm ? 1 + Math.min(1, (clock - warmSince) / 20000) : 1;
@@ -1546,18 +1578,25 @@ function loop(now) {
   if (frame % 12 === 0) { referenceMs = K.referenceKernel(KERNEL_REPEAT); if (slow > 1) { const k0 = performance.now(); while (performance.now() - k0 < referenceMs * (slow - 1)) {} referenceMs *= slow; } }
   // Menus cap the frame rate to save power.
   const cap = G.moments.profile.capFps;
+  PROF.lap(P_.governor);
   if (MP.on && MP.me) { const v = mpDraw(); if (frame % 6 === 0) MP.frames.push({ frame, ...v }); }
+  PROF.lap(P_.multiplayer);
   drawCharacters(tour.paused || (drive.on && menuHas) ? 0 : dt);
+  PROF.lap(P_.characters);
   drawParticles(tour.paused || (drive.on && menuHas) ? 0 : dt);
+  PROF.lap(P_.particles);
   drawLights(tour.paused || (drive.on && menuHas) ? 0 : dt);
+  PROF.lap(P_.lights);
   const half = split === 'x' ? [[0, 0, W / 2, Hh], [W / 2, 0, W / 2, Hh]] : [[0, Hh / 2, W, Hh / 2], [0, 0, W, Hh / 2]];
   if (!cap || now - lastRender >= 1000 / cap - 2) {
     updateSky();
+    PROF.lap(P_['sky and weather']);
     GPU.begin('baseline');
     L.water.update(camera, half[0], clock / 1000);
     L.plants.setTime(clock / 1000); O.plants.setTime(clock / 1000);
     L.calls = B.render(L.world, camera, half[0]).calls;
     GPU.end();
+    PROF.lap(P_['baseline half']);
     // Tagged with the shadow level it was drawn at; results arrive a few frames later.
     GPU.begin(`o${VQ.level('shadows')}.${VQ.level('post')}.${VQ.level('water')}`);
     if (BENCH) { const k = `${PHASES[tour.i].name}/${WX.now.kind}`; (fx.wxFrames ??= {})[k] = (fx.wxFrames[k] ?? 0) + 1; fx.wxReadable = Math.min(fx.wxReadable ?? 1, WX.look.readability); fx.floodPeak = Math.max(fx.floodPeak ?? 0, WX.now.flood); if (tour.alt < 4) { const f = underfoot('dry'); (fx.underfoot ??= {})[f] = (fx.underfoot[f] ?? 0) + 1; } }
@@ -1566,6 +1605,7 @@ function loop(now) {
     O.calls = POST.render(O.world, camera, half[1]).calls;
     GPU.end();
     lastRender = now;
+    PROF.lap(P_.drawing);
   }
   const workMs = performance.now() - f0;
   otherWorkMs = Math.max(0, workMs - O.vox.stats.lastMs);
@@ -1584,6 +1624,7 @@ function loop(now) {
   if (change) stamp(`Detail ${change.from + 1} → ${change.to + 1} (${change.maskedBy})`, '#5ff0d0');
   applyLevel(G.level);
   cut = false;
+  PROF.lap(P_.governor);
   // Slice 47 vegetation: how much of each half is forest at each distance, from rendered pixels.
   if (BENCH && frame % 90 === 45) {
     const o = VPROBE.measure(O.world, camera, [O.plants.group, O.canopy.group], VEG_MAX, VEG_BANDS);
@@ -1612,6 +1653,7 @@ function loop(now) {
     });
     for (const s of [O, L]) { s.chars.group.visible = true; s.parts.group.visible = true; }
   }
+  PROF.lap(P_['coverage probe']);
   if (tp && tp.arrivedAt !== null && clock - tp.arrivedAt < 2000) {
     tp.after.push(+realMs.toFixed(1));
     tp.missingL = Math.max(tp.missingL, L.vox.stats.missingNear);
@@ -1639,6 +1681,7 @@ function loop(now) {
   GPU.results.length = 0;
   frame++;
   if (frame % 6 === 0) hud();
+  PROF.end();
 }
 
 let finished = false;
@@ -1651,6 +1694,8 @@ async function finish() {
     viewport: [W, Hh], calibration: CAL, memory: memNote, rec, editSwaps: { together: O.vox.stats.editSwaps, forced: O.vox.stats.forcedEditSwaps },
     changes: G.masker.log, flips10s: G.masker.flipsWithin(10000), events: G.events, moments: G.moments.history,
     gate: GATE.log, pace: PACE.decisions, teleports, zonesLearned: ZM.state.zones, pool: { ...POOL.stats, healthy: POOL.healthy },
+    profile: { rows: PROF.rows(), total: PROF.total(), frames: PROF.held, overheadMs: PROF.overheadMs() },
+    cache: { state: CACHE.state, reason: CACHE.reason, atStart: cacheAtStart, entries: CACHE.entries, bytes: CACHE.bytes, stats: { ...CACHE.stats }, ground: { main: O.vox.stats.builtMain, workers: O.vox.stats.builtOffThread, recalled: O.vox.stats.recalled }, texturePoolMs: Math.round(TEXPOOL.stats.workerMs) },
     origin: { ...O.vox.stats }, typical: { ...L.vox.stats },
     input: { ...INPUT.map.stats, health: INPUT.getHealth() },
     ui: { ...UI.stats, open: UI.isOpen, screen: UI.top?.id ?? null, focused: UI.focused, hasView: UI.hasView },
@@ -1732,7 +1777,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, CAST, crowdSweep, particleSweep, surfaceSweep, lightSweep, LIGHTS, POSTS, SURFACES, TEXPOOL, FXP, FIRES, campFire, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, CACHE, PROF, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, CAST, crowdSweep, particleSweep, surfaceSweep, lightSweep, LIGHTS, POSTS, SURFACES, TEXPOOL, FXP, FIRES, campFire, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
@@ -2058,7 +2103,7 @@ async function surfaceSweep(raf, rect) {
   for (const level of [...K.SURFACE_LEVELS].reverse()) {
     const bake0 = TEXPOOL.stats.workerMs, t0 = performance.now();
     SURFACES.setLevel(level);
-    while (SURFACES.current?.size !== level.size && performance.now() - t0 < 20000) { await raf(); TEXPOOL.tick(); SURFACES.update(); }
+    while (SURFACES.current?.size !== level.size && performance.now() - t0 < 20000) { await raf(); TEXPOOL.tick(); CACHE.tick(); SURFACES.update(); }
     cases.unshift({ level: K.SURFACE_LEVELS.indexOf(level), name: level.name, set: level, bytes: SURFACES.bytes, bakeMs: +(TEXPOOL.stats.workerMs - bake0).toFixed(0), readyMs: +(performance.now() - t0).toFixed(0), tex: SURFACES.detach() });
   }
   cases.push({ level: 'no textures', name: 'the same light, no textures', set: K.SURFACE_LEVELS[3], tex: null }, { level: 'before', name: 'plain ground, as before', old: true, set: K.SURFACE_LEVELS[3], tex: null });
@@ -2294,5 +2339,5 @@ async function fxSweep() {
 }
 // Audio starts first, as before the sweep existed: creating the audio graph takes over 100 ms
 // (recorded), which would otherwise land in the tour's first measured frame.
-if (BENCH) { const s0 = performance.now(); SPA.start(); fx.audioStartMs = +(performance.now() - s0).toFixed(1); await fxSweep(); start(); }
+if (BENCH) { const s0 = performance.now(); SPA.start(); fx.audioStartMs = +(performance.now() - s0).toFixed(1); if (Q.get('sweep') !== 'off') await fxSweep(); start(); }
 })();

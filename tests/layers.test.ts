@@ -25,7 +25,7 @@ export const RINGS: Record<string, number> = {
   terrain: 1, voxel: 1, vegetation: 1, physics: 1, navigation: 1, animation: 1, lighting: 1, materials: 1, water: 1,
   entities: 1, world: 1, assets: 1, intelligence: 1, experience: 1, accessibility: 1, observability: 1, networking: 1,
   // Application: orchestration and plans.
-  engine: 2, scheduler: 2, strategies: 2, streaming: 2, sdk: 2, recovery: 2,
+  engine: 2, cache: 2, scheduler: 2, strategies: 2, streaming: 2, sdk: 2, recovery: 2,
   // Adapters: the host, the GPU and the network.
   renderer: 3, webgl: 3, webgpu: 3, workers: 3, server: 3, platform: 3,
 };

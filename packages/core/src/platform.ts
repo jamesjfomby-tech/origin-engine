@@ -30,6 +30,23 @@ export interface PlatformSocket {
   onerror: ((e: unknown) => void) | null;
 }
 
+/**
+ * Storage on the device for data that can be made again (the world cache, slice 49). Every
+ * call may reject; a reader treats that, and a missing key, as "make it again".
+ */
+export interface BlobStore {
+  /** What is stored: size in bytes, and the visit it was last used in. */
+  entries(): Promise<{ key: string; bytes: number; used: number }[]>;
+  /** One answer per key, in order; null where nothing is stored. */
+  get(keys: readonly string[]): Promise<(ArrayBuffer | null)[]>;
+  put(items: readonly { key: string; data: ArrayBuffer; used: number }[]): Promise<void>;
+  /** Records that these keys were used in this visit. */
+  touch(items: readonly { key: string; bytes: number; used: number }[]): Promise<void>;
+  remove(keys: readonly string[]): Promise<void>;
+  clear(): Promise<void>;
+  close(): void;
+}
+
 export interface Platform {
   /** Which adapter built this platform, for reports ("browser", "node", "test"). */
   name?: string;
@@ -51,6 +68,8 @@ export interface Platform {
   document?: unknown;
   /** True while the page is hidden (input releases everything it held). */
   isHidden?: () => boolean;
+  /** Opens on-device storage for rebuildable data. Rejects where the browser refuses it. */
+  blobs?: (name: string) => Promise<BlobStore>;
   /** Opens a socket to a realm server. */
   socket?: (url: string) => PlatformSocket;
 }

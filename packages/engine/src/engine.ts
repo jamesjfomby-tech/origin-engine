@@ -12,6 +12,7 @@ import type {
   FrameCapture,
   FrameContext,
   FrameReport,
+  MetricsSnapshot,
   TravelerPose,
   WorkloadClass,
   WorldDefinition,
@@ -321,6 +322,11 @@ export class OriginEngine {
     const mesh = this.terrain.mesh;
     if (!mesh) return 0;
     return Number.isFinite(this.terrain.heightAt(x, z)) && mesh.covers(x, z) ? 1 : 0;
+  }
+
+  /** Times per service over the last frames, for a profile (packages/observability/src/profiler.ts). */
+  metrics(): MetricsSnapshot {
+    return this.store.snapshot();
   }
 
   snapshot(): EngineSnapshot {

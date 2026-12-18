@@ -4,6 +4,7 @@
  * worker (where frames, audio, the document and gamepads are simply absent).
  */
 import type { Platform } from "../../core/src/platform.ts";
+import { openBlobs } from "./blobs.ts";
 
 export function browserPlatform(g: any = globalThis): Platform {
   const nav = g.navigator;
@@ -30,6 +31,7 @@ export function browserPlatform(g: any = globalThis): Platform {
     p.document = doc;
     p.isHidden = () => !!doc.hidden;
   }
+  if (g.indexedDB) p.blobs = (name) => openBlobs(g.indexedDB, name);
   if (typeof g.WebSocket === "function") p.socket = (url) => new g.WebSocket(url);
   return p;
 }

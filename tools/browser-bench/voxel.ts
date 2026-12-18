@@ -4,7 +4,7 @@
  * from what visit 1 learned (signed zone memory in localStorage, key in IndexedDB).
  * Writes benchmarks/browser/<label>.json.
  *
- *   npm run bench:voxel -- [--label voxel-workers] [--exec workers|main] [--warm] [--backend webgl2] [--visits 2] [--weather cold]
+ *   npm run bench:voxel -- [--label voxel-workers] [--exec workers|main] [--warm] [--backend webgl2] [--visits 2] [--weather cold] [--cache off]
  */
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -30,6 +30,8 @@ export interface VoxelBenchOptions {
   /** Which lap of the two-lap weather cycle the visits play: thunderstorm and fog, or hail and snow. */
   weather: "warm" | "cold";
   visits: number;
+  /** "off" leaves the world cache out, so every visit builds everything (slice 49). */
+  cache: "on" | "off";
   viewport: [number, number];
   timeoutMs: number;
 }
@@ -47,6 +49,7 @@ export function parseVoxelArgs(argv: string[]): VoxelBenchOptions {
     net: get("net", "good") === "bad" ? "bad" : "good",
     weather: get("weather", "warm") === "cold" ? "cold" : "warm",
     backend: get("backend", "webgl2"),
+    cache: get("cache", "on") === "off" ? "off" : "on",
     visits: Math.max(1, Number(get("visits", "2"))),
     label: get("label", `voxel-${exec}${warm ? "-warm" : ""}`),
     viewport: [1280, 720],
@@ -236,6 +239,9 @@ export function summarizeVisit(raw: any) {
       teleports: (raw.teleports as any[]).map((t) => ({
         waitAfterCastMs: t.waitMs,
         readyAtMs: raw.gate.find((g: any) => g.id === t.e.id && g.phase === "ready")?.t - t.scheduledAt,
+        // Every chunk of the destination built, at all levels, and who made them.
+        completeAtMs: t.readyMs ?? null,
+        built: t.built ?? null,
         castMs: t.e.at - t.scheduledAt,
         framesAfterArrival: t.after.length,
         over50msAfterArrival: t.after.filter((v: number) => v > 50).length,
@@ -263,6 +269,8 @@ export function summarizeVisit(raw: any) {
       events: (raw.events as any[]).filter((e) => e.kind !== "remember"),
     },
     slice20: raw.net ? summarizeNet(raw, PHASES) : null,
+    profile: raw.profile ?? null,
+    slice49: raw.cache ? { ...raw.cache, groundReadyMs: raw.calibration.residentMs, loadMs: raw.calibration.loadMs, surfaceWaitMs: raw.fx?.materials?.waitMs ?? null } : null,
     pool: raw.pool,
     streamingSpikesOver4ms: rec.spikes,
   };
@@ -367,6 +375,7 @@ export async function runVoxel(o: VoxelBenchOptions) {
       });
       const q = new URLSearchParams({ bench: "1", memory: "1", exec: o.exec, backend: o.backend });
       if (o.warm) q.set("warm", "1");
+      if (o.cache === "off") q.set("cache", "off");
       if (o.net === "bad") q.set("net", "bad");
       if (o.weather === "cold") q.set("weather", "cold");
       await page.goto(`${url}/dist/voxel.html?${q}`);
@@ -392,7 +401,7 @@ export async function runVoxel(o: VoxelBenchOptions) {
     label: o.label,
     date: new Date().toISOString(),
     engine: first.version,
-    params: { backend: first.backend, backendReason: first.backendReason, exec: first.exec, warm: o.warm, net: o.net, visits: o.visits, viewport: first.viewport },
+    params: { backend: first.backend, backendReason: first.backendReason, exec: first.exec, warm: o.warm, net: o.net, cache: o.cache, visits: o.visits, viewport: first.viewport },
     env: {
       browser: `Chromium ${browserVersion} (Playwright), headless`,
       gpu: first.renderer,
@@ -484,6 +493,10 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`  start ${s.slice41.start.source} L${s.slice41.start.level}, calibrated L${s.slice41.calibration.level}, settled L${s.slice41.settledLevel}, changes ${s.slice42.changes} ${JSON.stringify(s.slice42.maskedBy)}`);
   }
   for (const [i, s] of r.visits.entries()) {
+    const pr = s.profile;
+    if (pr) console.log(`  profile over ${pr.frames} frames, ${r3(pr.total.mean)} ms a frame (profiling itself ${pr.overheadMs.toFixed(4)} ms): ${pr.rows.map((x: any) => `${x.system} ${r3(x.mean)}/${r3(x.p95)}`).join(", ")} (mean/P95 ms)`);
+    const c = s.slice49;
+    if (c) console.log(`  world cache ${c.state}${c.reason ? ` (${c.reason})` : ""}: ${c.atStart.entries} entries at start, ground ready ${c.groundReadyMs} ms, load ${c.loadMs} ms; chunks recalled ${c.ground.recalled}, workers ${c.ground.workers}, main ${c.ground.main}; stats ${JSON.stringify(c.stats)}; teleport ${JSON.stringify(s.slice43.teleports.map((t: any) => [t.readyAtMs, t.completeAtMs, t.built]))}`);
     const n = s.slice20?.visits?.at(-1);
     if (n) console.log(`visit ${i + 1} Together: sent ${n.visible.min}-${n.visible.max} of ${n.others}, RTT P95 ${n.rttMs.p95} ms, corrections ${n.corrections}, edits ${n.edits.committed} committed / ${n.edits.rendered} drawn, refused ${JSON.stringify(n.edits.rejected)}, reconnect ${JSON.stringify(n.reconnect)}, frame P95 ${s.slice20!.frameMs.together.p95} (Land ${s.slice20!.frameMs.land.p95})`);
   }

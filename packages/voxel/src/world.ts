@@ -46,6 +46,21 @@ export interface VoxelBuilder {
   cancel?(keep: (job: VoxelChunkJob) => boolean): void;
 }
 
+/**
+ * Chunks built on an earlier visit (packages/cache). The world asks it first, for every chunk
+ * and whoever would build it; what it does not have is built as usual.
+ */
+export interface VoxelChunkStore {
+  /** Starts fetching a stored chunk. False, at once, when there is none. */
+  recall(job: VoxelChunkJob): boolean;
+  /** Fetched chunks, checked; stops after about `ms` of work and keeps the rest for the next call. */
+  collect(ms: number): VoxelChunkResult[];
+  /** Recalled chunks that turned out to be unusable: build them. */
+  missed(): VoxelChunkJob[];
+  /** Keeps a chunk that was just built. */
+  remember(job: VoxelChunkJob, mesh: ChunkMesh): void;
+}
+
 export interface VoxelWorldOptions {
   spec: VoxelSpec;
   levels?: number;
@@ -53,6 +68,7 @@ export interface VoxelWorldOptions {
   baseVoxel?: number;
   radius?: number;
   builder?: VoxelBuilder;
+  store?: VoxelChunkStore;
   /** Importance of a point (≥ 0, 1 = normal). Higher is built sooner. See AttentionMap. */
   attention?: (x: number, y: number, z: number) => number;
   /**
@@ -83,6 +99,11 @@ export interface VoxelChunk extends ChunkJobSpec {
   buildingVersion: number;
   requested: number; // edit version requested from the builder, or −1
   mainOnly: boolean;
+  /** Edit version the store was last asked for, and the one it is fetching (−1: none). */
+  asked: number;
+  recalling: number;
+  /** The job a worker is building, so its result is stored under exactly what it was made from. */
+  sent: VoxelChunkJob | null;
   /** Edits this chunk does not show yet: [edit version, update count when it landed]. */
   pendingEdits?: [number, number][];
   /**
@@ -107,6 +128,8 @@ export interface VoxelStats {
   staleVisibleAge: number;
   builtMain: number;
   builtOffThread: number;
+  /** Chunks that came from the store instead of being built. */
+  recalled: number;
   /** Edited meshes swapped in together, and swaps forced after waiting maxStageUpdates for a group. */
   editSwaps: number;
   forcedEditSwaps: number;
@@ -131,6 +154,7 @@ export class VoxelWorld {
   readonly baseVoxel: number;
   readonly radius: number;
   builder?: VoxelBuilder;
+  store?: VoxelChunkStore;
   attention?: (x: number, y: number, z: number) => number;
   readonly chunks = new Map<string, VoxelChunk>();
   edits: VoxelEdit[] = [];
@@ -142,7 +166,7 @@ export class VoxelWorld {
    * anyway (digging that never pauses would otherwise hold a group back for good).
    */
   maxStageUpdates = 180;
-  readonly stats: VoxelStats = { desired: 0, ready: 0, visible: 0, uncovered: 0, missingNear: 0, stale: 0, staleVisible: 0, staleVisibleAge: 0, builtMain: 0, builtOffThread: 0, editSwaps: 0, forcedEditSwaps: 0, inflight: 0, lastMs: 0 };
+  readonly stats: VoxelStats = { desired: 0, ready: 0, visible: 0, uncovered: 0, missingNear: 0, stale: 0, staleVisible: 0, staleVisibleAge: 0, builtMain: 0, builtOffThread: 0, recalled: 0, editSwaps: 0, forcedEditSwaps: 0, inflight: 0, lastMs: 0 };
   private field;
   private columnBounds = new Map<string, [number, number]>();
   private focus: Focus = { id: "traveler", x: 0, y: 0, z: 0 };
@@ -170,6 +194,7 @@ export class VoxelWorld {
     this.baseVoxel = options.baseVoxel ?? 1;
     this.radius = options.radius ?? 2;
     this.builder = options.builder;
+    this.store = options.store;
     this.now = options.now ?? clock;
     this.attention = options.attention;
     this.field = fieldFor(this.spec);
@@ -432,7 +457,7 @@ export class VoxelWorld {
     for (const [k, spec] of want) {
       let c = this.chunks.get(k);
       if (!c) {
-        c = { ...spec, key: k, mesh: null, version: -1, want: this.editVersion, revision: 0, desired: true, visible: false, building: null, buildingVersion: -1, requested: -1, mainOnly: false };
+        c = { ...spec, key: k, mesh: null, version: -1, want: this.editVersion, revision: 0, desired: true, visible: false, building: null, buildingVersion: -1, requested: -1, mainOnly: false, asked: -1, recalling: -1, sent: null };
         this.chunks.set(k, c);
       }
       c.desired = true;
@@ -440,12 +465,31 @@ export class VoxelWorld {
 
     // 2. Integrate finished off-thread builds; take back failed ones.
     let changed = 0;
+    if (this.store) {
+      for (const r of this.store.collect(budget.ms)) {
+        const c = this.chunks.get(chunkKey(r.level, r.cx, r.cy, r.cz));
+        if (!c) continue;
+        if (c.recalling === r.version) c.recalling = -1;
+        if (r.version >= c.version) {
+          if (this.install(c, r, r.version)) changed++;
+          this.stats.recalled++;
+        }
+      }
+      for (const j of this.store.missed()) {
+        const c = this.chunks.get(chunkKey(j.level, j.cx, j.cy, j.cz));
+        if (c && c.recalling === j.version) c.recalling = -1;
+      }
+    }
     if (this.builder) {
       for (const r of this.builder.collect()) {
         const c = this.chunks.get(chunkKey(r.level, r.cx, r.cy, r.cz));
         if (!c) continue;
         if (c.requested === r.version) c.requested = -1;
         if (r.version >= c.version) {
+          if (c.sent?.version === r.version) {
+            this.store?.remember(c.sent, r);
+            c.sent = null;
+          }
           if (this.install(c, r, r.version)) changed++;
           this.stats.builtOffThread++;
         }
@@ -514,6 +558,14 @@ export class VoxelWorld {
     }
     todo.sort((a, b) => a.p - b.p);
 
+    if (this.store) {
+      // Fetching is cheap and off this thread, so it is not held to the workers' cap.
+      for (const { c } of todo) {
+        if (c.asked === c.want || c.requested === c.want) continue;
+        c.asked = c.want;
+        if (this.store.recall(this.job(c))) c.recalling = c.want;
+      }
+    }
     const offThread = this.builder?.healthy ?? false;
     if (offThread) {
       const cap = budget.maxInFlight ?? 6;
@@ -521,20 +573,23 @@ export class VoxelWorld {
       for (const { c, p, edited } of todo) {
         // Edited chunks on screen are few and each one is a visible error: they skip the cap.
         if (inflight >= cap && !edited) continue;
-        if (c.mainOnly || c.requested === c.want) continue;
-        this.builder!.request(this.job(c), p);
+        if (c.mainOnly || c.requested === c.want || c.recalling === c.want) continue;
+        const job = this.job(c);
+        this.builder!.request(job, p);
+        c.sent = this.store ? job : null;
         c.requested = c.want;
         inflight++;
       }
     }
     for (const { c } of todo) {
-      if (offThread && !c.mainOnly) continue;
+      if ((offThread && !c.mainOnly) || c.recalling === c.want) continue;
       if (this.now() >= deadline) break;
       if (!c.building || c.buildingVersion !== c.want) {
         c.building = new ChunkMesher(this.field, c, this.job(c).edits, this.now);
         c.buildingVersion = c.want;
       }
       if (c.building.step(deadline)) {
+        this.store?.remember(this.job(c), c.building.result!);
         if (this.install(c, c.building.result!, c.buildingVersion)) changed++;
         c.building = null;
         this.stats.builtMain++;

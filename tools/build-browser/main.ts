@@ -12,6 +12,7 @@
  */
 import { readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, resolve, relative } from "node:path";
+import { createHash } from "node:crypto";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
 
@@ -26,6 +27,7 @@ const entries = [
   "packages/webgpu/src/index.ts",
   "packages/renderer/src/three.ts",
   "packages/renderer/src/visual.ts",
+  "packages/renderer/src/warm.ts",
   "packages/renderer/src/look.ts",
   "packages/renderer/src/post.ts",
   "packages/renderer/src/water.ts",
@@ -44,6 +46,10 @@ const entries = [
   "packages/voxel/src/baseline.ts",
   "packages/materials/src/surfaces.ts",
   "packages/renderer/src/surfaces.ts",
+  "packages/observability/src/profiler.ts",
+  "packages/cache/src/entry.ts",
+  "packages/cache/src/cache.ts",
+  "packages/cache/src/stores.ts",
   "packages/workers/src/jobs.ts",
   "packages/workers/src/pool.ts",
   "packages/vegetation/src/field.ts",
@@ -87,6 +93,7 @@ const entries = [
 
 const order: string[] = [];
 const code = new Map<string, string>();
+const uses = new Map<string, string[]>();
 
 function load(file: string): void {
   if (code.has(file)) return;
@@ -106,12 +113,20 @@ function load(file: string): void {
     return `${kind} ${name}`;
   });
   if (/^export\s/m.test(src)) throw new Error(`Unsupported export form in ${relative(root, file)}`);
+  uses.set(file, deps);
   for (const dep of deps) load(dep);
   order.push(file);
   code.set(file, `__m[${JSON.stringify(relative(root, file))}] = (() => {\n${src}\nreturn { ${exported.join(", ")} };\n})();\n`);
 }
 
 for (const entry of entries) load(resolve(root, entry));
+
+// The world cache keeps what these modules make (slice 49). Their code, and everything they
+// import, names the cache: change any of it and every stored entry is stale.
+const makers = new Set<string>();
+const reach = (f: string): void => { if (!makers.has(f)) { makers.add(f); uses.get(f)!.forEach(reach); } };
+for (const f of ["packages/voxel/src/mesh.ts", "packages/materials/src/surfaces.ts", "packages/cache/src/entry.ts"]) reach(resolve(root, f));
+const generatorId = createHash("sha256").update([...makers].sort().map((f) => code.get(f)).join("\n")).digest("hex").slice(0, 16);
 
 const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
 // Section 14: the controller each workload uses is the one the browser comparison kept
@@ -126,7 +141,7 @@ const out = `/*! Origin Engine ${pkg.version} — browser kit. Apache-2.0. Built
 "use strict";
 const __m = {};
 ${order.map((f) => code.get(f)).join("\n")}
-const kit = { version: ${JSON.stringify(pkg.version)} };
+const kit = { version: ${JSON.stringify(pkg.version)}, generatorId: ${JSON.stringify(generatorId)} };
 for (const mod of Object.values(__m)) Object.assign(kit, mod);
 // The page and its workers reach the host only through this platform (spec section 25.1).
 kit.configurePlatform(kit.browserPlatform());
