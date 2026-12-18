@@ -114,6 +114,26 @@ export const PLANT_LEVELS: PlantLevel[] = [
   { name: "trees to 130 m", trees: 130, bushes: 50, ferns: 0, detail: 30 },
 ];
 
+export interface CharacterLevel extends EffectLevel {
+  /** Detailed model, posed every frame with feet on the ground, to this distance and number. */
+  near: number;
+  maxNear: number;
+  /** Simple model beyond; posed every 2nd frame to `mid`, every 4th to `far`, every 8th after. */
+  mid: number;
+  far: number;
+}
+
+/**
+ * People and animals, richest first. No level hides anyone: a lower one draws the simple model
+ * sooner and poses distant characters less often. Where they stand is the same at every level.
+ */
+export const CHARACTER_LEVELS: CharacterLevel[] = [
+  { name: "detailed to 45 m", near: 45, maxNear: 64, mid: 90, far: 160 },
+  { name: "detailed to 30 m", near: 30, maxNear: 40, mid: 60, far: 120 },
+  { name: "detailed to 18 m", near: 18, maxNear: 20, mid: 40, far: 80 },
+  { name: "detailed to 10 m", near: 10, maxNear: 10, mid: 20, far: 50 },
+];
+
 export interface WeatherLevel extends EffectLevel {
   /** Rain streaks in the air around the camera at full rain. */
   drops: number;

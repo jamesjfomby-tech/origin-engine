@@ -104,6 +104,7 @@ function summarizeFx(fx: any) {
     water: fx.water ?? null,
     plants: summarizePlants(fx.plants),
     weather: fx.weather ?? null,
+    characters: fx.characters ? { ...fx.characters, msOrigin: describe(fx.characters.msOrigin), msBaseline: describe(fx.characters.msBaseline), tour: undefined, byPhase: charactersByPhase(fx.characters.tour) } : null,
     warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, unadoptedMax: fx.unadoptedMax, changes: fx.changes, now: fx.now, sky: fx.sky,
   };
 }
@@ -304,6 +305,16 @@ export function compareVisits(first: ReturnType<typeof summarizeVisit>, second: 
   return { zones: rows, passed: rows.filter((r) => r.pass).length, of: rows.length, startLevel: { visit1: first.slice41.start, visit2: second.slice41.start } };
 }
 
+/** Characters drawn, detailed and posed (Origin, baseline), averaged over each phase of the tour. */
+function charactersByPhase(rows: [string, number, number, number, number][]) {
+  const by: Record<string, number[][]> = {};
+  for (const [phase, ...v] of rows ?? []) (by[phase] ??= []).push(v);
+  return Object.fromEntries(Object.entries(by).map(([p, v]) => {
+    const mean = (i: number) => +(v.reduce((n, r) => n + r[i]!, 0) / v.length).toFixed(1);
+    return [p, { drawn: mean(0), detailed: mean(1), posed: mean(2), baselinePosed: mean(3) }];
+  }));
+}
+
 export async function runVoxel(o: VoxelBenchOptions) {
   if (!existsSync(join(root, "dist/voxel.html"))) throw new Error("dist/voxel.html is missing. Run npm run build:browser first.");
   const { chromium } = require("playwright");
@@ -401,6 +412,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         console.log(`  post sweep ${ps}`);
         for (const r of f.post.aoCheck ?? []) console.log(`  ao check ${r.view}/${r.level}: flat ground darkened by at most ${r.flatWorst}/255 over ${r.flatMarked} of the view; foot of a box ${r.cornerDarkest}/255`);
         console.log(`  tour gpu by post level: ${pl}`);
+      }
+      if (f.characters) {
+        const c = f.characters;
+        console.log(`  characters ${c.mode}${c.reason ? ` (${c.reason})` : ""}: animate mean/P95/max origin ${c.msOrigin.mean}/${c.msOrigin.p95}/${c.msOrigin.max} ms, baseline ${c.msBaseline.mean}/${c.msBaseline.p95}/${c.msBaseline.max} ms; by phase ${JSON.stringify(c.byPhase)}`);
+        for (const r of c.sweep?.rows ?? []) console.log(`  crowd sweep ${r.level}: gpu ${r.gpuMs?.p50 ?? "-"} (none ${c.sweep.noneGpuMs?.p50 ?? "-"}) ms, animate ${r.cpuMs?.p50}/${r.cpuMs?.p95} ms, posed ${r.posed} of ${r.drawn}, ${r.draws} draws, ${r.triangles} triangles, pixels ${r.pixels}, first ${r.firstFrameMs} ms, cov ${r.coverage}`);
       }
       if (f.weather) {
         const w = f.weather;

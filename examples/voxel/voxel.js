@@ -201,25 +201,36 @@ ENT.addSystem({ name: 'follow', stage: 'fixed', order: 3, run(w) {
     herdStats.relocated++;
   });
 } });
-const HERD_MESH = [O, L].map((side) => {
-  const g = new T3.CapsuleGeometry(0.34, 0.75, 3, 8); g.rotateZ(Math.PI / 2); g.translate(0, 0.55, 0);
-  const m = new T3.InstancedMesh(g, new T3.MeshLambertMaterial({ color: 0xffffff }), HERD * 2);
-  m.count = 0; m.frustumCulled = false; m.userData.casts = true;
-  side.world.scene.add(m);
-  return m;
-});
-const HERD_COLOR = [new T3.Color('#efe6d2'), new T3.Color('#8a6a4a')];
+// People and animals (slice 47): one animated crowd per half. Skeletons are data, steps are laid
+// out so feet do not slide, and the whole crowd is a few draw calls. Origin's detail follows the
+// governor; the baseline draws everyone in full and poses everyone every frame, the usual
+// approach. Nobody is hidden at any level, and animation never changes where anyone is.
+const lin = (c) => new T3.Color(c).toArray();
+for (const side of [O, L]) side.chars = new K.CharacterView(B, side.world, [K.PERSON, K.GRAZER], { casts: side === O, capacity: 320 });
+const TYPICAL_CHARACTERS = { name: 'typical: everyone in view in full, every frame', near: 1e9, maxNear: 1e9, mid: 1e9, far: 1e9 };
+L.chars.setLevel(TYPICAL_CHARACTERS);
+const CAST = { herd: [], players: [], foes: [], all: [] };
+const HERD_COLOR = [lin('#cfc4ae'), lin('#8a6a4a')];
+const herdSeen = new Map();
 ENT.addSystem({ name: 'draw', stage: 'frame', essential: true, run(w) {
-  let i = 0;
-  const M = new T3.Matrix4(), Q = new T3.Quaternion(), S = new T3.Vector3(1, 1, 1), P = new T3.Vector3(), Y = new T3.Vector3(0, 1, 0);
-  w.each([C.pos, C.mind, C.kind], (_e, p, m, k) => {
-    if (i >= HERD * 2) return;
-    Q.setFromAxisAngle(Y, -m.heading); P.set(p.x, p.y, p.z); S.setScalar(k === 1 ? 0.85 : 1);
-    M.compose(P, Q, S);
-    for (const mesh of HERD_MESH) { mesh.setMatrixAt(i, M); mesh.setColorAt(i, HERD_COLOR[k]); }
-    i++;
+  CAST.herd.length = 0;
+  const k1 = w.alpha;
+  w.each([C.pos, C.mind, C.kind], (e, p, m, k) => {
+    let r = herdSeen.get(e);
+    if (!r) herdSeen.set(e, r = { ax: p.x, ay: p.y, az: p.z, bx: p.x, by: p.y, bz: p.z, tick: w.tick, c: { id: 'h' + e, rig: 1, x: 0, y: 0, z: 0, yaw: 0, scale: 1, color: HERD_COLOR[0], gear: 1, graze: false } });
+    if (r.tick !== w.tick) {
+      // Drawn between the last two logic steps (30 Hz), so it moves smoothly at any frame rate.
+      r.ax = r.bx; r.ay = r.by; r.az = r.bz; r.bx = p.x; r.by = p.y; r.bz = p.z; r.tick = w.tick;
+      if (Math.abs(r.bx - r.ax) + Math.abs(r.bz - r.az) > 3) { r.ax = r.bx; r.ay = r.by; r.az = r.bz; }
+    }
+    const c = r.c;
+    c.x = r.ax + (r.bx - r.ax) * k1; c.y = r.ay + (r.by - r.ay) * k1; c.z = r.az + (r.bz - r.az) * k1;
+    c.yaw = Math.atan2(-Math.cos(m.heading), -Math.sin(m.heading));
+    c.scale = k === 1 ? 1.05 : 0.9; c.color = HERD_COLOR[k]; c.gear = k === 1 ? 2 : 1;
+    c.graze = m.speed === 0 && m.fear === 0;
+    CAST.herd.push(c);
   });
-  for (const mesh of HERD_MESH) { mesh.count = i; mesh.instanceMatrix.needsUpdate = true; if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true; }
+  if (herdSeen.size > CAST.herd.length) for (const e of herdSeen.keys()) if (!w.isAlive(e)) herdSeen.delete(e);
 } });
 ENT.addSystem({ name: 'tally', stage: 'frame', run(w) { herdStats.fell += w.read('fell').length; } });
 // The herd's sounds, placed where each animal is (spatial audio, below). Presentation only: it
@@ -466,7 +477,7 @@ function streamPlants(x, z) {
 const floodT0 = performance.now();
 const FLOODS = new K.FloodMap(F.height, { cell: 8, extent: [-2400, -2400, 2400, 2400], exclude: (x, z) => WATER.levelAt(x, z) !== null });
 const floodMesh = FLOODS.mesh(), floodBuildMs = +(performance.now() - floodT0).toFixed(1);
-O.water = new K.WaterView(B, O.world, WATER, { nearDetail: () => [O.view.group, O.world.grass, O.plants.group], floods: floodMesh });
+O.water = new K.WaterView(B, O.world, WATER, { nearDetail: () => [O.view.group, O.world.grass, O.plants.group, O.chars.group], floods: floodMesh });
 L.water = new K.WaterView(B, L.world, WATER, { floods: floodMesh });
 L.water.setLevel(K.WATER_LEVELS[K.WATER_LEVELS.length - 1]);
 // Weather: a cycle of two laps of the tour, the same on both halves (it is the world's, like the time
@@ -503,6 +514,7 @@ VQ = new K.VisualQuality([
   { id: 'water', label: 'Water', levels: K.WATER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
   { id: 'plants', label: 'Trees', levels: K.PLANT_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
   { id: 'weather', label: 'Weather', levels: K.WEATHER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
+  { id: 'characters', label: 'Characters', levels: K.CHARACTER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
 ], CAL.level);
 const fx = { rebuilt: [], gpu: { origin: [], baseline: [] }, waterBuildMs };
 function applyShadows() {
@@ -515,9 +527,10 @@ function applyShadows() {
 function applyPost() { POST.setLevel(VQ.setting('post')); }
 function applyWater() { O.water.setLevel(VQ.setting('water')); }
 function applyPlants() { O.plants.setLevel(VQ.setting('plants')); }
+function applyCharacters() { O.chars.setLevel(VQ.setting('characters')); }
 function applyWeather() { O.weather.setLevel(VQ.setting('weather')); }
-VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); else if (c.effect === 'weather') applyWeather(); };
-applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather();
+VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); else if (c.effect === 'weather') applyWeather(); else if (c.effect === 'characters') applyCharacters(); };
+applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters();
 // The start area's plants are made while the loading screen is still up.
 { const t0 = performance.now(); PLANTS.update(START.x, START.z, {}); streamPlants(START.x, START.z); fx.plantFillMs = +(performance.now() - t0).toFixed(1); }
 // Time of day: a day passes in under five minutes. One lap of the tour runs from 13:00
@@ -551,7 +564,7 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
   const at = (id, g) => { const e = VQ.effects.get(id); return e.levels[e.byGovernor[Math.min(g, e.byGovernor.length - 1)]]; };
   camera.position.set(...POSES[0].at); camera.lookAt(...POSES[0].look);
   fx.warm = [];
-  O.plants.warm(true); L.plants.warm(true);
+  O.plants.warm(true); L.plants.warm(true); O.chars.warm(true); L.chars.warm(true);
   O.weather.warm(true); L.weather.warm(true); O.water.warm(true); L.water.warm(true); updateSky(true);
   B.render(L.world, camera, split === 'x' ? [0, 0, W / 2, Hh] : [0, Hh / 2, W, Hh / 2]);
   for (let g = 0; g < LADDER.length; g++) {
@@ -561,9 +574,9 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
     O.water.update(camera, rect, 0); POST.render(O.world, camera, rect); syncFrame();
     fx.warm.push({ level: g, ms: +(performance.now() - t0).toFixed(1) });
   }
-  O.plants.warm(false); L.plants.warm(false);
+  O.plants.warm(false); L.plants.warm(false); O.chars.warm(false); L.chars.warm(false);
   O.weather.warm(false); L.weather.warm(false); O.water.warm(false); L.water.warm(false);
-  applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); O.plants.sync(START.x, START.z);
+  applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); O.plants.sync(START.x, START.z);
 }
 applyLevel(G.level);
 
@@ -748,6 +761,7 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
   const pv = VQ.inspect().find((e) => e.id === 'post');
   const wv = VQ.inspect().find((e) => e.id === 'water');
   const xv = VQ.inspect().find((e) => e.id === 'weather');
+  const cv = VQ.inspect().find((e) => e.id === 'characters');
   return [
     { kind: 'label', id: 'shadows-why', text: v.pinned ? `Shadows: ${v.name}, held by you.` : `Shadows: ${v.name}, chosen for this device. ${v.why}`, tone: 'dim' },
     { kind: 'choice', id: 'shadows', label: 'Shadows', value: v.pinned ? String(v.level) : 'auto',
@@ -768,6 +782,10 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
     { kind: 'choice', id: 'weather-detail', label: 'Weather detail', value: xv.pinned ? String(xv.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.WEATHER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('weather', clock); else VQ.pin('weather', +val, clock); UI.invalidate(); } },
+    { kind: 'label', id: 'characters-why', text: O.chars.mode === 'plain' ? `Characters are plain: ${O.chars.reason}` : cv.pinned ? `Characters: ${cv.name}, held by you.` : `Characters: ${cv.name}, chosen for this device. ${cv.why}`, tone: 'dim' },
+    { kind: 'choice', id: 'characters', label: 'Characters', value: cv.pinned ? String(cv.level) : 'auto',
+      options: [{ value: 'auto', label: 'Automatic' }, ...K.CHARACTER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
+      onChange: (val) => { if (val === 'auto') VQ.unpin('characters', clock); else VQ.pin('characters', +val, clock); UI.invalidate(); } },
     { kind: 'choice', id: 'hour', label: 'Time of day', value: SKY.fixed === null ? 'cycle' : String(SKY.fixed),
       options: [{ value: 'cycle', label: 'Passing' }, { value: '8', label: 'Morning' }, { value: '12.5', label: 'Noon' }, { value: '17.5', label: 'Evening' }, { value: '23', label: 'Night' }],
       onChange: (val) => { SKY.fixed = val === 'cycle' ? null : +val; updateSky(true); UI.invalidate(); } },
@@ -871,6 +889,7 @@ function mpStart() {
       const v = { op: e.op, x: e.x, y: e.y, z: e.z, r: e.r };
       O.vox.edit(v); L.vox.edit(v); MP.colDirty = true;
       // Other players' digs are heard where they happen: behind you, through a hill.
+      O.chars.act('p' + e.author); L.chars.act('p' + e.author);
       if (e.author !== me.id) SPA.play('dig', { x: e.x, y: e.y, z: e.z }, 0.8);
       if (e.author === me.id) mpLog(`Your ${e.op === 'add' ? 'build' : 'dig'} was committed as edit #${e.seq}.`);
     }
@@ -888,7 +907,7 @@ function mpStop() {
   MP.summary = mpSummary();
   MP.laps.push(MP.summary); MP.summary = null;
   MP.me = null; MP.bots = [];
-  for (const a of AV) a.count = 0;
+  CAST.players.length = 0; playerSeen.clear();
 }
 const at = (c) => (c.state ? { x: c.state.x, y: c.state.y, z: c.state.z } : null);
 // One Together frame: script the camera's player, drive the others, apply committed edits.
@@ -937,27 +956,56 @@ function tierOf(id) {
   gaps.sort((a, b) => a - b);
   return gaps[gaps.length >> 1];
 }
-// Avatars: one instanced mesh per half, coloured by measured update rate.
-const AV = [O, L].map((side) => {
-  const g = new T3.CapsuleGeometry(0.32, 1.1, 4, 10); g.translate(0, 0.87, 0);
-  const m = new T3.InstancedMesh(g, new T3.MeshLambertMaterial({ color: 0xffffff }), 64);
-  m.count = 0; m.frustumCulled = false; m.userData.casts = true;
-  side.world.scene.add(m);
-  return m;
-});
-const TIER_COLOR = { 1: new T3.Color('#5ff0d0'), 2: new T3.Color('#ffb86b'), 4: new T3.Color('#b48cff'), 0: new T3.Color('#dddddd') };
-const M4 = new T3.Matrix4(), Qt = new T3.Quaternion(), V1 = new T3.Vector3(1, 1, 1), UP = new T3.Vector3(0, 1, 0), PV = new T3.Vector3();
+// The players sent to you: shirts coloured by measured update rate, each with its own gear.
+const TIER_COLOR = { 1: lin('#5ff0d0'), 2: lin('#ffb86b'), 4: lin('#b48cff'), 0: lin('#dddddd') };
+const GEAR = [4 | 8, 1 | 8, 1 | 2 | 8, 4 | 2 | 8, 4]; // hair, hat, hat and pack, hair and pack (with a shovel), hair only
+const playerSeen = new Map();
 function mpDraw() {
   const list = MP.me.players();
   const tiers = { 1: 0, 2: 0, 4: 0, 0: 0 };
-  for (const a of AV) a.count = Math.min(64, list.length);
-  list.slice(0, 64).forEach((pl, i) => {
+  const friend = MP.bots[0]?.c.id;
+  CAST.players.length = 0;
+  for (const pl of list) {
     const tier = tierOf(pl.id); tiers[tier in tiers ? tier : 0]++;
-    Qt.setFromAxisAngle(UP, pl.yaw); M4.compose(PV.set(pl.x, pl.y, pl.z), Qt, V1);
-    for (const a of AV) { a.setMatrixAt(i, M4); a.setColorAt(i, TIER_COLOR[tier] ?? TIER_COLOR[0]); }
-  });
-  for (const a of AV) { a.instanceMatrix.needsUpdate = true; if (a.instanceColor) a.instanceColor.needsUpdate = true; }
+    let c = playerSeen.get(pl.id);
+    if (!c) playerSeen.set(pl.id, c = { id: 'p' + pl.id, rig: 0, x: 0, y: 0, z: 0, yaw: 0, scale: 0.95 + (pl.id * 7 % 11) / 100, color: TIER_COLOR[0], gear: GEAR[pl.id % GEAR.length], protect: false });
+    c.x = pl.x; c.y = pl.y; c.z = pl.z; c.yaw = pl.yaw; c.color = TIER_COLOR[tier] ?? TIER_COLOR[0]; c.protect = pl.id === friend;
+    CAST.players.push(c);
+  }
   return { visible: list.length, tiers };
+}
+// The fight: three sparring figures where the fight's targets are. They circle, guard and strike.
+// Presentation only (no rules, no damage); the middle one is your target and always in full detail.
+const FOES = [0, 1, 2].map((i) => ({ id: 'foe' + i, rig: 0, x: 0, y: 0, z: 0, yaw: 0, scale: 1.04, color: lin(['#a03028', '#7a2f5c', '#a3622a'][i]), gear: [4, 1, 4 | 2][i], guard: true, protect: i === 1, next: 0.8 + i * 0.6 }));
+function drawFoes() {
+  CAST.foes.length = 0;
+  const P = PHASES[tour.i];
+  if (!P.combat || drive.on) { for (const f of FOES) f.next = 0.8; return; }
+  const [fx, fz] = forward();
+  FOES.forEach((f, i) => {
+    const a = tour.t * (0.35 + i * 0.06) + i * 2.1, ahead = 8 + 2 * Math.sin(a), across = (i - 1) * 2.4 + 0.7 * Math.cos(a * 1.3);
+    f.x = tour.x + fx * ahead - fz * across; f.z = tour.z + fz * ahead + fx * across;
+    f.y = col.groundY(f.x, f.z) ?? F.height(f.x, f.z);
+    f.yaw = Math.atan2(-(tour.x - f.x), -(tour.z - f.z));
+    if (tour.t < 0.1) f.next = 0.8 + i * 0.6;
+    if (tour.t >= f.next) { f.next = tour.t + 1.3 + i * 0.25; O.chars.act(f.id); L.chars.act(f.id); }
+    CAST.foes.push(f);
+  });
+}
+const charView = { x: 0, y: 0, z: 0, fx: 0, fz: -1 }, charCtx = { ground: (x, z) => plantGround(x, z), look: null }, camDir = new T3.Vector3();
+function drawCharacters(dt) {
+  drawFoes();
+  if (!MP.on) CAST.players.length = 0;
+  CAST.all.length = 0; CAST.all.push(...CAST.foes, ...CAST.players, ...CAST.herd);
+  camera.getWorldDirection(camDir);
+  const l = Math.hypot(camDir.x, camDir.z) || 1;
+  charView.x = camera.position.x; charView.y = camera.position.y; charView.z = camera.position.z; charView.fx = camDir.x / l; charView.fz = camDir.z / l;
+  charCtx.look = tour.alt < 4 ? camera.position : null;
+  const t0 = performance.now();
+  O.chars.update(CAST.all, charView, dt, charCtx);
+  const t1 = performance.now();
+  L.chars.update(CAST.all, charView, dt, charCtx);
+  if (BENCH) { rec.charO.push(+(t1 - t0).toFixed(3)); rec.charL.push(+(performance.now() - t1).toFixed(3)); if (frame % 12 === 0) rec.charStats.push([PHASES[tour.i].name, O.chars.stats.instances, O.chars.crowd.stats.detailed, O.chars.crowd.stats.posed, L.chars.crowd.stats.posed]); }
 }
 function mpSummary() {
   const me = MP.me; if (!me) return null;
@@ -1116,7 +1164,7 @@ function trackEdits() {
   if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
   if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [], veg: [] };
+const rec = { charO: [], charL: [], charStats: [], editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [], veg: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -1251,6 +1299,7 @@ function loop(now) {
   // Menus cap the frame rate to save power.
   const cap = G.moments.profile.capFps;
   if (MP.on && MP.me) { const v = mpDraw(); if (frame % 6 === 0) MP.frames.push({ frame, ...v }); }
+  drawCharacters(tour.paused || (drive.on && menuHas) ? 0 : dt);
   const half = split === 'x' ? [[0, 0, W / 2, Hh], [W / 2, 0, W / 2, Hh]] : [[0, Hh / 2, W, Hh / 2], [0, 0, W, Hh / 2]];
   if (!cap || now - lastRender >= 1000 / cap - 2) {
     updateSky();
@@ -1294,7 +1343,7 @@ function loop(now) {
     // Players are not ground: they are hidden while the probe draws its mask. The expectation
     // follows the digs, so a camera standing in a dug pit is judged against the pit.
     if (BENCH && P.together) rec.eyeAboveSurface.push([frame, +(camera.position.y - F.height(camera.position.x, camera.position.z)).toFixed(2)]);
-    for (const a of AV) a.visible = false;
+    for (const s of [O, L]) s.chars.group.visible = false;
     // The frame is captured now: the result resolves later, once the worker's expectation is back.
     const at = frame, ctx = BENCH ? dipContext() : null;
     const near = BENCH ? editsInView() : null, snap = near?.length ? camera.clone() : null;
@@ -1310,7 +1359,7 @@ function loop(now) {
         if (px.pixels) rec.editHoles.push({ ...ctx, resolvedFrame: frame, coverage: +v.toFixed(4), ...px, editsInView: near.length });
       }
     });
-    for (const a of AV) a.visible = true;
+    for (const s of [O, L]) s.chars.group.visible = true;
   }
   if (tp && tp.arrivedAt !== null && clock - tp.arrivedAt < 2000) {
     tp.after.push(+realMs.toFixed(1));
@@ -1367,6 +1416,7 @@ async function finish() {
       mode: SHADOW.mode, reason: SHADOW.reason, post: { mode: POST.mode, reason: POST.reason, hdr: POST.hdr, compiled: POST.compiled(), sweep: fx.postSweep ?? null, aoCheck: fx.aoCheck ?? null },
       plants: { levels: K.PLANT_LEVELS.map((l) => l.name), typical: TYPICAL_PLANTS.name, fillMs: fx.plantFillMs, streamMs: fx.plantMs ?? [], field: PLANTS.stats(), origin: O.plants.stats, baseline: L.plants.stats, canopyUploads: O.canopy.view.uploads, bands: VEG_BANDS, tour: rec.veg, sweep: fx.plantSweep ?? null },
       weather: { mode: O.weather.mode, reason: O.weather.reason, levels: K.WEATHER_LEVELS.map((l) => l.name), stats: { ...O.weather.stats }, baseline: { ...L.weather.stats }, frames: fx.wxFrames ?? {}, minReadability: fx.wxReadable ?? null, floods: { pools: FLOODS.pools.length, buildMs: floodBuildMs, vertices: floodMesh.depth.length, peak: +(fx.floodPeak ?? 0).toFixed(3), maxStepMs: +(fx.floodMs ?? 0).toFixed(2) }, underfoot: fx.underfoot ?? {}, sweep: fx.weatherSweep ?? null },
+      characters: { mode: O.chars.mode, reason: O.chars.reason, levels: K.CHARACTER_LEVELS.map((l) => l.name), typical: TYPICAL_CHARACTERS.name, paletteBytes: O.chars.paletteBytes, origin: { ...O.chars.stats }, baseline: { ...L.chars.stats }, msOrigin: rec.charO, msBaseline: rec.charL, tour: rec.charStats, sweep: fx.crowdSweep ?? null },
       water: { mode: O.water.mode, reason: O.water.reason, bodies: WATER.bodies, cascades: WATER.cascades.map((c) => ({ body: c.body, drop: +c.drop.toFixed(1) })), notes: WATER.notes, stats: O.water.stats, compiled: O.water.compiled(), wetFrames: fx.wetFrames ?? 0, wetPhases: fx.wetPhases ?? {}, buildMs: fx.waterBuildMs, sweep: fx.waterSweep ?? null }, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
       sweep: fx.sweep ?? null, warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, gpu: fx.gpu, unadoptedMax: fx.unadoptedMax ?? 0,
       changes: VQ.log.slice(), now: VQ.inspect(), sky: { startHour: SKY.startHour, secondsPerHour: SKY.secondsPerHour, endHour: +skyNow.hour.toFixed(2) },
@@ -1428,7 +1478,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, CAST, crowdSweep, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
@@ -1535,6 +1585,74 @@ async function weatherSweep(raf, rect) {
   O.world.scene.remove(figure); figure.geometry.dispose(); figure.material.dispose();
   clock = 0;
   return { clearContrast: +clear.toFixed(1), figurePixels: [fw, fh], rows };
+}
+// A crowded place: 250 people (the capital-city target, section 14) and 50 animals walking about in
+// view. Each level, and the baseline's way, drawn in turn, one a frame, so each sees the same GPU
+// clock speed. Pixels say whether a cheaper level loses anyone: the share of the view the crowd
+// covers, the same moment drawn with and without it.
+const CROWD = { people: 250, animals: 50 };
+async function crowdSweep(raf, rect) {
+  const gl = B.renderer.getContext(), pr = B.renderer.getPixelRatio();
+  WX.fixed = 'clear'; SKY.fixed = 13; updateSky(true);
+  const keep = O.chars.level;
+  const gy = F.height(START.x, START.z);
+  camera.position.set(START.x, gy + 5, START.z); camera.lookAt(START.x, gy - 3, START.z - 40); camera.updateMatrixWorld();
+  const list = [];
+  let s = 12345; const r = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+  for (let i = 0; i < CROWD.people + CROWD.animals; i++) {
+    const person = i < CROWD.people, d = 6 + 74 * Math.sqrt(r()), a = (r() - 0.5) * 1.2;
+    list.push({ id: 's' + i, rig: person ? 0 : 1, cx: START.x + Math.sin(a) * d, cz: START.z - Math.cos(a) * d, r: 1 + r() * 3, w: (r() < 0.5 ? -1 : 1) * (person ? 1.4 : 1) * (0.6 + r() * 1.4), p: r() * 6.28, x: 0, y: 0, z: 0, yaw: 0,
+      scale: person ? 0.94 + r() * 0.12 : 0.95, color: [0.1 + r() * 0.6, 0.1 + r() * 0.6, 0.1 + r() * 0.6], gear: person ? GEAR[i % GEAR.length] & 7 : 1 + (i & 1) });
+  }
+  let t = 0;
+  const move = (dt) => { t += dt; for (const c of list) { const a = c.p + (t * c.w) / c.r; c.x = c.cx + Math.cos(a) * c.r; c.z = c.cz + Math.sin(a) * c.r; c.y = F.height(c.x, c.z); c.yaw = Math.atan2(Math.sin(a) * Math.sign(c.w), -Math.cos(a) * Math.sign(c.w)); } };
+  const view = { x: camera.position.x, y: camera.position.y, z: camera.position.z, fx: 0, fz: -1 }, ctx = { ground: F.height, look: camera.position };
+  const draw = () => { O.water.update(camera, rect, t); POST.render(O.world, camera, rect); };
+  const [X, Y, RW, RH] = rect.map((v) => Math.round(v * pr));
+  const grab = () => { const px = new Uint8Array(RW * RH * 4); gl.readPixels(X, Y, RW, RH, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+  const cases = [...K.CHARACTER_LEVELS, TYPICAL_CHARACTERS];
+  const rows = [];
+  for (const [i, level] of cases.entries()) {
+    // Post off while counting pixels: bloom and blur spread a figure past its edge.
+    VQ.pin('post', 4, 0); O.chars.setLevel(level);
+    t = 0; for (let k = 0; k < 24; k++) { move(1 / 60); O.chars.update(list, view, 1 / 60, ctx); }
+    const t0 = performance.now(); draw(); syncFrame(); const first = performance.now() - t0;
+    await raf(); draw(); const on = grab();
+    O.chars.group.visible = false; draw(); const off = grab(); O.chars.group.visible = true;
+    let n = 0; for (let k = 0; k < on.length; k += 4) if (Math.abs(on[k] - off[k]) + Math.abs(on[k + 1] - off[k + 1]) + Math.abs(on[k + 2] - off[k + 2]) > 24) n++;
+    const coverage = await probe.measure(O.world, camera);
+    rows.push({ level: i < K.CHARACTER_LEVELS.length ? i : 'typical', name: level.name, firstFrameMs: +first.toFixed(1), pixels: +(n / (on.length / 4)).toFixed(4), coverage: +coverage.toFixed(4), drawn: O.chars.stats.instances, draws: O.chars.stats.draws, triangles: O.chars.stats.triangles, detailed: O.chars.crowd.stats.detailed, cpu: [], posed: [] });
+  }
+  VQ.unpin('post', 0); VQ.pin('post', 0, 0);
+  GPU.poll(); GPU.results.length = 0;
+  const times = {}, collect = () => { GPU.poll(); for (const q of GPU.results) (times[q.tag] ??= []).push(q.ms); GPU.results.length = 0; };
+  // Each case keeps its own crowd in step by posing it every frame; only its own frame is timed.
+  for (const [i, level] of cases.entries()) {
+    O.chars.setLevel(level);
+    for (let k = 0; k < 120; k++) {
+      await raf(); move(1 / 60);
+      const c0 = performance.now(); O.chars.update(list, view, 1 / 60, ctx); const ms = performance.now() - c0;
+      if (k >= 16) { rows[i].cpu.push(ms); rows[i].posed.push(O.chars.crowd.stats.posed); }
+      draw();
+    }
+  }
+  // GPU time: every case and no crowd at all, in a new random order each round, so neither the
+  // clock speed nor the frame before favours one.
+  for (let round = 0; round < 60; round++) {
+    const order = [...cases.keys(), -1];
+    for (let k = order.length - 1; k > 0; k--) { const q = Math.floor(r() * (k + 1)); [order[k], order[q]] = [order[q], order[k]]; }
+    for (const i of order) {
+      await raf(); move(1 / 60); O.chars.setLevel(cases[Math.max(i, 0)]); O.chars.update(list, view, 1 / 60, ctx);
+      O.chars.group.visible = i >= 0;
+      GPU.begin(i < 0 ? 'none' : 'c' + i); draw(); GPU.end(); collect();
+    }
+  }
+  O.chars.group.visible = true;
+  for (let k = 0; k < 12; k++) { await raf(); collect(); }
+  const sum = (a) => { const v = [...a].sort((x, y) => x - y); return v.length ? { n: v.length, p50: +v[v.length >> 1].toFixed(3), p95: +v[Math.floor(0.95 * (v.length - 1))].toFixed(3) } : null; };
+  for (const [i, q] of rows.entries()) { q.gpuMs = sum(times['c' + i] ?? []); q.cpuMs = sum(q.cpu); q.posed = +(q.posed.reduce((x, y) => x + y, 0) / q.posed.length).toFixed(1); delete q.cpu; }
+  O.chars.setLevel(keep); O.chars.update([], view, 0);
+  return { ...CROWD, noneGpuMs: sum(times.none ?? []), rows };
 }
 async function fxSweep() {
   const raf = () => new Promise((r) => requestAnimationFrame(r));
@@ -1708,6 +1826,7 @@ async function fxSweep() {
   VQ.unpin('plants', 0);
   fx.aoCheck = await aoCheck();
   fx.weatherSweep = await weatherSweep(raf, rect);
+  fx.crowdSweep = await crowdSweep(raf, rect);
   VQ.reset(0);
   SKY.fixed = null; WX.fixed = null;
   // Back to automatic: the rig is rebuilt with new shadow maps. Draw that once here and record
