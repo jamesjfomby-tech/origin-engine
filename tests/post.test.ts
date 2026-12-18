@@ -167,3 +167,35 @@ test("without WebGL 2, float targets or a compiling shader, the scene still reac
   assert.equal(t.plain.length, 1);
   assert.equal(t.r.autoClear, true);
 });
+
+test("AO reads flat ground as flat: depth is unprojected where it was measured", () => {
+  // The half-size pass's pixel centres fall on the corners between depth texels. Take a flat
+  // ground 1.8 m below the eye, store its depth per texel, and rebuild heights both ways.
+  const W = 400, H = 600;
+  const cam = new THREE.PerspectiveCamera(62, W / H, 0.3, 5200);
+  cam.updateMatrixWorld();
+  const tilt = 0.2; // looking down a little, as a walking player does
+  const n = new THREE.Vector3(0, Math.cos(tilt), Math.sin(tilt)); // ground normal in view space
+  const ndc = (t: number, size: number) => ((t + 0.5) / size) * 2 - 1;
+  const depthAt = (tx: number, ty: number) => {
+    const ray = new THREE.Vector3(ndc(tx, W), ndc(ty, H), 0.5).applyMatrix4(cam.projectionMatrixInverse);
+    const hit = ray.multiplyScalar(-1.8 / ray.dot(n));
+    return hit.applyMatrix4(cam.projectionMatrix).z;
+  };
+  let atCorner = 0, atCentre = 0;
+  for (let ty = 10; ty < 200; ty += 2) {
+    const z = depthAt(200, ty);
+    const off = (x: number, y: number) => Math.abs(new THREE.Vector3(x, y, z).applyMatrix4(cam.projectionMatrixInverse).dot(n) + 1.8);
+    atCorner = Math.max(atCorner, off((200 / W) * 2 - 1, (ty / H) * 2 - 1));
+    atCentre = Math.max(atCentre, off(ndc(200, W), ndc(ty, H)));
+  }
+  assert.ok(atCentre < 1e-6, `at the texel's centre the ground is flat (${atCentre} m off)`);
+  assert.ok(atCorner > 1e-3, `at the pass's own pixel centre it is not (${atCorner} m off)`);
+  // So the shader must fetch one texel and unproject at that texel's centre. What the GPU draws
+  // is checked on every benchmark run (the "ao check" lines: flat ground must read 0).
+  const ao = POST_SHADERS.ao!;
+  const viewPos = ao.slice(ao.indexOf("vec3 viewPos"), ao.indexOf("void main"));
+  assert.match(viewPos, /texelFetch\(tDepth, t, 0\)/);
+  assert.match(viewPos, /\(vec2\(t\) \+ 0\.5\) \/ vec2\(size\)/);
+  assert.doesNotMatch(viewPos, /texture\(/);
+});

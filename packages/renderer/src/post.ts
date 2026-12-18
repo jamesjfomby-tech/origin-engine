@@ -76,7 +76,17 @@ uniform sampler2D tDepth;
 uniform mat4 projInv;
 uniform mat4 proj;
 uniform float radius;
-vec3 viewPos(vec2 uv) { float d = texture(tDepth, uv).x; vec4 p = projInv * vec4(uv * 2.0 - 1.0, d * 2.0 - 1.0, 1.0); return p.xyz / p.w; }
+// The position of the depth texel nearest uv, unprojected at that texel's own centre. This pass is
+// half size, so its pixel centres fall between depth texels: unprojecting at uv puts the depth up
+// to half a texel from where it was measured, which on ground seen at a low angle reads as steps
+// and draws lines of false occlusion.
+vec3 viewPos(vec2 uv) {
+  ivec2 size = textureSize(tDepth, 0);
+  ivec2 t = clamp(ivec2(floor(uv * vec2(size))), ivec2(0), size - 1);
+  float d = texelFetch(tDepth, t, 0).x;
+  vec4 p = projInv * vec4((vec2(t) + 0.5) / vec2(size) * 2.0 - 1.0, d * 2.0 - 1.0, 1.0);
+  return p.xyz / p.w;
+}
 void main() {
   float d = texture(tDepth, vUv).x;
   if (d >= 1.0) { outColor = vec4(1.0); return; }

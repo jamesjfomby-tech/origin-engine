@@ -395,6 +395,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         const pl = Object.entries(f.tourGpuMs.originByPostLevel).map(([k, v]: [string, any]) => `${k} ${v.n} frames p50/p95 ${v.p50}/${v.p95}`).join(", ");
         console.log(`  post ${f.post.mode} (hdr ${f.post.hdr}, ${f.post.compiled} programs): ${f.post.reason}; warm while loading ${JSON.stringify((f.warm ?? []).map((w: any) => w.ms))} ms`);
         console.log(`  post sweep ${ps}`);
+        for (const r of f.post.aoCheck ?? []) console.log(`  ao check ${r.view}/${r.level}: flat ground darkened by at most ${r.flatWorst}/255 over ${r.flatMarked} of the view; foot of a box ${r.cornerDarkest}/255`);
         console.log(`  tour gpu by post level: ${pl}`);
       }
       if (f.weather) {

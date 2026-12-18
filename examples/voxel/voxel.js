@@ -1324,7 +1324,7 @@ async function finish() {
       return { count: ENT.size, tick: ENT.tick, droppedTime: +ENT.droppedTime.toFixed(3), systems: ENT.systemStats.map((s) => ({ name: s.name, runs: s.runs, maxMs: +s.maxMs.toFixed(3), meanMs: +(s.totalMs / Math.max(1, s.runs)).toFixed(4), failures: s.failures, thinned: s.thinned, stopped: s.stopped })), herd: { ...herdStats }, snapshotBytes: snap.length, roundTrip: { loaded: r.loaded, refused: r.refused.length, same: JSON.stringify(w2.snapshot()) === snap } };
     })(),
     fx: {
-      mode: SHADOW.mode, reason: SHADOW.reason, post: { mode: POST.mode, reason: POST.reason, hdr: POST.hdr, compiled: POST.compiled(), sweep: fx.postSweep ?? null },
+      mode: SHADOW.mode, reason: SHADOW.reason, post: { mode: POST.mode, reason: POST.reason, hdr: POST.hdr, compiled: POST.compiled(), sweep: fx.postSweep ?? null, aoCheck: fx.aoCheck ?? null },
       plants: { levels: K.PLANT_LEVELS.map((l) => l.name), typical: TYPICAL_PLANTS.name, fillMs: fx.plantFillMs, streamMs: fx.plantMs ?? [], field: PLANTS.stats(), origin: O.plants.stats, baseline: L.plants.stats, canopyUploads: O.canopy.view.uploads, bands: VEG_BANDS, tour: rec.veg, sweep: fx.plantSweep ?? null },
       weather: { mode: O.weather.mode, reason: O.weather.reason, levels: K.WEATHER_LEVELS.map((l) => l.name), stats: { ...O.weather.stats }, baseline: { ...L.weather.stats }, frames: fx.wxFrames ?? {}, minReadability: fx.wxReadable ?? null, sweep: fx.weatherSweep ?? null },
       water: { mode: O.water.mode, reason: O.water.reason, bodies: WATER.bodies, cascades: WATER.cascades.map((c) => ({ body: c.body, drop: +c.drop.toFixed(1) })), notes: WATER.notes, stats: O.water.stats, compiled: O.water.compiled(), wetFrames: fx.wetFrames ?? 0, wetPhases: fx.wetPhases ?? {}, buildMs: fx.waterBuildMs, sweep: fx.waterSweep ?? null }, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
@@ -1388,7 +1388,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, WX, updateSky, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, WX, updateSky, aoCheck, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
@@ -1397,6 +1397,36 @@ requestAnimationFrame(loop);
 // Slice 47 measurement, before the tour: every shadow level drawn from the same two views at
 // the same hour. GPU time per draw, the first frame after the change (programs rebuild), and
 // the coverage probe, which must read the same at every level.
+// Ambient occlusion, checked on a scene with a known answer: flat ground gets none (it once drew
+// lines there), and the foot of a box still does. Differences are in 0–255 steps of the picture.
+async function aoCheck() {
+  const T = B.THREE, gl = B.renderer.getContext(), pr = B.renderer.getPixelRatio();
+  const scene = new T.Scene(); scene.background = new T.Color('#808080');
+  const mat = new T.MeshBasicMaterial({ color: '#808080' });
+  const plane = new T.Mesh(new T.PlaneGeometry(4000, 4000), mat); plane.rotation.x = -Math.PI / 2; scene.add(plane);
+  const box = new T.Mesh(new T.BoxGeometry(3, 3, 3), mat); box.position.set(0, 1.5, -9); scene.add(box);
+  const world = { scene, sky: null };
+  const rect = split === 'x' ? [W / 2, 0, W / 2, Hh] : [0, 0, W, Hh / 2];
+  const [X, Y, RW, RH] = rect.map((v) => Math.round(v * pr));
+  const cam = camera.clone(); cam.position.set(0, 1.8, 0); cam.rotation.set(0, 0, 0);
+  const strength = POST.options.aoStrength, level = VQ.level('post');
+  const grab = (s) => { POST.options.aoStrength = s; POST.render(world, cam, rect); const px = new Uint8Array(RW * RH * 4); gl.readPixels(X, Y, RW, RH, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+  const rows = [];
+  for (const l of [0, 1]) for (const [name, pitch, roll] of [['level', -0.1, 0], ['tilted', -0.35, 0.12], ['down', -0.9, 0]]) {
+    POST.setLevel(K.POST_LEVELS[l]); cam.rotation.set(pitch, 0, roll); cam.updateMatrixWorld();
+    box.visible = false;
+    const on = grab(strength), off = grab(0);
+    let worst = 0, marked = 0, n = 0;
+    for (let i = 0; i < on.length; i += 4) { const d = off[i + 1] - on[i + 1]; n++; if (d > 2) marked++; if (d > worst) worst = d; }
+    box.visible = true;
+    const bon = grab(strength), boff = grab(0);
+    let foot = 0; for (let i = 0; i < bon.length; i += 4) foot = Math.max(foot, boff[i + 1] - bon[i + 1]);
+    rows.push({ level: l, view: name, flatWorst: worst, flatMarked: +(marked / n).toFixed(4), cornerDarkest: foot });
+  }
+  POST.options.aoStrength = strength; POST.setLevel(K.POST_LEVELS[level]);
+  for (const m of [plane, box]) m.geometry.dispose(); mat.dispose();
+  return rows;
+}
 // Weather, at eye level in the open, at 13:00. Cases are drawn in turn, one a frame, so each sees
 // the same GPU clock speed. Combat readability is read from the finished picture: how far a
 // player-sized figure's colour stands from what is around it, against the same figure in clear air.
@@ -1634,6 +1664,7 @@ async function fxSweep() {
   fx.plantSweep = { wood, density: +best.toFixed(3), bands: VEG_BANDS, rows: prows };
   PLANTS.update(START.x, START.z, {}); streamPlants(START.x, START.z);
   VQ.unpin('plants', 0);
+  fx.aoCheck = await aoCheck();
   fx.weatherSweep = await weatherSweep(raf, rect);
   VQ.reset(0);
   SKY.fixed = null; WX.fixed = null;
