@@ -76,10 +76,11 @@ by side with the baseline. Then:
 - `npm run build:browser`: writes `dist/origin-engine.browser.js`, `dist/showcase.html` and `dist/voxel.html`.
 - `npm run bench:browser -- --label name [--exec workers|main] [--ctl adaptive|rule|static] [--throttle [mid]] [--budget tight|medium|loose]`:
   runs the showcase in Chromium and writes `benchmarks/browser/<name>.json`.
-- `npm run bench:voxel -- --label name [--exec workers|main] [--warm] [--net bad] [--visits n]`: runs the
+- `npm run bench:voxel -- --label name [--exec workers|main] [--warm] [--net bad] [--weather cold] [--visits n]`: runs the
   voxel showcase over n visits (default 2) in one browser profile and writes
   `benchmarks/browser/<name>.json` (slice 36, 41–44 and, from the Together phase, slice 20
-  measurements; `--net bad` starts that phase on a 120±80 ms link with 8% loss).
+  measurements; `--net bad` starts that phase on a 120±80 ms link with 8% loss; `--weather cold` plays the
+  weather cycle's second lap: hail, sleet and snow).
 - `npm run bench:touch -- [--label touch]`: drives the voxel showcase as a touch phone in Chromium (real touch
   events through the DevTools protocol) and writes `benchmarks/browser/<label>.json` (slice 38).
 - `npm run perf:gate -- --base a.json,b.json --head c.json,d.json [--expect-fail]`: the CI performance gate
