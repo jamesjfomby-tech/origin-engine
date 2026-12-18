@@ -247,7 +247,7 @@ ENT.addSystem({ name: 'sound', stage: 'frame', run(w, dt) {
       if (id) SPA.move(id, p.x, p.y + 0.9, p.z); else herdBells.set(e, SPA.loop('bell', { x: p.x, y: p.y + 0.9, z: p.z }, 0.7));
     }
     if (d2 > 70 * 70 || dt <= 0) return;
-    if (m.speed > 3 && d2 < 40 * 40) { if (Math.random() < dt / 0.3) SPA.play('hoof', { x: p.x, y: p.y + 0.2, z: p.z }, 0.8); }
+    if (m.speed > 3 && d2 < 40 * 40) { if (Math.random() < dt / 0.3) SPA.play('hoof', { x: p.x, y: p.y + 0.2, z: p.z }, 0.8); if (Math.random() < dt / 0.22) { const { x, y, z } = p; FXP.queue.push(() => FXP.hoof(x, y + 0.05, z)); } }
     else if (Math.random() < dt / 20) SPA.play('call', { x: p.x, y: p.y + 0.8, z: p.z });
   });
   for (const [e, id] of herdBells) if (!w.isAlive(e)) { SPA.remove(id); herdBells.delete(e); }
@@ -496,6 +496,90 @@ const CLEAR_FOG = { fogNear: 260, fogFar: 2400 };
 const floodAt = (x, z) => FLOODS.levelAt(x, z, WX.now?.flood ?? 0);
 const waterTop = (x, z) => Math.max(WATER.levelAt(x, z) ?? -Infinity, floodAt(x, z) ?? -Infinity);
 const rainSurface = (x, z) => Math.max(plantGround(x, z), waterTop(x, z));
+// Particles (slice 47): dirt and dust from digs, dust under hooves, spray where cascades land, sparks in
+// the fight, falling leaves, and camp fires. Origin's are placed by the GPU from a birth record and follow
+// the governor. The baseline gets the same events at full amount, worked out by the processor and uploaded
+// whole every frame as plain points, the usual approach. Presentation only: nothing here moves anyone.
+O.parts = new K.ParticleView(B, O.world, K.PARTICLE_LEVELS[0]);
+L.parts = new K.ParticleView(B, L.world, K.PARTICLE_LEVELS[0], { plain: true });
+const PARTS = [O.parts, L.parts];
+const FXP = {
+  queue: [],
+  opts: (more) => ({ wind: WX.now?.wind, ground: rainSurface, ...more }),
+  burst(name, x, y, z, more) { const o = FXP.opts(more); for (const p of PARTS) p.field.burst(name, x, y, z, o); },
+  stream(id, name, x, y, z, rate, dt, more) { const o = FXP.opts(more); for (const p of PARTS) p.field.stream(id, name, x, y, z, rate, dt, o); },
+  // What the ground throws up depends on what lies on it: water, snow, wet earth or dry.
+  surface: (x, y, z) => (waterTop(x, z) > y - 0.2 ? 'water' : (WX.now?.cover ?? 0) > 0.3 ? 'snow' : (WX.now?.wet ?? 0) > 0.35 ? 'wet' : 'dry'),
+  dig(e, mine) {
+    const on = FXP.surface(e.x, e.y, e.z), y = e.y + (e.op === 'add' ? 0 : 0.15), size = Math.min(1.4, e.r / 2), important = mine;
+    if (on === 'water') return FXP.burst('splash', e.x, y, e.z, { important, amount: 1.4 });
+    if (e.op !== 'add') FXP.burst('dirt', e.x, y, e.z, { important, amount: size });
+    if (on === 'snow') FXP.burst('snow puff', e.x, y, e.z, { amount: size, scale: size });
+    else if (on === 'dry') FXP.burst('dust', e.x, y, e.z, { amount: size, scale: size });
+  },
+  hoof(x, y, z) {
+    const on = FXP.surface(x, y, z);
+    if (on === 'water') FXP.burst('splash', x, y, z, { amount: 0.3 });
+    else if (on === 'snow') FXP.burst('snow puff', x, y, z, { amount: 0.35, scale: 0.6 });
+    else if (on === 'dry') FXP.burst('hoof dust', x, y, z);
+  },
+};
+// Camp fires: one by the start, one where players gather (placed when Together begins). Rain beats the
+// flames down and thickens the smoke.
+const FIRES = [];
+const LOG_MATERIAL = [0, 1].map(() => new T3.MeshLambertMaterial({ color: '#43301f' }));
+const LOG = new T3.CylinderGeometry(0.06, 0.075, 0.75, 7);
+function campFire(i, x, z) {
+  let f = FIRES[i];
+  if (!f) {
+    f = FIRES[i] = { x, z, y: 0, logs: [O, L].map((side) => {
+      const g = new T3.Group();
+      for (let k = 0; k < 5; k++) {
+        const m = new T3.Mesh(LOG, LOG_MATERIAL[side === O ? 0 : 1]);
+        const a = (k / 5) * Math.PI * 2;
+        m.position.set(Math.cos(a) * 0.26, 0.13, Math.sin(a) * 0.26); m.rotation.set(Math.sin(a) * -1.2, 0, Math.cos(a) * 1.2);
+        m.userData.casts = side === O; g.add(m);
+      }
+      side.world.scene.add(g); return g;
+    }) };
+  }
+  f.x = x; f.z = z;
+}
+campFire(0, START.x - 5, START.z - 11);
+campFire(1, START.x + 22, START.z - 48);
+const LEAF_FROM = { x: 0, z: 0, until: -1 };
+function drawParticles(dt) {
+  const t0 = performance.now(), c = camera.position, now = clock / 1000;
+  for (const p of PARTS) p.field.advance(now, c.x, c.y, c.z);
+  // Everything asked for since the last frame, in order.
+  for (const run of FXP.queue.splice(0)) run();
+  if (dt > 0) {
+    const rain = WX.now?.rain ?? 0;
+    FIRES.forEach((f, i) => {
+      f.y = plantGround(f.x, f.z);
+      for (const g of f.logs) g.position.set(f.x, f.y, f.z);
+      if (waterTop(f.x, f.z) > f.y + 0.1) return; // drowned
+      FXP.stream('flame' + i, 'flame', f.x, f.y + 0.25, f.z, 80 * (1 - 0.7 * rain), dt);
+      FXP.stream('ember' + i, 'ember', f.x, f.y + 0.4, f.z, 14 * (1 - rain), dt);
+      FXP.stream('smoke' + i, 'smoke', f.x, f.y + 0.9, f.z, 9 + 8 * rain, dt);
+    });
+    WATER.cascades.forEach((w, i) => { const p = w.points[w.points.length - 1]; FXP.stream('mist' + i, 'mist', p[0], p[1] + 0.3, p[2], 26, dt, { scale: 1.2 }); });
+    // Leaves come down near trees, more in a wind.
+    if (tour.alt < 20) {
+      if (now > LEAF_FROM.until) {
+        LEAF_FROM.until = now + 0.5;
+        const a = Math.random() * Math.PI * 2, d = 5 + Math.random() * 22, x = c.x + Math.cos(a) * d, z = c.z + Math.sin(a) * d;
+        if (!wetBank(x, z) && K.forestDensity(x, z, F.height(x, z), FOREST) > 0.25) FXP.burst('leaf', x, plantGround(x, z) + 5, z, { amount: 2 + Math.hypot(...(WX.now?.wind ?? [0, 0])) * 0.6 });
+      }
+    }
+  }
+  const t1 = performance.now();
+  const hpx = (split === 'x' ? Hh : Hh / 2) * (B.renderer.getPixelRatio?.() ?? 1), foe = CAST.foes[1];
+  for (const p of PARTS) p.protect(foe ? [foe.x, foe.y + 1, foe.z] : null);
+  const t2 = performance.now(); O.parts.update(camera, skyNow, hpx);
+  const t3 = performance.now(); L.parts.update(camera, skyNow, hpx);
+  if (BENCH) { rec.partEvents.push(+(t1 - t0).toFixed(3)); rec.partO.push(+(t3 - t2).toFixed(3)); rec.partL.push(+(performance.now() - t3).toFixed(3)); if (frame % 12 === 0) rec.partStats.push([PHASES[tour.i].name, O.parts.stats.drawn, L.parts.stats.drawn, O.parts.stats.uploadedBytes, L.parts.stats.uploadedBytes]); }
+}
 // What is underfoot, for footstep sounds: shallow water, lying snow, or the ground itself. Feet
 // under cover (a cave, a dug room) are on bare ground.
 function underfoot(dry) {
@@ -515,6 +599,7 @@ VQ = new K.VisualQuality([
   { id: 'plants', label: 'Trees', levels: K.PLANT_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
   { id: 'weather', label: 'Weather', levels: K.WEATHER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
   { id: 'characters', label: 'Characters', levels: K.CHARACTER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
+  { id: 'particles', label: 'Particles', levels: K.PARTICLE_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
 ], CAL.level);
 const fx = { rebuilt: [], gpu: { origin: [], baseline: [] }, waterBuildMs };
 function applyShadows() {
@@ -527,10 +612,11 @@ function applyShadows() {
 function applyPost() { POST.setLevel(VQ.setting('post')); }
 function applyWater() { O.water.setLevel(VQ.setting('water')); }
 function applyPlants() { O.plants.setLevel(VQ.setting('plants')); }
+function applyParticles() { O.parts.setLevel(VQ.setting('particles')); }
 function applyCharacters() { O.chars.setLevel(VQ.setting('characters')); }
 function applyWeather() { O.weather.setLevel(VQ.setting('weather')); }
-VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); else if (c.effect === 'weather') applyWeather(); else if (c.effect === 'characters') applyCharacters(); };
-applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters();
+VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); else if (c.effect === 'weather') applyWeather(); else if (c.effect === 'characters') applyCharacters(); else if (c.effect === 'particles') applyParticles(); };
+applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); applyParticles();
 // The start area's plants are made while the loading screen is still up.
 { const t0 = performance.now(); PLANTS.update(START.x, START.z, {}); streamPlants(START.x, START.z); fx.plantFillMs = +(performance.now() - t0).toFixed(1); }
 // Time of day: a day passes in under five minutes. One lap of the tour runs from 13:00
@@ -564,7 +650,7 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
   const at = (id, g) => { const e = VQ.effects.get(id); return e.levels[e.byGovernor[Math.min(g, e.byGovernor.length - 1)]]; };
   camera.position.set(...POSES[0].at); camera.lookAt(...POSES[0].look);
   fx.warm = [];
-  O.plants.warm(true); L.plants.warm(true); O.chars.warm(true); L.chars.warm(true);
+  O.plants.warm(true); L.plants.warm(true); O.chars.warm(true); L.chars.warm(true); O.parts.warm(true); L.parts.warm(true);
   O.weather.warm(true); L.weather.warm(true); O.water.warm(true); L.water.warm(true); updateSky(true);
   B.render(L.world, camera, split === 'x' ? [0, 0, W / 2, Hh] : [0, Hh / 2, W, Hh / 2]);
   for (let g = 0; g < LADDER.length; g++) {
@@ -574,9 +660,9 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
     O.water.update(camera, rect, 0); POST.render(O.world, camera, rect); syncFrame();
     fx.warm.push({ level: g, ms: +(performance.now() - t0).toFixed(1) });
   }
-  O.plants.warm(false); L.plants.warm(false); O.chars.warm(false); L.chars.warm(false);
+  O.plants.warm(false); L.plants.warm(false); O.chars.warm(false); L.chars.warm(false); O.parts.warm(false); L.parts.warm(false);
   O.weather.warm(false); L.weather.warm(false); O.water.warm(false); L.water.warm(false);
-  applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); O.plants.sync(START.x, START.z);
+  applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); applyParticles(); O.plants.sync(START.x, START.z);
 }
 applyLevel(G.level);
 
@@ -644,6 +730,7 @@ function dig(op) {
   const g = col.groundY(x, z) ?? F.height(x, z);
   const e = op === 'add' ? { x, y: g + 2, z, r: 2.2, op } : { x, y: g, z, r: 2.6, op };
   O.vox.edit(e); L.vox.edit(e);
+  FXP.queue.push(() => FXP.dig(e, true));
   if (SPA.enabled) SPA.play('dig', { x, y: g, z }); else SND.trigger('dig');
   col = new K.VoxelCollision(F, O.vox.edits);
   if (drive.on && SAVE) { playerEdits.push(editOf(e)); SAVE.markDirty(); }
@@ -762,6 +849,7 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
   const wv = VQ.inspect().find((e) => e.id === 'water');
   const xv = VQ.inspect().find((e) => e.id === 'weather');
   const cv = VQ.inspect().find((e) => e.id === 'characters');
+  const ptv = VQ.inspect().find((e) => e.id === 'particles');
   return [
     { kind: 'label', id: 'shadows-why', text: v.pinned ? `Shadows: ${v.name}, held by you.` : `Shadows: ${v.name}, chosen for this device. ${v.why}`, tone: 'dim' },
     { kind: 'choice', id: 'shadows', label: 'Shadows', value: v.pinned ? String(v.level) : 'auto',
@@ -786,6 +874,10 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
     { kind: 'choice', id: 'characters', label: 'Characters', value: cv.pinned ? String(cv.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.CHARACTER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('characters', clock); else VQ.pin('characters', +val, clock); UI.invalidate(); } },
+    { kind: 'label', id: 'particles-why', text: O.parts.mode === 'plain' ? `Particles are plain: ${O.parts.reason}` : ptv.pinned ? `Particles: ${ptv.name}, held by you.` : `Particles: ${ptv.name}, chosen for this device. ${ptv.why}`, tone: 'dim' },
+    { kind: 'choice', id: 'particles', label: 'Particles', value: ptv.pinned ? String(ptv.level) : 'auto',
+      options: [{ value: 'auto', label: 'Automatic' }, ...K.PARTICLE_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
+      onChange: (val) => { if (val === 'auto') VQ.unpin('particles', clock); else VQ.pin('particles', +val, clock); UI.invalidate(); } },
     { kind: 'choice', id: 'hour', label: 'Time of day', value: SKY.fixed === null ? 'cycle' : String(SKY.fixed),
       options: [{ value: 'cycle', label: 'Passing' }, { value: '8', label: 'Morning' }, { value: '12.5', label: 'Noon' }, { value: '17.5', label: 'Evening' }, { value: '23', label: 'Night' }],
       onChange: (val) => { SKY.fixed = val === 'cycle' ? null : +val; updateSky(true); UI.invalidate(); } },
@@ -889,11 +981,13 @@ function mpStart() {
       const v = { op: e.op, x: e.x, y: e.y, z: e.z, r: e.r };
       O.vox.edit(v); L.vox.edit(v); MP.colDirty = true;
       // Other players' digs are heard where they happen: behind you, through a hill.
+      FXP.queue.push(() => FXP.dig(v, e.author === me.id));
       O.chars.act('p' + e.author); L.chars.act('p' + e.author);
       if (e.author !== me.id) SPA.play('dig', { x: e.x, y: e.y, z: e.z }, 0.8);
       if (e.author === me.id) mpLog(`Your ${e.op === 'add' ? 'build' : 'dig'} was committed as edit #${e.seq}.`);
     }
   };
+  campFire(1, tour.x + fx * 7 - fz * 2.5, tour.z + fz * 7 + fx * 2.5);
   MP.bots = RINGS.map(([r0, r1], i) => {
     const a = (i / RINGS.length) * Math.PI * 2 * 5, r = r0 + rnd() * (r1 - r0);
     const x = tour.x + fx * 9 + Math.cos(a) * r, z = tour.z + fz * 9 + Math.sin(a) * r;
@@ -987,8 +1081,13 @@ function drawFoes() {
     f.x = tour.x + fx * ahead - fz * across; f.z = tour.z + fz * ahead + fx * across;
     f.y = col.groundY(f.x, f.z) ?? F.height(f.x, f.z);
     f.yaw = Math.atan2(-(tour.x - f.x), -(tour.z - f.z));
-    if (tour.t < 0.1) f.next = 0.8 + i * 0.6;
-    if (tour.t >= f.next) { f.next = tour.t + 1.3 + i * 0.25; O.chars.act(f.id); L.chars.act(f.id); }
+    if (tour.t < 0.1) { f.next = 0.8 + i * 0.6; f.hit = 0; }
+    if (tour.t >= f.next) { f.next = tour.t + 1.3 + i * 0.25; O.chars.act(f.id); L.chars.act(f.id); f.hit = tour.t + 0.22; }
+    if (f.hit && tour.t >= f.hit) {
+      f.hit = 0;
+      const dx = tour.x - f.x, dz = tour.z - f.z, l = Math.hypot(dx, dz) || 1, x = f.x + (dx / l) * 0.9, z = f.z + (dz / l) * 0.9, y = f.y;
+      FXP.queue.push(() => { FXP.burst('spark', x, y + 1.35, z, { important: f.protect, direction: [dx / l * 0.4, 0.5, dz / l * 0.4] }); FXP.hoof(f.x, y + 0.05, f.z); });
+    }
     CAST.foes.push(f);
   });
 }
@@ -1164,7 +1263,7 @@ function trackEdits() {
   if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
   if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { charO: [], charL: [], charStats: [], editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [], veg: [] };
+const rec = { partEvents: [], partO: [], partL: [], partStats: [], charO: [], charL: [], charStats: [], editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [], veg: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -1300,6 +1399,7 @@ function loop(now) {
   const cap = G.moments.profile.capFps;
   if (MP.on && MP.me) { const v = mpDraw(); if (frame % 6 === 0) MP.frames.push({ frame, ...v }); }
   drawCharacters(tour.paused || (drive.on && menuHas) ? 0 : dt);
+  drawParticles(tour.paused || (drive.on && menuHas) ? 0 : dt);
   const half = split === 'x' ? [[0, 0, W / 2, Hh], [W / 2, 0, W / 2, Hh]] : [[0, Hh / 2, W, Hh / 2], [0, 0, W, Hh / 2]];
   if (!cap || now - lastRender >= 1000 / cap - 2) {
     updateSky();
@@ -1343,7 +1443,7 @@ function loop(now) {
     // Players are not ground: they are hidden while the probe draws its mask. The expectation
     // follows the digs, so a camera standing in a dug pit is judged against the pit.
     if (BENCH && P.together) rec.eyeAboveSurface.push([frame, +(camera.position.y - F.height(camera.position.x, camera.position.z)).toFixed(2)]);
-    for (const s of [O, L]) s.chars.group.visible = false;
+    for (const s of [O, L]) { s.chars.group.visible = false; s.parts.group.visible = false; }
     // The frame is captured now: the result resolves later, once the worker's expectation is back.
     const at = frame, ctx = BENCH ? dipContext() : null;
     const near = BENCH ? editsInView() : null, snap = near?.length ? camera.clone() : null;
@@ -1359,7 +1459,7 @@ function loop(now) {
         if (px.pixels) rec.editHoles.push({ ...ctx, resolvedFrame: frame, coverage: +v.toFixed(4), ...px, editsInView: near.length });
       }
     });
-    for (const s of [O, L]) s.chars.group.visible = true;
+    for (const s of [O, L]) { s.chars.group.visible = true; s.parts.group.visible = true; }
   }
   if (tp && tp.arrivedAt !== null && clock - tp.arrivedAt < 2000) {
     tp.after.push(+realMs.toFixed(1));
@@ -1417,6 +1517,7 @@ async function finish() {
       plants: { levels: K.PLANT_LEVELS.map((l) => l.name), typical: TYPICAL_PLANTS.name, fillMs: fx.plantFillMs, streamMs: fx.plantMs ?? [], field: PLANTS.stats(), origin: O.plants.stats, baseline: L.plants.stats, canopyUploads: O.canopy.view.uploads, bands: VEG_BANDS, tour: rec.veg, sweep: fx.plantSweep ?? null },
       weather: { mode: O.weather.mode, reason: O.weather.reason, levels: K.WEATHER_LEVELS.map((l) => l.name), stats: { ...O.weather.stats }, baseline: { ...L.weather.stats }, frames: fx.wxFrames ?? {}, minReadability: fx.wxReadable ?? null, floods: { pools: FLOODS.pools.length, buildMs: floodBuildMs, vertices: floodMesh.depth.length, peak: +(fx.floodPeak ?? 0).toFixed(3), maxStepMs: +(fx.floodMs ?? 0).toFixed(2) }, underfoot: fx.underfoot ?? {}, sweep: fx.weatherSweep ?? null },
       characters: { mode: O.chars.mode, reason: O.chars.reason, levels: K.CHARACTER_LEVELS.map((l) => l.name), typical: TYPICAL_CHARACTERS.name, paletteBytes: O.chars.paletteBytes, origin: { ...O.chars.stats }, baseline: { ...L.chars.stats }, msOrigin: rec.charO, msBaseline: rec.charL, tour: rec.charStats, sweep: fx.crowdSweep ?? null },
+      particles: { mode: O.parts.mode, reason: O.parts.reason, levels: K.PARTICLE_LEVELS.map((l) => l.name), origin: { ...O.parts.field.stats }, baseline: { ...L.parts.field.stats }, msEvents: rec.partEvents, msOrigin: rec.partO, msBaseline: rec.partL, tour: rec.partStats, sweep: fx.particleSweep ?? null },
       water: { mode: O.water.mode, reason: O.water.reason, bodies: WATER.bodies, cascades: WATER.cascades.map((c) => ({ body: c.body, drop: +c.drop.toFixed(1) })), notes: WATER.notes, stats: O.water.stats, compiled: O.water.compiled(), wetFrames: fx.wetFrames ?? 0, wetPhases: fx.wetPhases ?? {}, buildMs: fx.waterBuildMs, sweep: fx.waterSweep ?? null }, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
       sweep: fx.sweep ?? null, warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, gpu: fx.gpu, unadoptedMax: fx.unadoptedMax ?? 0,
       changes: VQ.log.slice(), now: VQ.inspect(), sky: { startHour: SKY.startHour, secondsPerHour: SKY.secondsPerHour, endHour: +skyNow.hour.toFixed(2) },
@@ -1478,7 +1579,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, CAST, crowdSweep, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, CAST, crowdSweep, particleSweep, FXP, FIRES, campFire, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
@@ -1585,6 +1686,77 @@ async function weatherSweep(raf, rect) {
   O.world.scene.remove(figure); figure.geometry.dispose(); figure.material.dispose();
   clock = 0;
   return { clearContrast: +clear.toFixed(1), figurePixels: [fw, fh], rows };
+}
+// A busy fight: the same bursts, fires and spray for every level and for the usual way, each with its own
+// particles and only one shown a frame, in a new random order each round. Pixels: the share of the view
+// they change, and how much of a person standing in the thick of it can still be told from the
+// ground behind (the contrast with every particle, over the contrast with none).
+async function particleSweep(raf, rect) {
+  const gl = B.renderer.getContext(), pr = B.renderer.getPixelRatio();
+  WX.fixed = 'clear'; SKY.fixed = 13; updateSky(true);
+  O.parts.group.visible = false;
+  const gx = START.x, gz = START.z, gy = F.height(gx, gz);
+  camera.position.set(gx, gy + 1.8, gz); camera.lookAt(gx, gy + 0.9, gz - 12); camera.updateMatrixWorld();
+  const cases = [...K.PARTICLE_LEVELS.map((level, i) => ({ level: i, name: level.name, view: new K.ParticleView(B, O.world, level) })),
+    { level: 'typical', name: 'typical: every particle placed by the processor', view: new K.ParticleView(B, O.world, K.PARTICLE_LEVELS[0], { plain: true }) }];
+  const foe = { id: 'sweepfoe', rig: 0, x: gx, y: F.height(gx, gz - 8), z: gz - 8, yaw: Math.PI, scale: 1, color: lin('#a03028'), gear: 4, guard: true, protect: true };
+  const cview = { x: gx, y: gy + 1.8, z: gz, fx: 0, fz: -1 };
+  for (let k = 0; k < 20; k++) O.chars.update([foe], cview, 1 / 60, {});
+  const hpx = rect[3] * pr, o = { ground: F.height, wind: [1.5, 0.5] };
+  let s = 99; const r = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+  let t = 0;
+  const step = (dt) => {
+    t += dt;
+    const ev = [];
+    if (r() < dt * 16) ev.push(['dirt', r, r], ['dust', r, r]);
+    if (r() < dt * 14) ev.push(['spark', r, r]);
+    if (r() < dt * 10) ev.push(['splash', r, r]);
+    const at = ev.map(([n]) => [n, gx + (r() - 0.5) * 14, gz - 4 - r() * 14]);
+    for (const c of cases) {
+      const f = c.view.field; f.advance(t, camera.position.x, camera.position.y, camera.position.z);
+      for (const [n, x, z] of at) f.burst(n, x, F.height(x, z) + (n === 'spark' ? 1.3 : 0.1), z, o);
+      for (let i = 0; i < 4; i++) { const x = gx - 7.5 + i * 5, z = gz - 13, y = F.height(x, z); f.stream('a' + i, 'flame', x, y + 0.2, z, 90, dt, o); f.stream('b' + i, 'smoke', x, y + 0.9, z, 40, dt, o); f.stream('c' + i, 'ember', x, y + 0.4, z, 60, dt, o); f.stream('d' + i, 'mist', x, y + 0.3, z - 4, 40, dt, o); }
+    }
+  };
+  for (const c of cases) c.view.protect([foe.x, foe.y + 1, foe.z]);
+  const show = (c) => { for (const q of cases) q.view.group.visible = q === c; };
+  const draw = () => { O.water.update(camera, rect, t); POST.render(O.world, camera, rect); };
+  for (let k = 0; k < 300; k++) step(1 / 60);
+  const [X, Y, RW, RH] = rect.map((v) => Math.round(v * pr));
+  const grab = () => { const px = new Uint8Array(RW * RH * 4); gl.readPixels(X, Y, RW, RH, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+  VQ.pin('post', 4, 0); show(null); await raf(); draw();
+  O.chars.group.visible = false; draw(); const ground = grab(); O.chars.group.visible = true; draw(); const person = grab();
+  const body = []; for (let k = 0; k < person.length; k += 4) if (Math.abs(person[k] - ground[k]) + Math.abs(person[k + 1] - ground[k + 1]) + Math.abs(person[k + 2] - ground[k + 2]) > 60) body.push(k);
+  const contrast = (a, b) => { let v = 0; for (const k of body) v += Math.abs(a[k] - b[k]) + Math.abs(a[k + 1] - b[k + 1]) + Math.abs(a[k + 2] - b[k + 2]); return v / Math.max(1, body.length); };
+  const clean = contrast(person, ground), rows = [];
+  for (const c of cases) {
+    show(c); c.view.update(camera, skyNow, hpx); const t0 = performance.now(); draw(); syncFrame(); const first = performance.now() - t0;
+    const on = grab(); O.chars.group.visible = false; draw(); const without = grab(); O.chars.group.visible = true;
+    let n = 0; for (let k = 0; k < on.length; k += 4) if (Math.abs(on[k] - person[k]) + Math.abs(on[k + 1] - person[k + 1]) + Math.abs(on[k + 2] - person[k + 2]) > 24) n++;
+    const coverage = await probe.measure(O.world, camera);
+    rows.push({ level: c.level, name: c.name, mode: c.view.mode, firstFrameMs: +first.toFixed(1), pixels: +(n / (on.length / 4)).toFixed(4), targetContrast: +(contrast(on, without) / clean).toFixed(3), coverage: +coverage.toFixed(4), cpu: [], bytes: [], alive: [] });
+  }
+  VQ.unpin('post', 0); VQ.pin('post', 0, 0);
+  GPU.poll(); GPU.results.length = 0;
+  const times = {}, collect = () => { GPU.poll(); for (const q of GPU.results) (times[q.tag] ??= []).push(q.ms); GPU.results.length = 0; };
+  for (let round = 0; round < 60; round++) {
+    const order = [...cases.keys(), -1];
+    for (let k = order.length - 1; k > 0; k--) { const q = Math.floor(r() * (k + 1)); [order[k], order[q]] = [order[q], order[k]]; }
+    for (const i of order) {
+      await raf(); step(1 / 60);
+      // Everyone's frame work is done and timed every frame, shown or not.
+      cases.forEach((c, j) => { const c0 = performance.now(); c.view.update(camera, skyNow, hpx); rows[j].cpu.push(performance.now() - c0); rows[j].bytes.push(c.view.stats.uploadedBytes); rows[j].alive.push(c.view.stats.drawn); });
+      show(cases[i] ?? null);
+      GPU.begin(i < 0 ? 'none' : 'c' + i); draw(); GPU.end(); collect();
+    }
+  }
+  for (let k = 0; k < 12; k++) { await raf(); collect(); }
+  const sum = (a) => { const v = [...a].sort((x, y) => x - y); return v.length ? { n: v.length, p50: +v[v.length >> 1].toFixed(3), p95: +v[Math.floor(0.95 * (v.length - 1))].toFixed(3) } : null; };
+  const mean = (a) => +(a.reduce((x, y) => x + y, 0) / Math.max(1, a.length)).toFixed(3);
+  rows.forEach((q, i) => { q.gpuMs = sum(times['c' + i] ?? []); q.cpuMs = { mean: mean(q.cpu), ...sum(q.cpu) }; delete q.cpu; q.bytesPerFrame = Math.round(mean(q.bytes)); delete q.bytes; q.alive = Math.round(mean(q.alive)); q.stats = { ...cases[i].view.field.stats }; });
+  for (const c of cases) c.view.dispose();
+  O.parts.group.visible = true; O.chars.update([], cview, 0);
+  return { noneGpuMs: sum(times.none ?? []), targetPixels: body.length, rows };
 }
 // A crowded place: 250 people (the capital-city target, section 14) and 50 animals walking about in
 // view. Each level, and the baseline's way, drawn in turn, one a frame, so each sees the same GPU
@@ -1827,6 +1999,7 @@ async function fxSweep() {
   fx.aoCheck = await aoCheck();
   fx.weatherSweep = await weatherSweep(raf, rect);
   fx.crowdSweep = await crowdSweep(raf, rect);
+  fx.particleSweep = await particleSweep(raf, rect);
   VQ.reset(0);
   SKY.fixed = null; WX.fixed = null;
   // Back to automatic: the rig is rebuilt with new shadow maps. Draw that once here and record

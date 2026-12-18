@@ -67,6 +67,8 @@ const entries = [
   "packages/animation/src/rigs.ts",
   "packages/animation/src/characters.ts",
   "packages/renderer/src/characters.ts",
+  "packages/animation/src/particles.ts",
+  "packages/renderer/src/particles.ts",
   "packages/networking/src/sim.ts",
   "packages/networking/src/protocol.ts",
   "packages/networking/src/client.ts",

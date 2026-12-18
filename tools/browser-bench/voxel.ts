@@ -105,6 +105,7 @@ function summarizeFx(fx: any) {
     plants: summarizePlants(fx.plants),
     weather: fx.weather ?? null,
     characters: fx.characters ? { ...fx.characters, msOrigin: describe(fx.characters.msOrigin), msBaseline: describe(fx.characters.msBaseline), tour: undefined, byPhase: charactersByPhase(fx.characters.tour) } : null,
+    particles: fx.particles ? { ...fx.particles, msEvents: describe(fx.particles.msEvents), msOrigin: describe(fx.particles.msOrigin), msBaseline: describe(fx.particles.msBaseline), tour: undefined, byPhase: particlesByPhase(fx.particles.tour) } : null,
     warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, unadoptedMax: fx.unadoptedMax, changes: fx.changes, now: fx.now, sky: fx.sky,
   };
 }
@@ -305,6 +306,16 @@ export function compareVisits(first: ReturnType<typeof summarizeVisit>, second: 
   return { zones: rows, passed: rows.filter((r) => r.pass).length, of: rows.length, startLevel: { visit1: first.slice41.start, visit2: second.slice41.start } };
 }
 
+/** Particles drawn and bytes uploaded (Origin, baseline), averaged over each phase of the tour. */
+function particlesByPhase(rows: [string, number, number, number, number][]) {
+  const by: Record<string, number[][]> = {};
+  for (const [phase, ...v] of rows ?? []) (by[phase] ??= []).push(v);
+  return Object.fromEntries(Object.entries(by).map(([p, v]) => {
+    const mean = (i: number) => Math.round(v.reduce((n, r) => n + r[i]!, 0) / v.length);
+    return [p, { origin: mean(0), baseline: mean(1), originBytes: mean(2), baselineBytes: mean(3) }];
+  }));
+}
+
 /** Characters drawn, detailed and posed (Origin, baseline), averaged over each phase of the tour. */
 function charactersByPhase(rows: [string, number, number, number, number][]) {
   const by: Record<string, number[][]> = {};
@@ -417,6 +428,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         const c = f.characters;
         console.log(`  characters ${c.mode}${c.reason ? ` (${c.reason})` : ""}: animate mean/P95/max origin ${c.msOrigin.mean}/${c.msOrigin.p95}/${c.msOrigin.max} ms, baseline ${c.msBaseline.mean}/${c.msBaseline.p95}/${c.msBaseline.max} ms; by phase ${JSON.stringify(c.byPhase)}`);
         for (const r of c.sweep?.rows ?? []) console.log(`  crowd sweep ${r.level}: gpu ${r.gpuMs?.p50 ?? "-"} (none ${c.sweep.noneGpuMs?.p50 ?? "-"}) ms, animate ${r.cpuMs?.p50}/${r.cpuMs?.p95} ms, posed ${r.posed} of ${r.drawn}, ${r.draws} draws, ${r.triangles} triangles, pixels ${r.pixels}, first ${r.firstFrameMs} ms, cov ${r.coverage}`);
+      }
+      if (f.particles) {
+        const c = f.particles;
+        console.log(`  particles ${c.mode}${c.reason ? ` (${c.reason})` : ""}: events mean/P95/max ${c.msEvents.mean}/${c.msEvents.p95}/${c.msEvents.max} ms (both halves), frame origin ${c.msOrigin.mean}/${c.msOrigin.p95}/${c.msOrigin.max} ms, baseline ${c.msBaseline.mean}/${c.msBaseline.p95}/${c.msBaseline.max} ms; origin ${JSON.stringify(c.origin)}; by phase ${JSON.stringify(c.byPhase)}`);
+        for (const r of c.sweep?.rows ?? []) console.log(`  particle sweep ${r.level}: gpu ${r.gpuMs?.p50 ?? "-"} (none ${c.sweep.noneGpuMs?.p50 ?? "-"}) ms, frame ${r.cpuMs?.mean}/${r.cpuMs?.p95} ms, alive ${r.alive}, ${r.bytesPerFrame} bytes a frame, pixels ${r.pixels}, target contrast ${r.targetContrast}, first ${r.firstFrameMs} ms, cov ${r.coverage}, ${JSON.stringify(r.stats)}`);
       }
       if (f.weather) {
         const w = f.weather;

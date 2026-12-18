@@ -134,6 +134,25 @@ export const CHARACTER_LEVELS: CharacterLevel[] = [
   { name: "detailed to 10 m", near: 10, maxNear: 10, mid: 20, far: 50 },
 ];
 
+export interface ParticleViewLevel extends EffectLevel {
+  /** Most particles alive, the share of each effect drawn, the share of its distance, and the most bursts at once. */
+  cap: number;
+  share: number;
+  range: number;
+  bursts: number;
+}
+
+/**
+ * Particles, richest first: fewer of each, sooner left out in the distance. The last level still
+ * shows every effect near the player, and an important one (a hit) always reads.
+ */
+export const PARTICLE_LEVELS: ParticleViewLevel[] = [
+  { name: "up to 4,096 particles", cap: 4096, share: 1, range: 1, bursts: 64 },
+  { name: "up to 2,048 particles", cap: 2048, share: 0.6, range: 0.8, bursts: 48 },
+  { name: "up to 1,024 particles", cap: 1024, share: 0.35, range: 0.6, bursts: 32 },
+  { name: "up to 384 particles", cap: 384, share: 0.18, range: 0.4, bursts: 16 },
+];
+
 export interface WeatherLevel extends EffectLevel {
   /** Rain streaks in the air around the camera at full rain. */
   drops: number;

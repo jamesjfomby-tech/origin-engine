@@ -125,6 +125,16 @@ void main() {
   outColor = vec4(0.25 * (texture(tColor, vUv + texel * vec2(-1.0, -1.0)).rgb + texture(tColor, vUv + texel * vec2(1.0, -1.0)).rgb
                         + texture(tColor, vUv + texel * vec2(-1.0, 1.0)).rgb + texture(tColor, vUv + texel * vec2(1.0, 1.0)).rgb), 1.0);
 }`,
+  // The distant blur's copy. Each tap counts less the brighter it is, so one hot pixel (an ember, a
+  // spark) does not smear into a block four pixels wide.
+  blur: HEAD + /* glsl */ `
+uniform sampler2D tColor;
+uniform vec2 texel;
+vec4 tap(vec2 o) { vec3 c = min(texture(tColor, vUv + texel * o).rgb, vec3(4.0)); float w = 1.0 / (1.0 + 4.0 * max(0.0, max(c.r, max(c.g, c.b)) - 0.6)); return vec4(c * w, w); }
+void main() {
+  vec4 s = tap(vec2(-1.0, -1.0)) + tap(vec2(1.0, -1.0)) + tap(vec2(-1.0, 1.0)) + tap(vec2(1.0, 1.0));
+  outColor = vec4(s.rgb / s.a, 1.0);
+}`,
   composite: HEAD + /* glsl */ `
 uniform sampler2D tColor;
 uniform sampler2D tDepth;
@@ -165,7 +175,9 @@ void main() {
   if (!sky) {
     vec3 b = 0.25 * (texture(tBlur, vUv + blurTexel * vec2(-1.0, -1.0)).rgb + texture(tBlur, vUv + blurTexel * vec2(1.0, -1.0)).rgb
                    + texture(tBlur, vUv + blurTexel * vec2(-1.0, 1.0)).rgb + texture(tBlur, vUv + blurTexel * vec2(1.0, 1.0)).rgb);
-    col = mix(col, b, 0.8 * smoothstep(focus, focus * 3.0, dist));
+    // The depth is the ground's, but something that glows this much is a light in front of it: keep it sharp.
+    float light = smoothstep(1.2, 2.5, max(col.r, max(col.g, col.b)));
+    col = mix(col, b, 0.8 * (1.0 - light) * smoothstep(focus, focus * 3.0, dist));
   }
 #endif
 #ifdef AO
@@ -443,7 +455,7 @@ export class PostStack {
         }
       }
       if (level.dof) {
-        this.pass("blur", this.material("down"), { tColor: color, texel: new T.Vector2(1.5 / w, 1.5 / h) }, this.blurTarget);
+        this.pass("blur", this.material("blur"), { tColor: color, texel: new T.Vector2(1.5 / w, 1.5 / h) }, this.blurTarget);
       }
       // The finish, into this half of the screen.
       r.setRenderTarget(null);
