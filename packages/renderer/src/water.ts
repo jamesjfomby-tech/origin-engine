@@ -34,7 +34,14 @@ export interface WaterSource {
   mesh(): WaterMesh;
 }
 
+/** Flood pools at their full level, and how deep each vertex's pool is then (water/src/flood.ts). */
+export interface FloodSurface extends WaterMesh {
+  pool: Float32Array;
+}
+
 export interface WaterViewOptions {
+  /** Pools that fill when it pours; flood() sets how full. They reflect the sky only, at every level. */
+  floods?: FloodSurface;
   /** Objects hidden while the "far" reflection is drawn (the near detail). */
   nearDetail?: () => any[];
   shallow?: string;
@@ -102,7 +109,12 @@ void main() {
 #endif
   refl += sunColor * pow(max(dot(R, sunDir), 0.0), 200.0) * 4.0;
   float d = max(vDepth, 0.0);
+#ifdef FLOOD
+  // Flood water is thick with mud, and shallow.
+  float absorb = 1.0 - exp(-d * 2.5);
+#else
   float absorb = 1.0 - exp(-d * 0.25);
+#endif
   vec3 body = mix(shallow, deep, absorb);
   float alpha;
 #ifdef REFRACT
@@ -113,7 +125,11 @@ void main() {
   alpha = mix(0.35, 0.92, absorb);
 #endif
   vec3 col = mix(body, refl, fres);
+#ifdef FLOOD
+  alpha = mix(max(alpha, 0.6), 1.0, fres) * smoothstep(0.0, 0.12, vDepth);
+#else
   alpha = mix(alpha, 1.0, fres) * smoothstep(0.0, 0.6, vDepth);
+#endif
   gl_FragColor = vec4(col, alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
@@ -177,6 +193,12 @@ export class WaterView {
   readonly group: any;
   readonly surface: any;
   readonly cascades: any;
+  /** The flood pools, hidden while there is no flood. Null without any. */
+  readonly floods: any = null;
+  private floodPlain: any = null;
+  private floodFull: FloodSurface | null = null;
+  private floodStep = -1;
+  private warming = false;
   /**
    * Extra renders drawn and skipped (no water in view, or the camera under it), and near-detail
    * objects left out of them: everything under the water in the reflection, everything away
@@ -250,6 +272,21 @@ export class WaterView {
     this.cascades.name = "cascades";
     this.cascades.renderOrder = 2;
     this.group.add(this.cascades);
+    if (options.floods && options.floods.indices.length) {
+      const f = (this.floodFull = options.floods);
+      const fg = new T.BufferGeometry();
+      // Bounds at full level: filling only lowers the surface inside them.
+      fg.setAttribute("position", new T.BufferAttribute(f.positions.slice(), 3));
+      fg.setAttribute("depth", new T.BufferAttribute(f.depth.slice(), 1));
+      fg.setIndex(new T.BufferAttribute(f.indices, 1));
+      fg.computeBoundingSphere();
+      this.floodPlain = new T.MeshBasicMaterial({ color: "#6b5c42", transparent: true, opacity: 0.85, depthWrite: false });
+      this.floods = new T.Mesh(fg, this.floodPlain);
+      this.floods.name = "floods";
+      this.floods.renderOrder = 1;
+      this.floods.visible = false;
+      this.group.add(this.floods);
+    }
     world.scene.add(this.group);
     this.mirror = new T.PerspectiveCamera();
     this.frustum = new T.Frustum();
@@ -272,20 +309,53 @@ export class WaterView {
     this.level = level;
     if (this.mode !== "shaded") return;
     this.surface.material = this.material(level);
+    if (this.floods) this.floods.material = this.material({ ...level, reflect: "sky", refract: false }, true);
     this.checking = 3;
     if (level.reflect === "sky" && !level.refract) this.releaseTargets();
   }
 
-  private material(level: WaterLevel): any {
+  /** While on, the empty flood pools are drawn (under the ground), so they compile on the loading screen. */
+  warm(on: boolean): void {
+    this.warming = on;
+    if (this.floods) this.floods.visible = on || this.floodStep > 0;
+  }
+
+  /**
+   * How full the flood pools are, 0 to 1. The surface moves in steps of 1/200 (at most 6 mm for a
+   * 1.2 m pool), so a steady flood costs nothing. Returns true when it moved.
+   */
+  flood(fill: number): boolean {
+    const f = this.floodFull;
+    if (!f) return false;
+    const step = Math.round(Math.min(1, Math.max(0, fill)) * 200);
+    if (step === this.floodStep) return false;
+    this.floodStep = step;
+    this.floods.visible = this.warming || step > 0;
+    const { position, depth } = this.floods.geometry.attributes;
+    const empty = 1 - step / 200;
+    for (let i = 0; i < f.depth.length; i++) {
+      const drop = f.pool[i]! * empty;
+      position.array[i * 3 + 1] = f.positions[i * 3 + 1]! - drop;
+      depth.array[i] = f.depth[i]! - drop;
+    }
+    position.needsUpdate = depth.needsUpdate = true;
+    return true;
+  }
+
+  private material(level: WaterLevel, flood = false): any {
     const T = this.T;
     const defines: Record<string, number> = { WAVES: level.waves };
     if (level.reflect !== "sky") defines.REFLECT_TEX = 1;
     if (level.refract) defines.REFRACT = 1;
+    if (flood) defines.FLOOD = 1;
     const key = JSON.stringify(defines);
     let m = this.shaded.get(key);
     if (!m) {
       m = new T.ShaderMaterial({
-        uniforms: { ...T.UniformsUtils.clone(T.UniformsLib.fog), ...this.u },
+        uniforms: {
+          ...T.UniformsUtils.clone(T.UniformsLib.fog), ...this.u,
+          ...(flood ? { shallow: { value: new T.Color("#8a7650") }, deep: { value: new T.Color("#4d4029") } } : {}),
+        },
         defines, vertexShader: SURFACE_VERT, fragmentShader: SURFACE_FRAG,
         fog: true, transparent: true, depthWrite: false,
       });
@@ -461,13 +531,15 @@ export class WaterView {
   private check(): void {
     const props = this.b.renderer.properties;
     if (!props) return;
-    for (const m of [this.surface.material, this.cascadeMaterial]) {
+    for (const m of [this.surface.material, this.cascadeMaterial, this.floods?.material]) {
+      if (!m) continue;
       const d = props.get(m)?.currentProgram?.diagnostics;
       if (d && d.runnable === false) {
         const log = (d.fragmentShader?.log || d.programLog || "").toString().trim().split("\n")[0];
         this.mode = "plain";
         this.reason = `A water shader did not compile${log ? `: ${log}` : ""}; lakes are drawn with a plain transparent surface.`;
         this.surface.material = this.plain;
+        if (this.floods) this.floods.material = this.floodPlain;
         this.cascades.material = this.cascadeMaterial = new this.T.MeshBasicMaterial({ color: "#bfe2e8", transparent: true, opacity: 0.7, depthWrite: false, side: this.T.DoubleSide });
         this.releaseTargets();
         return;
@@ -496,6 +568,8 @@ export class WaterView {
     this.world.scene.remove(this.group);
     this.surface.geometry.dispose();
     this.cascades.geometry.dispose();
+    this.floods?.geometry.dispose();
+    this.floodPlain?.dispose();
     for (const m of this.shaded.values()) m.dispose();
     this.plain.dispose();
     this.cascadeMaterial.dispose();

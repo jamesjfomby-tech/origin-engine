@@ -4,7 +4,7 @@
  * from what visit 1 learned (signed zone memory in localStorage, key in IndexedDB).
  * Writes benchmarks/browser/<label>.json.
  *
- *   npm run bench:voxel -- [--label voxel-workers] [--exec workers|main] [--warm] [--backend webgl2] [--visits 2]
+ *   npm run bench:voxel -- [--label voxel-workers] [--exec workers|main] [--warm] [--backend webgl2] [--visits 2] [--weather cold]
  */
 import { mkdir, writeFile, rm } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -27,6 +27,8 @@ export interface VoxelBenchOptions {
   warm: boolean;
   /** The link the Together phase starts on (slice 20). */
   net: "good" | "bad";
+  /** Which lap of the two-lap weather cycle the visits play: thunderstorm and fog, or hail and snow. */
+  weather: "warm" | "cold";
   visits: number;
   viewport: [number, number];
   timeoutMs: number;
@@ -43,6 +45,7 @@ export function parseVoxelArgs(argv: string[]): VoxelBenchOptions {
     exec,
     warm,
     net: get("net", "good") === "bad" ? "bad" : "good",
+    weather: get("weather", "warm") === "cold" ? "cold" : "warm",
     backend: get("backend", "webgl2"),
     visits: Math.max(1, Number(get("visits", "2"))),
     label: get("label", `voxel-${exec}${warm ? "-warm" : ""}`),
@@ -331,6 +334,7 @@ export async function runVoxel(o: VoxelBenchOptions) {
       const q = new URLSearchParams({ bench: "1", memory: "1", exec: o.exec, backend: o.backend });
       if (o.warm) q.set("warm", "1");
       if (o.net === "bad") q.set("net", "bad");
+      if (o.weather === "cold") q.set("weather", "cold");
       await page.goto(`${url}/dist/voxel.html?${q}`);
       try {
         await page.waitForFunction(() => (window as any).__originBench, null, { timeout: o.timeoutMs, polling: 1000 });
@@ -401,7 +405,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (f.weather) {
         const w = f.weather;
         console.log(`  weather ${w.mode}${w.reason ? ` (${w.reason})` : ""}: frames ${JSON.stringify(w.frames)}; least readability ${w.minReadability}; origin ${JSON.stringify(w.stats)}`);
-        for (const r of w.sweep?.rows ?? []) console.log(`  weather sweep ${r.kind}/${r.level}: gpu ${r.gpuMs?.p50 ?? "-"} p95 ${r.gpuMs?.p95 ?? "-"} ms, first ${r.firstFrameMs} ms, drops ${r.drops}+${r.splashes}, rain pixels ${r.rainPixels}, readable ${r.readable} (promised ${r.promised}), cov ${r.coverage}`);
+        if (w.floods) console.log(`  floods ${JSON.stringify(w.floods)}; underfoot ${JSON.stringify(w.underfoot)}`);
+        for (const r of w.sweep?.rows ?? []) console.log(`  weather sweep ${r.kind}/${r.level}: gpu ${r.gpuMs?.p50 ?? "-"} p95 ${r.gpuMs?.p95 ?? "-"} ms, first ${r.firstFrameMs} ms, drops ${r.drops}+${r.splashes} flakes ${r.flakes} stones ${r.stones}, weather pixels ${r.rainPixels}, readable ${r.readable} (promised ${r.promised}), cov ${r.coverage}`);
       }
       if (f.plants) {
         const p = f.plants;

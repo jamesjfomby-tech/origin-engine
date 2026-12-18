@@ -1,20 +1,23 @@
 /**
- * Weather on three.js (slice 47): rain in the air, splashes where it lands, and wet surfaces.
+ * Weather on three.js (slice 47): rain, snow and hail in the air, splashes and bouncing
+ * hailstones where they land, and wet or snow-covered surfaces.
  * Light, fog and the sky follow the weather through overcast() (packages/lighting) and are not
  * drawn here. three is reached through the backend, never imported.
  *
- *  - Rain is one instanced draw. Streaks live in a box that repeats through the world and are
+ *  - Rain, snow and hail are one instanced draw each. Streaks, flakes and stones live in a box that repeats through the world and are
  *    placed by the vertex shader from the clock, so the camera moves through the rain instead of
  *    carrying it along, and nothing is simulated or uploaded per frame.
  *  - A shelter map (the top of the ground or water on a 1 m grid around the camera) stops rain
  *    where it lands: caves and overhangs stay dry and splashes sit on the surface. It is filled
  *    nearest first in a small budget, and refilled where an edit changed the ground.
+ *  - Lying snow covers what faces up, patch by patch as it builds and melts, on the same clock
+ *    as everything else: no trail or state is kept per place.
  *  - Wet surfaces are a hook in the ground's own material, driven by uniforms: the weather and
  *    the level change numbers, never programs, so neither can stall a frame.
  *  - Everything here is optional detail over the same ground. Rain is marked userData.overlay,
  *    which mirrors and pixel probes leave out.
  *  - WebGPU, or a rain shader that does not compile, gets plain line rain with the reason
- *    recorded; surfaces there get no wet look.
+ *    recorded, and points for snow and hail; surfaces there get no wet or snowy look.
  */
 import type { SkyState } from "../../lighting/src/index.ts";
 import type { WeatherLook, WeatherState } from "../../lighting/src/weather.ts";
@@ -81,6 +84,16 @@ export class ShelterMap {
     }
     this.filled += done;
     return done;
+  }
+
+  private next = 0;
+  /** Measure `count` filled cells again, in turn: for a surface that moves slowly (a rising flood). */
+  refresh(count: number): void {
+    for (let i = 0; i < count; i++) {
+      const t = (this.next = (this.next + 1) % this.data.length);
+      const ix = this.cells[t * 2]!, iz = this.cells[t * 2 + 1]!;
+      if (ix !== 0x7fffffff && this.data[t] !== UNKNOWN) this.data[t] = this.surface(ix, iz);
+    }
   }
 
   /** The ground changed within r of (x, z). */
@@ -195,12 +208,87 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+// Snowflakes and hailstones: small round billboards, one shader with its numbers set per kind.
+// `stretch` draws each one longer along its path, as a fast one looks to the eye.
+const FALL_VERT = (fall: string, sway: string, size: string, stretch: string) => /* glsl */ `
+attribute vec4 seed;
+uniform float time;
+uniform vec2 wind;
+uniform float pixel;
+varying vec2 vUv2;
+varying float vFade;
+${SHELTER_GLSL}
+void main() {
+  vec3 box = vec3(${(RAIN_RADIUS * 2).toFixed(1)}, ${RAIN_HEIGHT.toFixed(1)}, ${(RAIN_RADIUS * 2).toFixed(1)});
+  vec3 vel = vec3(wind.x, -(${fall}), wind.y);
+  vec3 low = cameraPosition - box * 0.5;
+  vec3 drift = vec3(sin(time * (0.7 + seed.w) + seed.x * 40.0), 0.0, cos(time * (0.6 + seed.w) + seed.z * 40.0)) * ${sway};
+  vec3 p = low + mod(seed.xyz * box + vel * time + drift - low, box);
+  vec3 toCam = cameraPosition - p;
+  float d = length(toCam);
+  float real = ${size};
+  float r = max(real, d * pixel * 0.8);
+  vec2 path = (viewMatrix * vec4(vel, 0.0)).xy;
+  path = length(path) > 1e-3 ? normalize(path) : vec2(0.0, 1.0);
+  vFade = smoothstep(0.4, 1.4, d) * (1.0 - smoothstep(${(RAIN_RADIUS * 0.7).toFixed(1)}, ${RAIN_RADIUS.toFixed(1)}, length(toCam.xz))) * min(1.0, real / r + 0.2);
+  vUv2 = position.xy * 2.0;
+  vec4 c = viewMatrix * vec4(p, 1.0);
+  c.xy += (vec2(path.y, -path.x) * position.x + path * position.y * (${stretch})) * 2.0 * r;
+  gl_Position = projectionMatrix * c;
+  if (p.y < shelterAt(p.xz)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const SNOW_VERT = FALL_VERT("1.1 + 0.7 * seed.w", "0.6", "0.018 + 0.02 * seed.w", "1.0 + 0.5 * max(0.0, length(wind) - 2.0)");
+const HAIL_VERT = FALL_VERT("15.0 + 4.0 * seed.w", "0.0", "0.016 + 0.016 * seed.w", "5.0");
+
+const DOT_FRAG = /* glsl */ `
+uniform vec3 white;
+uniform float solid;
+varying vec2 vUv2;
+varying float vFade;
+void main() {
+  float a = solid * vFade * (1.0 - smoothstep(0.55, 1.0, length(vUv2)));
+  if (a < 0.01) discard;
+  gl_FragColor = vec4(white * (0.85 + 0.15 * vUv2.y), a);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+// Hailstones bounce off the surface in one fading hop.
+const BOUNCE_VERT = /* glsl */ `
+attribute vec4 seed;
+uniform float time;
+uniform float pixel;
+varying vec2 vUv2;
+varying float vFade;
+${SHELTER_GLSL}
+float h1(float n) { return fract(sin(n) * 43758.5453); }
+void main() {
+  float s = time / 0.42 + seed.z;
+  float n = mod(floor(s), 4096.0), t = fract(s);
+  float size2 = ${(SPLASH_RADIUS * 2).toFixed(1)};
+  vec2 low = cameraPosition.xz - size2 * 0.5;
+  vec2 at = vec2(h1(seed.x * 91.7 + n * 1.37), h1(seed.y * 57.3 + n * 2.11)) * size2;
+  vec2 p = low + mod(at - low, size2);
+  float a = h1(seed.w * 17.0 + n) * 6.2831853;
+  vec2 q2 = p + vec2(cos(a), sin(a)) * 0.35 * t;
+  float y = shelterAt(p);
+  vec3 c = vec3(q2.x, y + 0.02 + (0.35 + 0.5 * seed.w) * 4.0 * t * (1.0 - t) * 0.5, q2.y);
+  float r = max(0.022, distance(c, cameraPosition) * pixel * 0.8);
+  vec3 right = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 up = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+  vFade = 1.0 - t * t;
+  vUv2 = position.xy * 2.0;
+  gl_Position = projectionMatrix * viewMatrix * vec4(c + (right * position.x + up * position.y) * 2.0 * r, 1.0);
+  if (y < -9000.0 || distance(p, cameraPosition.xz) > ${SPLASH_RADIUS.toFixed(1)}) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+
 /** "ground" also reflects and puddles; "foliage" only darkens. */
 export type WetKind = "ground" | "foliage";
 
 const WET_PARS = /* glsl */ `
 uniform float uWet;
 uniform float uSheen;
+uniform float uCover;
 uniform vec3 uWetSky;
 uniform vec3 uWetHorizon;
 varying vec3 vWetP;
@@ -210,6 +298,24 @@ float wetNoise(vec2 p) {
   f = f * f * (3.0 - 2.0 * f);
   return mix(mix(wetHash(i), wetHash(i + vec2(1.0, 0.0)), f.x), mix(wetHash(i + vec2(0.0, 1.0)), wetHash(i + vec2(1.0, 1.0)), f.x), f.y);
 }`;
+
+/** Lying snow, once the surface normal is known and before it is lit. */
+const SNOW_GROUND = /* glsl */ `
+float snowHere = 0.0;
+if (uCover > 0.001) {
+  float facing = smoothstep(0.45, 0.8, inverseTransformDirection(normal, viewMatrix).y);
+  // Grain in two turned layers, so no grid shows; gone where it is finer than the pixels.
+  vec2 turned = mat2(0.8, 0.6, -0.6, 0.8) * vWetP.xz;
+  float fine = wetNoise(turned * 7.0) * 0.5 + wetNoise(mat2(0.28, 0.96, -0.96, 0.28) * turned * 17.0) * 0.5;
+  fine = mix(fine, 0.5, smoothstep(0.04, 0.12, max(length(dFdx(turned)), length(dFdy(turned)))));
+  float patchy = wetNoise(vWetP.xz * 0.35) * 0.45 + wetNoise(vWetP.xz * 1.9) * 0.25 + fine * 0.3;
+  snowHere = facing * smoothstep(patchy - 0.18, patchy + 0.12, uCover * 1.25);
+  // Soft drifts, long across the wind, and a little grain close by.
+  float drift = wetNoise(vWetP.xz * vec2(0.16, 0.5)) * 0.6 + wetNoise(vWetP.xz * vec2(0.9, 2.6)) * 0.4;
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.55, 0.63, 0.76), vec3(0.78, 0.82, 0.87), smoothstep(0.2, 0.75, drift)) * (0.95 + 0.07 * fine), snowHere);
+}`;
+const SNOW_FOLIAGE = /* glsl */ `
+if (uCover > 0.001) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.74, 0.79, 0.86), 0.9 * uCover * smoothstep(0.1, 0.7, inverseTransformDirection(normal, viewMatrix).y));`;
 
 const WET_SHEEN = /* glsl */ `
 if (uWet > 0.001 && uSheen > 0.5) {
@@ -225,7 +331,7 @@ if (uWet > 0.001 && uSheen > 0.5) {
   float graze = pow(1.0 - clamp(dot(wetN, wetV), 0.0, 1.0), 4.0);
   vec3 wetR = reflect(-wetV, wetN);
   vec3 wetS = mix(uWetHorizon, uWetSky, clamp(wetR.y * 1.6, 0.0, 1.0));
-  float f = mix(0.02 + 0.16 * graze, 0.12 + 0.6 * graze, puddle) * up * uWet;
+  float f = mix(0.02 + 0.16 * graze, 0.12 + 0.6 * graze, puddle) * up * uWet * (1.0 - snowHere);
   outgoingLight = mix(outgoingLight, wetS, f);
 }`;
 
@@ -233,6 +339,8 @@ if (uWet > 0.001 && uSheen > 0.5) {
 export interface WetUniforms {
   uWet: { value: number };
   uSheen: { value: number };
+  /** Lying snow, 0 to 1. */
+  uCover: { value: number };
   uWetSky: { value: any };
   uWetHorizon: { value: any };
 }
@@ -245,7 +353,10 @@ export function makeWet(material: any, u: WetUniforms, kind: WetKind): void {
     if (own) own.call(this, shader, renderer);
     if (kind === "foliage") {
       shader.uniforms.uWet = u.uWet;
-      shader.fragmentShader = "uniform float uWet;\n" + shader.fragmentShader.replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - 0.22 * uWet;");
+      shader.uniforms.uCover = u.uCover;
+      shader.fragmentShader = "uniform float uWet;\nuniform float uCover;\n" + shader.fragmentShader
+        .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - 0.22 * uWet;")
+        .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${SNOW_FOLIAGE}`);
       return;
     }
     Object.assign(shader.uniforms, u);
@@ -253,6 +364,7 @@ export function makeWet(material: any, u: WetUniforms, kind: WetKind): void {
     shader.fragmentShader = shader.fragmentShader
       .replace("#include <common>", `#include <common>\n${WET_PARS}`)
       .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - 0.38 * uWet;")
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${SNOW_GROUND}`)
       .replace("#include <opaque_fragment>", `${WET_SHEEN}\n#include <opaque_fragment>`);
   };
   material.customProgramCacheKey = () => `${ownKey ? ownKey.call(material) : own ? String(own) : ""}|wet-${kind}`;
@@ -260,7 +372,7 @@ export function makeWet(material: any, u: WetUniforms, kind: WetKind): void {
 }
 
 export interface WeatherViewOptions {
-  /** Top of the ground or water at a place: where rain lands. */
+  /** Top of the ground or water at a place: where rain, snow and hail land. */
   surface: (x: number, z: number) => number;
   /** Which of the world's meshes get wet, and how. */
   wet?: (object: any) => WetKind | null;
@@ -273,7 +385,7 @@ export class WeatherView {
   readonly group: any;
   readonly shelter: ShelterMap;
   readonly wet: WetUniforms;
-  readonly stats = { drops: 0, splashes: 0, shelterFilled: 0, wetMaterials: 0 };
+  readonly stats = { drops: 0, splashes: 0, flakes: 0, stones: 0, bounces: 0, shelterFilled: 0, wetMaterials: 0 };
   level: WeatherLevel | null = null;
   private b: ThreeBackend;
   private T: Three;
@@ -281,7 +393,11 @@ export class WeatherView {
   private u: Record<string, { value: any }>;
   private rain: any;
   private splash: any;
+  private snow: any;
+  private hail: any;
+  private bounce: any;
   private lines: any = null;
+  private points: any = null;
   private texture: any;
   private warming = false;
   private checking = 3;
@@ -297,9 +413,9 @@ export class WeatherView {
     this.texture = new T.DataTexture(this.shelter.data, this.shelter.size, this.shelter.size, T.RedFormat, T.FloatType);
     this.texture.minFilter = this.texture.magFilter = T.NearestFilter;
     this.texture.needsUpdate = true;
-    this.wet = { uWet: { value: 0 }, uSheen: { value: 0 }, uWetSky: { value: new T.Color() }, uWetHorizon: { value: new T.Color() } };
+    this.wet = { uWet: { value: 0 }, uSheen: { value: 0 }, uCover: { value: 0 }, uWetSky: { value: new T.Color() }, uWetHorizon: { value: new T.Color() } };
     this.u = {
-      time: { value: 0 }, wind: { value: new T.Vector2() }, pixel: { value: 0.001 }, color: { value: new T.Color("#c8d4e0") }, opacity: { value: 0 },
+      time: { value: 0 }, wind: { value: new T.Vector2() }, pixel: { value: 0.001 }, color: { value: new T.Color("#c8d4e0") }, opacity: { value: 0 }, white: { value: new T.Color() }, solid: { value: 0 },
       tShelter: { value: this.texture }, shelterSize: { value: this.shelter.size },
     };
     this.group = new T.Group();
@@ -317,7 +433,10 @@ export class WeatherView {
     };
     this.rain = make(RAIN_VERT, RAIN_FRAG, "rain", 1);
     this.splash = make(SPLASH_VERT, SPLASH_FRAG, "splashes", 2);
-    this.group.add(this.rain, this.splash);
+    this.snow = make(SNOW_VERT, DOT_FRAG, "snow", 3);
+    this.hail = make(HAIL_VERT, DOT_FRAG, "hail", 4);
+    this.bounce = make(BOUNCE_VERT, DOT_FRAG, "hail bouncing", 5);
+    this.group.add(this.rain, this.splash, this.snow, this.hail, this.bounce);
     world.scene.add(this.group);
     if (b.backend === "webgpu") this.fail("Rain and wet surfaces use GLSL shaders, which the WebGPU renderer does not run; rain is drawn as plain lines.");
     else if (options.wet) {
@@ -353,7 +472,7 @@ export class WeatherView {
   private fail(reason: string): void {
     this.mode = "plain";
     this.reason = reason;
-    this.rain.visible = this.splash.visible = false;
+    for (const m of [this.rain, this.splash, this.snow, this.hail, this.bounce]) m.visible = false;
     if (this.lines) return;
     // One box of segments drawn twice, one above the other, scrolling down: no shader needed.
     const T = this.T;
@@ -369,7 +488,11 @@ export class WeatherView {
     this.lines.frustumCulled = false;
     this.lines.visible = false;
     this.lines.userData.overlay = true;
-    this.group.add(this.lines);
+    this.points = new T.Points(g, new T.PointsMaterial({ color: "#f2f6fa", size: 0.05, transparent: true, opacity: 0.8, depthWrite: false, fog: false }));
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+    this.points.userData.overlay = true;
+    this.group.add(this.lines, this.points);
   }
 
   setLevel(level: WeatherLevel): void {
@@ -409,51 +532,73 @@ export class WeatherView {
     // Lightning lifts the sky's light for a moment, on top of the sky just applied.
     this.world.hemiLight.intensity = sky.hemi.intensity * (1 + 0.7 * w.flash);
     this.wet.uWet.value = w.wet;
+    this.wet.uCover.value = w.cover;
     this.wet.uWetSky.value.set(sky.sky.mid);
     this.wet.uWetHorizon.value.set(sky.sky.horizon);
 
-    const raining = w.rain > 0.01 && !under;
+    if (w.flood > 0.01) this.stale = this.shelter.data.length;
     const p = camera.position;
+    const amount = (v: number, full: number) => (v > 0.01 && !under ? Math.round(full * v) : 0);
+    const st = this.stats;
     if (this.mode === "plain") {
-      this.lines.visible = raining;
-      if (!raining) return;
-      this.lines.position.set(p.x, p.y - RAIN_HEIGHT - ((time * 13) % RAIN_HEIGHT) + RAIN_HEIGHT / 2, p.z);
-      this.lines.geometry.setDrawRange(0, Math.round(Math.min(1200, level.drops) * w.rain) * 4);
-      this.stats.drops = Math.round(Math.min(1200, level.drops) * w.rain);
+      const most = Math.min(1200, level.drops);
+      st.drops = amount(w.rain, most);
+      st.flakes = amount(w.snow, most);
+      st.stones = amount(w.hail, most);
+      const dots = Math.max(st.flakes, st.stones);
+      this.lines.visible = st.drops > 0;
+      this.points.visible = dots > 0;
+      const speed = (v: number) => p.y - RAIN_HEIGHT * 1.5 + (RAIN_HEIGHT - ((time * v) % RAIN_HEIGHT));
+      this.lines.position.set(p.x, speed(13), p.z);
+      this.points.position.set(p.x, speed(st.stones > 0 ? 16 : 1.5), p.z);
+      // One shared geometry, so one draw range: the larger of the two.
+      this.lines.geometry.setDrawRange(0, Math.max(st.drops, dots) * 4);
       return;
     }
+    let any = 0, falling = false;
     const floor = this.warming ? 1 : 0;
-    const drops = raining ? Math.max(floor, Math.round(level.drops * w.rain)) : floor;
-    const splashes = raining ? Math.max(floor, Math.round(level.splashes * w.rain)) : floor;
-    this.rain.geometry.instanceCount = drops;
-    this.splash.geometry.instanceCount = splashes;
-    this.rain.visible = drops > 0;
-    this.splash.visible = splashes > 0;
-    this.stats.drops = drops;
-    this.stats.splashes = splashes;
-    if (drops + splashes === 0) return;
-    if (raining) {
+    for (const [key, mesh, n] of [
+      ["drops", this.rain, amount(w.rain, level.drops)], ["splashes", this.splash, amount(w.rain, level.splashes)],
+      ["flakes", this.snow, amount(w.snow, level.flakes)], ["stones", this.hail, amount(w.hail, level.stones)], ["bounces", this.bounce, amount(w.hail, level.bounces)],
+    ] as const) {
+      const count = Math.max(floor, n);
+      mesh.geometry.instanceCount = st[key] = count;
+      mesh.visible = count > 0;
+      any += count;
+      falling ||= n > 0;
+    }
+    if (any === 0) return;
+    if (falling) {
       const filled = this.shelter.update(p.x, p.z);
-      if (filled || this.shelter.waiting) this.texture.needsUpdate = true;
-      this.stats.shelterFilled += filled;
+      // Rising or draining floods move the surface: measure the whole map again, a little a frame.
+      const stale = this.stale > 0;
+      if (stale) this.shelter.refresh(64);
+      this.stale -= 64;
+      if (filled || stale || this.shelter.waiting) this.texture.needsUpdate = true;
+      st.shelterFilled += filled;
     }
     this.u.time!.value = time;
     this.u.wind!.value.set(w.wind[0], w.wind[1]);
-    this.u.opacity!.value = raining ? look.rainOpacity : 0;
+    this.u.opacity!.value = st.drops > floor ? look.rainOpacity : 0;
+    this.u.solid!.value = st.flakes + st.stones > 2 * floor ? 0.9 : 0;
+    // Flakes and stones are white things in the sky's light.
+    this.u.white!.value.set(sky.sky.horizon).lerp(this.white ??= new this.T.Color("#ffffff"), 0.6);
     // Streaks catch the sky's light: a little brighter than the fog behind them.
     this.u.color!.value.set(sky.sky.horizon).lerp(this.white ??= new this.T.Color("#ffffff"), 0.25 + 0.5 * w.flash);
     this.u.pixel!.value = (2 * Math.tan(((camera.fov ?? 60) * Math.PI) / 360)) / Math.max(1, viewHeight);
   }
   private white: any = null;
+  /** Shelter cells still to be measured again after a flood moved. */
+  private stale = 0;
 
   private check(): void {
     const props = this.b.renderer?.properties;
     if (!props) return;
-    for (const m of [this.rain.material, this.splash.material]) {
+    for (const { material: m } of [this.rain, this.splash, this.snow, this.hail, this.bounce]) {
       const d = props.get(m)?.currentProgram?.diagnostics;
       if (d && d.runnable === false) {
         const log = (d.vertexShader?.log || d.fragmentShader?.log || d.programLog || "").toString().trim().split("\n")[0];
-        this.fail(`A rain shader did not compile${log ? `: ${log}` : ""}; rain is drawn as plain lines.`);
+        this.fail(`A weather shader did not compile${log ? `: ${log}` : ""}; rain is drawn as plain lines.`);
         return;
       }
     }

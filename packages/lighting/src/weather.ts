@@ -1,12 +1,13 @@
 /**
  * Weather on screen (slice 47): what the weather is at a moment, and what it does to the light.
  *
- *  - WeatherCycle is a pure function of time: fronts of rain, storm or fog with soft edges, in a
- *    repeating cycle. Everyone with the same clock sees the same weather, and wetness (surfaces
- *    soak while it rains and dry after) comes from the same clock, not from frames drawn.
+ *  - WeatherCycle is a pure function of time: fronts of rain, snow, hail, storm or fog with soft
+ *    edges, in a repeating cycle. Everyone with the same clock sees the same weather, and what it
+ *    leaves behind (wet ground, lying snow, flood water) comes from the same clock, not from
+ *    frames drawn.
  *  - weatherLook() turns that into light, fog and rain opacity, and holds the slice 14 promise:
- *    at combat range, light × what the fog lets through × what the rain lets through never falls
- *    under 0.5. When fog or rain would break it, the light is raised to pay for it.
+ *    at combat range, light × what the fog lets through × what is falling lets through never
+ *    falls under 0.5. When the weather would break it, the light is raised to pay for it.
  *  - overcast() puts the look on a SkyState, so every consumer of the sky (lights, fog, water,
  *    post-processing) follows the weather without knowing about it.
  *
@@ -14,7 +15,7 @@
  */
 import type { SkyState, Weather } from "./index.ts";
 
-export type WeatherKind = Weather | "fog";
+export type WeatherKind = Weather | "drizzle" | "downpour" | "hail" | "sleet" | "snow" | "blizzard" | "fog";
 
 export interface WeatherFront {
   kind: Exclude<WeatherKind, "clear">;
@@ -33,22 +34,51 @@ export interface WeatherState {
   storm: number;
   fog: number;
   cloud: number;
+  snow: number;
+  hail: number;
+  /** Rain too heavy to soak in: it fills the hollows. */
+  pour: number;
+  /** Wind beyond a storm's own (a blizzard). */
+  gust: number;
   /** How wet surfaces are: lags the rain both ways. */
   wet: number;
+  /** Snow (or a thin layer of hailstones) lying on the ground; it melts after. */
+  cover: number;
+  /** How full flash floods have filled the hollows; they drain after. */
+  flood: number;
   /** Horizontal wind that slants the rain, m/s. */
   wind: [number, number];
   /** Lightning, 0 to 1: at most one short flash in any 3 seconds. */
   flash: number;
 }
 
-const FULL: Record<WeatherFront["kind"], { rain: number; storm: number; fog: number; cloud: number }> = {
-  rain: { rain: 0.55, storm: 0, fog: 0.25, cloud: 0.75 },
-  storm: { rain: 1, storm: 1, fog: 0.5, cloud: 1 },
-  fog: { rain: 0, storm: 0, fog: 1, cloud: 0.5 },
+const FIELDS = ["rain", "storm", "snow", "hail", "pour", "gust", "fog", "cloud"] as const;
+type Amounts = Record<(typeof FIELDS)[number], number>;
+const NONE: Amounts = { rain: 0, storm: 0, snow: 0, hail: 0, pour: 0, gust: 0, fog: 0, cloud: 0 };
+const FULL: Record<WeatherFront["kind"], Amounts> = {
+  drizzle: { ...NONE, rain: 0.2, fog: 0.3, cloud: 0.6 },
+  rain: { ...NONE, rain: 0.55, fog: 0.25, cloud: 0.75 },
+  downpour: { ...NONE, rain: 1, pour: 1, fog: 0.6, cloud: 0.95 },
+  /** A thunderstorm. */
+  storm: { ...NONE, rain: 1, storm: 1, pour: 0.6, fog: 0.5, cloud: 1 },
+  hail: { ...NONE, rain: 0.25, hail: 1, fog: 0.25, cloud: 0.9 },
+  sleet: { ...NONE, rain: 0.35, snow: 0.45, fog: 0.4, cloud: 0.85 },
+  snow: { ...NONE, snow: 0.6, fog: 0.4, cloud: 0.7 },
+  blizzard: { ...NONE, snow: 1, gust: 1, fog: 0.9, cloud: 0.9 },
+  fog: { ...NONE, fog: 1, cloud: 0.5 },
 };
+/** When fronts overlap, the one later in this list names the weather if both are near full. */
+const SEVERITY: WeatherKind[] = ["fog", "drizzle", "rain", "snow", "sleet", "hail", "downpour", "storm", "blizzard"];
 /** Seconds for surfaces to soak (at full rain) and to dry. */
 const SOAK = 5;
-const DRY = 18;
+const DRY = 14;
+/** Seconds for snow to lie and to melt (at a steady rate, faster in rain), and for hollows to fill and to drain. */
+const LIE = 7;
+const MELT = 14;
+const FILL = 9;
+const DRAIN = 20;
+/** The most ground a fall of hail whitens. */
+const HAIL_COVER = 0.35;
 /** One possible lightning strike per slot, in its first part, so two are always over 3 s apart. */
 const STRIKE_SLOT = 7;
 
@@ -63,10 +93,16 @@ function hash(n: number, seed: number): number {
   return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-/** One kind of weather at full strength, soaked through: what a player's menu choice shows. */
+/** One kind of weather at full strength, with all it leaves behind: what a menu choice shows. */
 export function steadyWeather(kind: WeatherKind, t = 0, seed = 7): WeatherState {
-  const f = kind === "clear" ? { rain: 0, storm: 0, fog: 0, cloud: 0 } : FULL[kind];
-  return { kind, ...f, wet: f.rain > 0 ? 1 : 0, wind: windAt(t, f.storm), flash: flashAt(t, f.storm, seed) };
+  const f = kind === "clear" ? NONE : FULL[kind];
+  return {
+    kind, ...f,
+    wet: f.rain > 0 ? 1 : f.snow > 0 ? 0.3 : 0,
+    cover: f.snow > 0 ? (f.rain > 0 ? 0.45 : 1) : f.hail > 0 ? HAIL_COVER : 0,
+    flood: f.pour,
+    wind: windAt(t, Math.max(f.storm, f.gust)), flash: flashAt(t, f.storm, seed),
+  };
 }
 
 function windAt(t: number, storm: number): [number, number] {
@@ -89,7 +125,8 @@ export class WeatherCycle {
   /** Cycle length, s. */
   readonly length: number;
   readonly seed: number;
-  private wetness: Float32Array;
+  /** wet, cover and flood at each tenth of a second. */
+  private left: Float32Array;
 
   constructor(fronts: WeatherFront[], length: number, seed = 7) {
     if (!(length > 0)) throw new Error("a weather cycle needs a positive length");
@@ -101,40 +138,54 @@ export class WeatherCycle {
     this.fronts = fronts;
     this.length = length;
     this.seed = seed;
-    // Wetness at tenths of a second. The second pass starts from where the first ended, so the
-    // table joins up with itself across the cycle.
+    // What the weather leaves behind, at tenths of a second. Each pass starts from where the last
+    // ended, so the table joins up with itself across the cycle.
     const n = Math.ceil(length * 10);
-    this.wetness = new Float32Array(n + 1);
-    let w = 0;
+    this.left = new Float32Array((n + 1) * 3);
+    let wet = 0, cover = 0, flood = 0;
     for (let pass = 0; pass < 3; pass++) {
       for (let i = 0; i <= n; i++) {
-        this.wetness[i] = w;
+        this.left.set([wet, cover, flood], i * 3);
         if (i === n) break;
-        const rain = this.amounts((i + 0.5) / 10).rain;
-        w += rain > 0.02 ? ((1 - w) * rain * 0.1) / SOAK : (-w * 0.1) / DRY;
+        const a = this.amounts((i + 0.5) / 10).a;
+        const falling = a.snow > 0.02 || a.hail > 0.02;
+        // Melting snow wets the ground too.
+        const water = a.rain + 0.4 * a.hail + (cover > 0 && !falling ? 0.5 : 0.1 * a.snow);
+        wet += water > 0.02 ? ((1 - wet) * Math.min(1, water) * 0.1) / SOAK : (-wet * 0.1) / DRY;
+        cover += falling
+          ? ((1 - cover) * a.snow * 0.1) / LIE + (Math.max(0, HAIL_COVER - cover) * a.hail * 0.1) / LIE
+          : -Math.min(cover, ((1 + 2 * a.rain) * 0.1) / MELT);
+        flood += a.pour > 0.02 ? ((1 - flood) * a.pour * 0.1) / FILL : (-flood * 0.1) / DRAIN;
       }
     }
   }
 
-  private amounts(t: number): { rain: number; storm: number; fog: number; cloud: number } {
-    const out = { rain: 0, storm: 0, fog: 0, cloud: 0 };
+  private amounts(t: number): { a: Amounts; kind: WeatherKind } {
+    const a = { ...NONE };
+    let kind: WeatherKind = "clear", best = 0;
     for (const f of this.fronts) {
       const e = Math.min(smooth((t - f.from) / f.fade), smooth((f.to - t) / f.fade));
       if (e <= 0) continue;
-      const a = FULL[f.kind];
-      for (const k of ["rain", "storm", "fog", "cloud"] as const) out[k] = Math.max(out[k], a[k] * e);
+      for (const k of FIELDS) a[k] = Math.max(a[k], FULL[f.kind][k] * e);
+      const weight = e + 0.05 * SEVERITY.indexOf(f.kind);
+      if (e > 0.1 && weight > best) {
+        best = weight;
+        kind = f.kind;
+      }
     }
-    return out;
+    return { a, kind };
   }
 
   /** The weather `seconds` after the cycle's start (any time, before or after). */
   at(seconds: number): WeatherState {
     const t = ((seconds % this.length) + this.length) % this.length;
-    const a = this.amounts(t);
-    const i = t * 10, k = Math.floor(i);
-    const wet = this.wetness[k]! + (this.wetness[Math.min(k + 1, this.wetness.length - 1)]! - this.wetness[k]!) * (i - k);
-    const kind: WeatherKind = a.storm > 0.5 ? "storm" : a.rain > 0.1 ? "rain" : a.fog > 0.1 ? "fog" : "clear";
-    return { kind, ...a, wet, wind: windAt(t, a.storm), flash: flashAt(t, a.storm, this.seed) };
+    const { a, kind } = this.amounts(t);
+    const i = t * 10, k = Math.floor(i), last = this.left.length / 3 - 1;
+    const left = (c: number) => {
+      const x = this.left[k * 3 + c]!;
+      return x + (this.left[Math.min(k + 1, last) * 3 + c]! - x) * (i - k);
+    };
+    return { kind, ...a, wet: left(0), cover: left(1), flood: left(2), wind: windAt(t, Math.max(a.storm, a.gust)), flash: flashAt(t, a.storm, this.seed) };
   }
 }
 
@@ -148,7 +199,7 @@ export interface WeatherLook {
   fogFar: number;
   /** Opacity of a rain streak. */
   rainOpacity: number;
-  /** Light × fog transmission × rain transmission at COMBAT_RANGE. Never under 0.5. */
+  /** Light × what fog and whatever is falling let through at COMBAT_RANGE. Never under 0.5. */
   readability: number;
 }
 
@@ -161,10 +212,10 @@ export function weatherLook(w: WeatherState, clear: { fogNear: number; fogFar: n
   // Thick fog closes to 320 m, starting 15 m out; amounts in between move by ratio.
   const far = clear.fogFar * Math.pow(Math.min(1, 320 / clear.fogFar), w.fog);
   const near = Math.min(far - 1, clear.fogNear * Math.pow(Math.min(1, 15 / clear.fogNear), w.fog));
-  const through = fogTransmission(near, far, COMBAT_RANGE) * (1 - 0.12 * w.rain);
+  const through = fogTransmission(near, far, COMBAT_RANGE) * (1 - 0.12 * w.rain - 0.16 * w.snow - 0.1 * w.hail);
   const wanted = 1 - 0.3 * w.cloud - 0.25 * w.storm;
   const light = Math.max(wanted, Math.min(1, (0.5 + 1e-9) / through));
-  return { light, fogNear: near, fogFar: far, rainOpacity: 0.34 * (0.6 + 0.4 * w.rain), readability: light * through };
+  return { light, fogNear: near, fogFar: far, rainOpacity: 0.34 * (0.6 + 0.4 * w.rain) * (1 + 0.35 * w.pour), readability: light * through };
 }
 
 const channel = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0");

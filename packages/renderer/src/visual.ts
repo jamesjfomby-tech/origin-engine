@@ -119,20 +119,24 @@ export interface WeatherLevel extends EffectLevel {
   drops: number;
   /** Splashes on the ground and water at full rain. */
   splashes: number;
+  /** Snowflakes in a blizzard, hailstones in the air, and hailstones bouncing. */
+  flakes: number;
+  stones: number;
+  bounces: number;
   /** Wet ground: 0 darkens, 1 also reflects the sky, 2 adds puddles. */
   sheen: 0 | 1 | 2;
 }
 
 /**
  * How weather is drawn, richest first. There is no "off" and no level changes the weather itself:
- * light, fog, wet darkening and rain are the same world for everyone; a lower level draws fewer
- * streaks and plainer wet ground.
+ * light, fog, wet darkening, lying snow, floods and what is falling are the same world for
+ * everyone; a lower level draws fewer streaks, flakes and stones, and plainer wet ground.
  */
 export const WEATHER_LEVELS: WeatherLevel[] = [
-  { name: "dense rain, splashes, puddles", drops: 7000, splashes: 900, sheen: 2 },
-  { name: "rain, splashes, wet sheen", drops: 4500, splashes: 400, sheen: 1 },
-  { name: "rain, wet sheen", drops: 2500, splashes: 0, sheen: 1 },
-  { name: "light rain, darker ground", drops: 1200, splashes: 0, sheen: 0 },
+  { name: "dense rain, splashes, puddles", drops: 7000, splashes: 900, flakes: 8000, stones: 2400, bounces: 700, sheen: 2 },
+  { name: "rain, splashes, wet sheen", drops: 4500, splashes: 400, flakes: 5000, stones: 1500, bounces: 350, sheen: 1 },
+  { name: "rain, wet sheen", drops: 2500, splashes: 0, flakes: 2800, stones: 800, bounces: 0, sheen: 1 },
+  { name: "light rain, darker ground", drops: 1200, splashes: 0, flakes: 1400, stones: 400, bounces: 0, sheen: 0 },
 ];
 
 export interface EffectSpec<L extends EffectLevel = EffectLevel> {

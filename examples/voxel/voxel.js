@@ -461,17 +461,37 @@ function streamPlants(x, z) {
   O.canopy.sync(); O.canopy.setHole(x, z, lv.trees);
   if (BENCH) (fx.plantMs ??= []).push(+(performance.now() - t0).toFixed(3));
 }
-O.water = new K.WaterView(B, O.world, WATER, { nearDetail: () => [O.view.group, O.world.grass, O.plants.group] });
-L.water = new K.WaterView(B, L.world, WATER);
+// Flash floods: when it pours, water gathers in the ground's own hollows, up to 1.2 m deep (a player
+// wades, and never swims), and drains after. A surface over the ground, like the lakes.
+const floodT0 = performance.now();
+const FLOODS = new K.FloodMap(F.height, { cell: 8, extent: [-2400, -2400, 2400, 2400], exclude: (x, z) => WATER.levelAt(x, z) !== null });
+const floodMesh = FLOODS.mesh(), floodBuildMs = +(performance.now() - floodT0).toFixed(1);
+O.water = new K.WaterView(B, O.world, WATER, { nearDetail: () => [O.view.group, O.world.grass, O.plants.group], floods: floodMesh });
+L.water = new K.WaterView(B, L.world, WATER, { floods: floodMesh });
 L.water.setLevel(K.WATER_LEVELS[K.WATER_LEVELS.length - 1]);
-// Weather: one cycle per lap of the tour, the same on both halves (it is the world's, like the time
-// of day). Rain builds while digging, the storm is over the fight, the ground dries during the
-// flight, and fog lies over Together. Origin's rain and wet ground follow the device; the baseline
+// Weather: a cycle of two laps of the tour, the same on both halves (it is the world's, like the time
+// of day). On the first lap rain builds while digging, a thunderstorm is over the fight and
+// floods the hollows, the ground dries during the flight, and fog lies over Together. The second lap is
+// cold: a downpour on the walk, hail while digging and galloping, sleet, a blizzard over the fight, snow on
+// the ground for the landing, and drizzle that melts it. Origin's rain and wet ground follow the device; the baseline
 // draws the cheapest level. Rain lands on the edited ground or the lakes, so caves stay dry.
 const LAP_S = 83;
-const WX = { cycle: new K.WeatherCycle([{ kind: 'rain', from: 13, to: 50, fade: 6 }, { kind: 'storm', from: 29, to: 48, fade: 5 }, { kind: 'fog', from: 62, to: 80, fade: 5 }], LAP_S), fixed: null, now: null, look: null };
+const WX = { cycle: new K.WeatherCycle([{ kind: 'rain', from: 13, to: 50, fade: 6 }, { kind: 'storm', from: 29, to: 48, fade: 5 }, { kind: 'fog', from: 62, to: 80, fade: 5 },
+  { kind: 'downpour', from: LAP_S + 1, to: LAP_S + 17, fade: 4 }, { kind: 'hail', from: LAP_S + 15, to: LAP_S + 28, fade: 4 }, { kind: 'sleet', from: LAP_S + 25, to: LAP_S + 36, fade: 4 },
+  { kind: 'snow', from: LAP_S + 32, to: LAP_S + 57, fade: 5 }, { kind: 'blizzard', from: LAP_S + 35, to: LAP_S + 50, fade: 4 }, { kind: 'drizzle', from: LAP_S + 54, to: LAP_S + 65, fade: 4 }], 2 * LAP_S), fixed: null, now: null, look: null,
+  // ?weather=cold starts on the second lap's weather (the benchmark plays one lap).
+  from: Q.get('weather') === 'cold' ? LAP_S : 0 };
 const CLEAR_FOG = { fogNear: 260, fogFar: 2400 };
-const rainSurface = (x, z) => { const g = plantGround(x, z), w = WATER.levelAt(x, z); return w === null ? g : Math.max(g, w); };
+const floodAt = (x, z) => FLOODS.levelAt(x, z, WX.now?.flood ?? 0);
+const waterTop = (x, z) => Math.max(WATER.levelAt(x, z) ?? -Infinity, floodAt(x, z) ?? -Infinity);
+const rainSurface = (x, z) => Math.max(plantGround(x, z), waterTop(x, z));
+// What is underfoot, for footstep sounds: shallow water, lying snow, or the ground itself. Feet
+// under cover (a cave, a dug room) are on bare ground.
+function underfoot(dry) {
+  const feet = camera.position.y - tour.alt;
+  if (waterTop(tour.x, tour.z) > feet + 0.03) return 'water';
+  return (WX.now?.cover ?? 0) > 0.3 && feet > plantGround(tour.x, tour.z) - 0.6 ? 'snow' : dry;
+}
 const within = (o, g) => { for (let p = o; p; p = p.parent) if (p === g) return true; return false; };
 const wetKind = (side) => (o) => (within(o, side.world.ground) || within(o, side.view.group) ? 'ground' : within(o, side.plants.group) || (side.canopy && within(o, side.canopy.group)) ? 'foliage' : null);
 O.weather = new K.WeatherView(B, O.world, { surface: rainSurface, wet: wetKind(O) });
@@ -507,7 +527,7 @@ let skyNow = K.skyAt(SKY.startHour, { azimuth: SKY.turn });
 function updateSky(force) {
   const hour = SKY.fixed ?? SKY.startHour + clock / 1000 / SKY.secondsPerHour;
   // The sky under the weather: lights, fog, water and haze all take it from here.
-  const wx = WX.now = WX.fixed ? K.steadyWeather(WX.fixed, clock / 1000) : WX.cycle.at(clock / 1000);
+  const wx = WX.now = WX.fixed ? K.steadyWeather(WX.fixed, clock / 1000) : WX.cycle.at(WX.from + clock / 1000);
   WX.look = K.weatherLook(wx, CLEAR_FOG);
   skyNow = K.overcast(K.skyAt(hour, { azimuth: SKY.turn }), wx, WX.look);
   if (force || frame % 6 === 0) { for (const side of [O, L]) { K.applySky(B, side.world, skyNow); side.water.setSky(skyNow); } POST.setSky(skyNow); }
@@ -516,6 +536,8 @@ function updateSky(force) {
   const hpx = (split === 'x' ? Hh : Hh / 2) * (B.renderer.getPixelRatio?.() ?? 1);
   O.weather.update(camera, wx, WX.look, skyNow, clock / 1000, hpx, wet);
   L.weather.update(camera, wx, WX.look, skyNow, clock / 1000, hpx, wet);
+  const fl0 = performance.now(); const moved = O.water.flood(wx.flood); L.water.flood(wx.flood);
+  if (BENCH && moved) fx.floodMs = Math.max(fx.floodMs ?? 0, performance.now() - fl0);
   O.water.underwater(wet); L.water.underwater(wet);
   if (wet && !force) { fx.wetFrames = (fx.wetFrames ?? 0) + 1; const ph = PHASES[tour.i].name; (fx.wetPhases ??= {})[ph] = (fx.wetPhases[ph] ?? 0) + 1; }
   SHADOW.update();
@@ -530,7 +552,7 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
   camera.position.set(...POSES[0].at); camera.lookAt(...POSES[0].look);
   fx.warm = [];
   O.plants.warm(true); L.plants.warm(true);
-  O.weather.warm(true); L.weather.warm(true); updateSky(true);
+  O.weather.warm(true); L.weather.warm(true); O.water.warm(true); L.water.warm(true); updateSky(true);
   B.render(L.world, camera, split === 'x' ? [0, 0, W / 2, Hh] : [0, Hh / 2, W, Hh / 2]);
   for (let g = 0; g < LADDER.length; g++) {
     const t0 = performance.now();
@@ -540,7 +562,7 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
     fx.warm.push({ level: g, ms: +(performance.now() - t0).toFixed(1) });
   }
   O.plants.warm(false); L.plants.warm(false);
-  O.weather.warm(false); L.weather.warm(false);
+  O.weather.warm(false); L.weather.warm(false); O.water.warm(false); L.water.warm(false);
   applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); O.plants.sync(START.x, START.z);
 }
 applyLevel(G.level);
@@ -700,7 +722,7 @@ const pauseMenu = {
     { kind: 'label', id: 'where', text: drive.on ? 'You have control. The world keeps streaming behind this menu.' : 'The tour keeps running behind this menu.', tone: 'dim' },
     { kind: 'button', id: 'resume', label: 'Resume', onActivate: () => UI.close() },
     { kind: 'button', id: 'controls', label: 'Controls', detail: 'Change keys and gamepad buttons', onActivate: () => UI.push(K.controlsScreen(UI, INPUT.map, { persist: () => INPUT.persist() })) },
-    { kind: 'button', id: 'visuals', label: 'Visuals', detail: 'Shadows and time of day', onActivate: () => UI.push(visualsScreen) },
+    { kind: 'button', id: 'visuals', label: 'Visuals', detail: 'Effects, weather and time of day', onActivate: () => UI.push(visualsScreen) },
     { kind: 'toggle', id: 'sound', label: 'Sound', value: SND.enabled && !SND.muted, onChange: (v) => { if (v && !SND.enabled && !SND.start()) throw new Error('there is no sound device here'); SND.setMuted(!v); soundLabel(); } },
     { kind: 'slider', id: 'look', label: 'Look speed', value: drive.lookSpeed, min: 0.4, max: 2, step: 0.1, format: (v) => v.toFixed(1) + '×', onChange: (v) => { drive.lookSpeed = v; SAVE?.markDirty(); } },
     { kind: 'label', id: 'saveNote', text: saveLine(), tone: SAVE?.getHealth().status === 'degraded' ? 'warn' : 'dim' },
@@ -740,18 +762,36 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
       options: [{ value: 'auto', label: 'Automatic' }, ...K.WATER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('water', clock); else VQ.pin('water', +val, clock); UI.invalidate(); } },
     { kind: 'choice', id: 'weather', label: 'Weather', value: WX.fixed ?? 'cycle',
-      options: [{ value: 'cycle', label: 'Changing' }, { value: 'clear', label: 'Clear' }, { value: 'rain', label: 'Rain' }, { value: 'storm', label: 'Storm' }, { value: 'fog', label: 'Fog' }],
+      options: [{ value: 'cycle', label: 'Changing' }, { value: 'clear', label: 'Clear' }, { value: 'drizzle', label: 'Drizzle' }, { value: 'rain', label: 'Rain' }, { value: 'downpour', label: 'Downpour and flood' }, { value: 'storm', label: 'Thunderstorm' }, { value: 'hail', label: 'Hail' }, { value: 'sleet', label: 'Sleet' }, { value: 'snow', label: 'Snow' }, { value: 'blizzard', label: 'Blizzard' }, { value: 'fog', label: 'Fog' }],
       onChange: (val) => { WX.fixed = val === 'cycle' ? null : val; updateSky(true); UI.invalidate(); } },
-    { kind: 'label', id: 'weather-why', text: O.weather.mode === 'plain' ? `Rain is plain: ${O.weather.reason}` : xv.pinned ? `Weather detail: ${xv.name}, held by you.` : `Weather detail: ${xv.name}, chosen for this device. ${xv.why}`, tone: 'dim' },
+    { kind: 'label', id: 'weather-why', text: O.weather.mode === 'plain' ? `Weather is plain: ${O.weather.reason}` : xv.pinned ? `Weather detail: ${xv.name}, held by you.` : `Weather detail: ${xv.name}, chosen for this device. ${xv.why}`, tone: 'dim' },
     { kind: 'choice', id: 'weather-detail', label: 'Weather detail', value: xv.pinned ? String(xv.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.WEATHER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('weather', clock); else VQ.pin('weather', +val, clock); UI.invalidate(); } },
     { kind: 'choice', id: 'hour', label: 'Time of day', value: SKY.fixed === null ? 'cycle' : String(SKY.fixed),
       options: [{ value: 'cycle', label: 'Passing' }, { value: '8', label: 'Morning' }, { value: '12.5', label: 'Noon' }, { value: '17.5', label: 'Evening' }, { value: '23', label: 'Night' }],
       onChange: (val) => { SKY.fixed = val === 'cycle' ? null : +val; updateSky(true); UI.invalidate(); } },
+    ...(!PHASES[tour.i].teleport && !PHASES[tour.i].together ? [{ kind: 'button', id: 'flood', label: 'See a flash flood', detail: 'Takes you to the nearest flooded hollow, in a downpour', onActivate: () => { visitFlood(); UI.close(); } }] : []),
     { kind: 'button', id: 'reset-visuals', label: 'Reset visuals', detail: 'Every effect back to automatic', onActivate: () => { VQ.reset(clock); SKY.fixed = null; WX.fixed = null; updateSky(true); UI.setStatus('Visuals are automatic again.'); UI.invalidate(); } },
   ];
 } };
+// Stand on the bank of the nearest hollow that fills more than half a metre deep, in control, in a downpour.
+function visitFlood() {
+  let best = null, d = Infinity;
+  for (const p of FLOODS.pools) { const q = Math.hypot(p.x - tour.x, p.z - tour.z); if (p.depth > 0.5 && p.nodes > 20 && q < d) { best = p; d = q; } }
+  if (!best) return;
+  // The bank with the fewest trees on it and between you and the water, of sixteen directions.
+  let ux = 1, uz = 0, r = 0, least = Infinity;
+  for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * 2 * Math.PI, dx = Math.cos(a), dz = Math.sin(a);
+    let q = 0; while (q < 200 && FLOODS.levelAt(best.x + dx * q, best.z + dz * q, 1) !== null) q += 1;
+    let trees = 0; for (let w = q - 20; w <= q + 10; w += 5) { const x = best.x + dx * w, z = best.z + dz * w; trees += K.forestDensity(x, z, F.height(x, z), FOREST); }
+    if (trees < least) { least = trees; ux = dx; uz = dz; r = q + 5; }
+  }
+  Object.assign(tour, { x: best.x + ux * r, z: best.z + uz * r, yaw: Math.atan2(ux, uz), look: 0, alt: 1.8, speed: 0 });
+  drive.on = true; drive.pitch = -0.1; cut = true; WX.fixed = 'downpour'; updateSky(true);
+  stamp('Walk into the water', '#5ff0d0');
+}
 // Keep what was done when the page goes away.
 if (SAVE && !BENCH) { addEventListener('pagehide', () => { SAVE.flush(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) SAVE.flush(); }); }
 $('menuBtn').onclick = () => UI.open(pauseMenu);
@@ -1155,8 +1195,8 @@ function nextZone(zone) {
   }
   return null;
 }
-// Fog is silent; a lightning flash is followed by its thunder.
-const soundWeather = () => (WX.now && WX.now.kind !== 'fog' ? WX.now.kind : 'clear');
+// A lightning flash is followed by its thunder.
+const soundWeather = () => WX.now?.kind ?? 'clear';
 let thunderAt = null, wasFlash = false;
 function thunder() {
   const f = (WX.now?.flash ?? 0) > 0.3;
@@ -1182,8 +1222,8 @@ function loop(now) {
   const menuHas = UI.captures;
   if (BENCH) rec.inputMs.push(+INPUT.map.stats.sampleMs.toFixed(4)); else if (!menuHas) handInput(inp);
   if (drive.on && (tour.paused || menuHas)) { /* in control and in a menu: hold still */ }
-  else if (drive.on) { clock += dt * 1000; turn = driveStep(dt, inp); SND.update({ speed: tour.speed, altitude: tour.alt, weather: soundWeather(), surface: 'grass' }, dt); }
-  else if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: soundWeather(), surface: PHASES[tour.i].dig ? 'dirt' : 'grass' }, dt); }
+  else if (drive.on) { clock += dt * 1000; turn = driveStep(dt, inp); SND.update({ speed: tour.speed, altitude: tour.alt, weather: soundWeather(), surface: underfoot('grass') }, dt); }
+  else if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: soundWeather(), surface: underfoot(PHASES[tour.i].dig ? 'dirt' : 'grass') }, dt); }
   lastTurn = turn;
   thunder();
   // Entities: logic on its fixed step after the camera moved; drawing once a frame.
@@ -1221,7 +1261,7 @@ function loop(now) {
     GPU.end();
     // Tagged with the shadow level it was drawn at; results arrive a few frames later.
     GPU.begin(`o${VQ.level('shadows')}.${VQ.level('post')}.${VQ.level('water')}`);
-    if (BENCH) { const k = `${PHASES[tour.i].name}/${WX.now.kind}`; (fx.wxFrames ??= {})[k] = (fx.wxFrames[k] ?? 0) + 1; fx.wxReadable = Math.min(fx.wxReadable ?? 1, WX.look.readability); }
+    if (BENCH) { const k = `${PHASES[tour.i].name}/${WX.now.kind}`; (fx.wxFrames ??= {})[k] = (fx.wxFrames[k] ?? 0) + 1; fx.wxReadable = Math.min(fx.wxReadable ?? 1, WX.look.readability); fx.floodPeak = Math.max(fx.floodPeak ?? 0, WX.now.flood); if (tour.alt < 4) { const f = underfoot('dry'); (fx.underfoot ??= {})[f] = (fx.underfoot[f] ?? 0) + 1; } }
     O.water.update(camera, half[1], clock / 1000);
     O.calls = POST.render(O.world, camera, half[1]).calls;
     GPU.end();
@@ -1326,7 +1366,7 @@ async function finish() {
     fx: {
       mode: SHADOW.mode, reason: SHADOW.reason, post: { mode: POST.mode, reason: POST.reason, hdr: POST.hdr, compiled: POST.compiled(), sweep: fx.postSweep ?? null, aoCheck: fx.aoCheck ?? null },
       plants: { levels: K.PLANT_LEVELS.map((l) => l.name), typical: TYPICAL_PLANTS.name, fillMs: fx.plantFillMs, streamMs: fx.plantMs ?? [], field: PLANTS.stats(), origin: O.plants.stats, baseline: L.plants.stats, canopyUploads: O.canopy.view.uploads, bands: VEG_BANDS, tour: rec.veg, sweep: fx.plantSweep ?? null },
-      weather: { mode: O.weather.mode, reason: O.weather.reason, levels: K.WEATHER_LEVELS.map((l) => l.name), stats: { ...O.weather.stats }, baseline: { ...L.weather.stats }, frames: fx.wxFrames ?? {}, minReadability: fx.wxReadable ?? null, sweep: fx.weatherSweep ?? null },
+      weather: { mode: O.weather.mode, reason: O.weather.reason, levels: K.WEATHER_LEVELS.map((l) => l.name), stats: { ...O.weather.stats }, baseline: { ...L.weather.stats }, frames: fx.wxFrames ?? {}, minReadability: fx.wxReadable ?? null, floods: { pools: FLOODS.pools.length, buildMs: floodBuildMs, vertices: floodMesh.depth.length, peak: +(fx.floodPeak ?? 0).toFixed(3), maxStepMs: +(fx.floodMs ?? 0).toFixed(2) }, underfoot: fx.underfoot ?? {}, sweep: fx.weatherSweep ?? null },
       water: { mode: O.water.mode, reason: O.water.reason, bodies: WATER.bodies, cascades: WATER.cascades.map((c) => ({ body: c.body, drop: +c.drop.toFixed(1) })), notes: WATER.notes, stats: O.water.stats, compiled: O.water.compiled(), wetFrames: fx.wetFrames ?? 0, wetPhases: fx.wetPhases ?? {}, buildMs: fx.waterBuildMs, sweep: fx.waterSweep ?? null }, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
       sweep: fx.sweep ?? null, warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, gpu: fx.gpu, unadoptedMax: fx.unadoptedMax ?? 0,
       changes: VQ.log.slice(), now: VQ.inspect(), sky: { startHour: SKY.startHour, secondsPerHour: SKY.secondsPerHour, endHour: +skyNow.hour.toFixed(2) },
@@ -1388,7 +1428,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, WX, updateSky, aoCheck, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
@@ -1459,13 +1499,15 @@ async function weatherSweep(raf, rect) {
   WX.fixed = 'clear';
   for (let i = 0; i < 8; i++) { await raf(); draw(); }
   const clear = contrast();
-  for (const kind of ['clear', 'rain', 'storm', 'fog']) for (let level = 0; level < K.WEATHER_LEVELS.length; level++) {
+  for (const kind of ['clear', 'drizzle', 'rain', 'downpour', 'storm', 'hail', 'sleet', 'snow', 'blizzard', 'fog']) for (let level = 0; level < K.WEATHER_LEVELS.length; level++) {
+    // Every level of the heaviest kinds; the richest and the cheapest of the rest.
     if ((kind === 'clear' || kind === 'fog') && level > 0) continue;
+    if (!['storm', 'hail', 'blizzard'].includes(kind) && level % 3 > 0) continue;
     WX.fixed = kind; VQ.pin('weather', level, 0);
     const t0 = performance.now(); draw(); syncFrame(); const firstMs = performance.now() - t0;
     for (let i = 0; i < 8; i++) { await raf(); draw(); }
     const c = contrast();
-    // Rain in the picture: pixels it changes, the same frame drawn with and without it.
+    // What falls, in the picture: pixels it changes, the same frame drawn with and without it.
     POST.render(O.world, camera, rect);
     const [X, Y, RW, RH] = rect.map((v) => Math.round(v * pr));
     const withRain = read(X, Y, RW, RH);
@@ -1476,7 +1518,7 @@ async function weatherSweep(raf, rect) {
     figure.visible = false;
     const coverage = await probe.measure(O.world, camera);
     figure.visible = true;
-    rows.push({ kind, level, name: K.WEATHER_LEVELS[level].name, firstFrameMs: +firstMs.toFixed(1), drops: O.weather.stats.drops, splashes: O.weather.stats.splashes, promised: +WX.look.readability.toFixed(3), contrast: +c.toFixed(1), readable: +(c / clear).toFixed(3), rainPixels: +(changed / (dry.length / 4)).toFixed(4), coverage: +coverage.toFixed(4), tag: `w${kind}${level}` });
+    rows.push({ kind, level, name: K.WEATHER_LEVELS[level].name, firstFrameMs: +firstMs.toFixed(1), drops: O.weather.stats.drops, splashes: O.weather.stats.splashes, flakes: O.weather.stats.flakes, stones: O.weather.stats.stones + O.weather.stats.bounces, promised: +WX.look.readability.toFixed(3), contrast: +c.toFixed(1), readable: +(c / clear).toFixed(3), rainPixels: +(changed / (dry.length / 4)).toFixed(4), coverage: +coverage.toFixed(4), tag: `w${kind}${level}` });
   }
   // GPU time, the cases interleaved.
   GPU.poll(); GPU.results.length = 0;

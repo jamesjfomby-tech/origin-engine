@@ -5,7 +5,8 @@
  * buffer, so there are no audio files to download and nothing is loaded from the network.
  *
  * Layers follow the scene, not a script: footsteps and hoofbeats from ground speed, wind from
- * speed and height, a flight drone once airborne, rain and thunder from the weather, birds
+ * speed and height, a flight drone once airborne, rain, hail and thunder from the weather, snow
+ * that crunches and water that splashes underfoot, birds
  * on calm clear days. One-shot sounds (digging, a teleport) are triggered by the game.
  *
  * Rules:
@@ -45,8 +46,8 @@ export interface AudioContextLike {
   createBuffer(channels: number, length: number, rate: number): { getChannelData(c: number): Float32Array };
 }
 
-export type Weather = "clear" | "rain" | "storm";
-export type Surface = "grass" | "dirt" | "stone";
+export type Weather = "clear" | "drizzle" | "rain" | "downpour" | "storm" | "hail" | "sleet" | "snow" | "blizzard" | "fog";
+export type Surface = "grass" | "dirt" | "stone" | "snow" | "water";
 
 export interface AmbienceState {
   /** Ground speed in m/s. */
@@ -70,6 +71,10 @@ export interface AmbienceOptions {
 
 export interface AmbienceStats {
   steps: number;
+  /** Of the steps and hoofbeats, those on snow and in water. */
+  crunches: number;
+  splashes: number;
+  hailHits: number;
   hoofbeats: number;
   drips: number;
   thunders: number;
@@ -82,6 +87,18 @@ const STEP_FILTER: Record<Surface, { f: number; q: number }> = {
   grass: { f: 1700, q: 0.6 },
   dirt: { f: 900, q: 0.8 },
   stone: { f: 2600, q: 1.4 },
+  // The packed part of a step in snow, and the body of one in shallow water; update() adds the rest.
+  snow: { f: 480, q: 0.7 },
+  water: { f: 650, q: 0.5 },
+};
+/** Loudness of the rain bed, drips a second and hailstones a second, per weather. */
+const FALLING: Partial<Record<Weather, { rain: number; drips?: number; hail?: number }>> = {
+  drizzle: { rain: 0.2, drips: 2 },
+  rain: { rain: 0.5, drips: 6 },
+  downpour: { rain: 1, drips: 18 },
+  storm: { rain: 0.9, drips: 14 },
+  hail: { rain: 0.3, drips: 3, hail: 26 },
+  sleet: { rain: 0.3, drips: 4, hail: 5 },
 };
 
 function defaultContext(): AudioContextLike | null {
@@ -102,9 +119,9 @@ export function stepInterval(speed: number): number {
 /** Target loudness of each continuous layer for a state (0 to 1, before master volume). */
 export function layerLevels(s: AmbienceState): { wind: number; flight: number; rain: number } {
   const air = Math.min(1, Math.max(0, (s.altitude - GROUNDED) / 60));
-  const wind = Math.min(1, 0.08 + s.speed / 140 + air * 0.35);
+  const wind = Math.min(1, 0.08 + s.speed / 140 + air * 0.35 + (s.weather === "blizzard" ? 0.5 : 0));
   const flight = air * Math.min(1, s.speed / 60);
-  const rain = s.weather === "storm" ? 0.9 : s.weather === "rain" ? 0.5 : 0;
+  const rain = FALLING[s.weather ?? "clear"]?.rain ?? 0;
   return { wind, flight, rain };
 }
 
@@ -120,10 +137,11 @@ export class Ambience {
   private rain: { gain: ParamLike } | null = null;
   private stepClock = 0;
   private dripClock = 0;
+  private hailClock = 0;
   private thunderClock = 0;
   private chirpClock = 0;
   private isMuted = false;
-  readonly stats: AmbienceStats = { steps: 0, hoofbeats: 0, drips: 0, thunders: 0, chirps: 0, oneShots: 0 };
+  readonly stats: AmbienceStats = { steps: 0, crunches: 0, splashes: 0, hailHits: 0, hoofbeats: 0, drips: 0, thunders: 0, chirps: 0, oneShots: 0 };
 
   constructor(options: AmbienceOptions = {}) {
     this.makeContext = options.context ?? defaultContext;
@@ -245,6 +263,18 @@ export class Ambience {
     this.flight = { gain: flightGain.gain, oscs };
   }
 
+  /** What a footfall disturbs: snow crystals breaking one after another, or water thrown up. */
+  private underfoot(now: number, surface: Surface | undefined, loud: number): void {
+    if (surface === "snow") {
+      for (let i = 0; i < 5; i++) this.burst(now + 0.02 + i * 0.024 + this.random() * 0.01, 0.018, "bandpass", 1500 + this.random() * 1700, 2.2, (0.2 - i * 0.025) * loud);
+      this.stats.crunches++;
+    } else if (surface === "water") {
+      this.burst(now + 0.01, 0.22, "bandpass", 1100, 0.8, 0.3 * loud, 420);
+      for (let i = 0; i < 3; i++) this.burst(now + 0.09 + this.random() * 0.14, 0.03, "bandpass", 2200 + this.random() * 1800, 4, 0.07 * loud);
+      this.stats.splashes++;
+    }
+  }
+
   /** Short filtered noise burst: footsteps, hoofbeats, rain drips, digging, thunder. */
   private burst(at: number, dur: number, type: string, f: number, q: number, peak: number, sweepTo?: number): void {
     const ctx = this.ctx!;
@@ -308,23 +338,34 @@ export class Ambience {
         if (s.speed > 12) {
           this.burst(now, 0.09, "lowpass", 240, 0.9, 0.5);
           this.burst(now + 0.07, 0.06, "lowpass", 320, 0.9, 0.3);
+          this.underfoot(now, s.surface, 0.7);
           this.stats.hoofbeats++;
         } else {
           const sf = STEP_FILTER[s.surface ?? "grass"];
-          this.burst(now, 0.075 + this.random() * 0.03, "bandpass", sf.f * (0.85 + this.random() * 0.3), sf.q, 0.35);
+          this.burst(now, (s.surface === "snow" ? 0.15 : 0.075) + this.random() * 0.03, "bandpass", sf.f * (0.85 + this.random() * 0.3), sf.q, 0.35);
+          this.underfoot(now, s.surface, 1);
           this.stats.steps++;
         }
       }
     } else this.stepClock = 0;
 
     // Rain drips and thunder.
-    if (weather !== "clear") {
-      const rate = weather === "storm" ? 14 : 6;
-      this.dripClock += dt * rate;
+    const fall = FALLING[weather];
+    if (fall?.drips) {
+      this.dripClock += dt * fall.drips;
       while (this.dripClock >= 1) {
         this.dripClock -= 1;
         this.burst(now + this.random() * 0.05, 0.02, "bandpass", 3000 + this.random() * 3000, 3, 0.05);
         this.stats.drips++;
+      }
+    }
+    if (fall?.hail) {
+      // Hailstones: short hard ticks, high and dry.
+      this.hailClock += dt * fall.hail;
+      while (this.hailClock >= 1) {
+        this.hailClock -= 1;
+        this.burst(now + this.random() * 0.05, 0.012, "bandpass", 1800 + this.random() * 2800, 6, 0.07 + this.random() * 0.06);
+        this.stats.hailHits++;
       }
     }
     if (weather === "storm") {

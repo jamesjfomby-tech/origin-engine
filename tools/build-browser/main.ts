@@ -33,6 +33,7 @@ const entries = [
   "packages/renderer/src/plants.ts",
   "packages/vegetation/src/plants.ts",
   "packages/water/src/index.ts",
+  "packages/water/src/flood.ts",
   "packages/lighting/src/index.ts",
   "packages/lighting/src/weather.ts",
   "packages/voxel/src/field.ts",

@@ -10,6 +10,34 @@ import { VisualQuality, WEATHER_LEVELS } from "../packages/renderer/src/visual.t
 
 const CLEAR = { fogNear: 260, fogFar: 2400 };
 const cycle = () => new WeatherCycle([{ kind: "rain", from: 10, to: 40, fade: 6 }, { kind: "storm", from: 24, to: 46, fade: 6 }, { kind: "fog", from: 60, to: 80, fade: 5 }], 90);
+const coldCycle = () => new WeatherCycle([{ kind: "downpour", from: 1, to: 17, fade: 4 }, { kind: "hail", from: 15, to: 28, fade: 4 }, { kind: "sleet", from: 25, to: 36, fade: 4 }, { kind: "snow", from: 32, to: 58, fade: 5 }, { kind: "blizzard", from: 36, to: 50, fade: 4 }, { kind: "drizzle", from: 58, to: 70, fade: 4 }], 90);
+
+test("every kind of weather in one cycle: each gets its turn, and nothing jumps, across the repeat too", () => {
+  const c = coldCycle(), kinds = new Set<WeatherKind>();
+  let prev = c.at(0);
+  for (let t = 0; t < 200; t += 0.05) {
+    const w = c.at(t);
+    kinds.add(w.kind);
+    for (const k of ["rain", "snow", "hail", "pour", "gust", "wet", "cover", "flood"] as const) {
+      assert.ok(w[k] >= 0 && w[k] <= 1, `${k} ${w[k]}`);
+      assert.ok(Math.abs(w[k] - prev[k]) < 0.025, `${k} jumps at ${t.toFixed(2)}`);
+    }
+    prev = w;
+  }
+  assert.deepEqual([...kinds].sort(), ["blizzard", "clear", "downpour", "drizzle", "hail", "sleet", "snow"]);
+});
+
+test("a downpour floods and drains, snow lies and melts, hail whitens a little, plain rain does neither", () => {
+  const c = coldCycle();
+  assert.ok(c.at(0).flood < 0.05 && c.at(16).flood > 0.6, `flood ${c.at(16).flood}`);
+  assert.ok(c.at(45).flood < c.at(20).flood / 2, "it drains");
+  assert.ok(c.at(26).cover > 0.1 && c.at(26).cover <= 0.36, `hail ${c.at(26).cover}`);
+  assert.ok(c.at(52).cover > 0.85 && c.at(85).cover < 0.2, `snow ${c.at(52).cover}, melted ${c.at(85).cover}`);
+  assert.ok(c.at(65).wet > 0.3, "melting snow wets the ground");
+  assert.ok(steadyWeather("rain").flood === 0 && steadyWeather("rain").cover === 0);
+  const windy = (k: WeatherKind) => Math.hypot(...steadyWeather(k, 3).wind);
+  assert.ok(windy("blizzard") > 2 * windy("snow"));
+});
 
 test("weather is a function of time: the same clock gives the same weather, with soft edges and no jumps", () => {
   const a = cycle(), b = cycle();
@@ -56,10 +84,10 @@ test("lightning: storms only, and never two flashes within 3 seconds", () => {
 });
 
 test("readability at combat range never falls under 0.5, in any weather at any hour", () => {
-  const c = cycle();
-  for (let t = 0; t < 90; t += 0.25) {
-    const w = c.at(t), look = weatherLook(w, CLEAR);
-    const through = fogTransmission(look.fogNear, look.fogFar, COMBAT_RANGE) * (1 - 0.12 * w.rain);
+  const c = cycle(), cold = coldCycle();
+  for (let t = 0; t < 180; t += 0.25) {
+    const w = t < 90 ? c.at(t) : cold.at(t - 90), look = weatherLook(w, CLEAR);
+    const through = fogTransmission(look.fogNear, look.fogFar, COMBAT_RANGE) * (1 - 0.12 * w.rain - 0.16 * w.snow - 0.1 * w.hail);
     assert.ok(look.light * through >= 0.5 - 1e-9 && Math.abs(look.readability - look.light * through) < 1e-12);
     assert.ok(look.light <= 1 && look.fogNear < look.fogFar && look.fogFar <= CLEAR.fogFar);
     for (let hour = 0; hour < 24; hour += 3) {
@@ -157,7 +185,7 @@ test("each level draws fewer streaks of the same weather; clear weather and lake
 });
 
 test("the wet look fits the real Lambert shader and keeps a material's own hook", () => {
-  const u = { uWet: { value: 0.5 }, uSheen: { value: 2 }, uWetSky: { value: new THREE.Color() }, uWetHorizon: { value: new THREE.Color() } };
+  const u = { uWet: { value: 0.5 }, uSheen: { value: 2 }, uCover: { value: 0 }, uWetSky: { value: new THREE.Color() }, uWetHorizon: { value: new THREE.Color() } };
   const compile = (m: any) => {
     const s = { uniforms: {} as any, vertexShader: THREE.ShaderLib.lambert.vertexShader, fragmentShader: THREE.ShaderLib.lambert.fragmentShader };
     m.onBeforeCompile(s, null);
@@ -167,7 +195,7 @@ test("the wet look fits the real Lambert shader and keeps a material's own hook"
   makeWet(ground, u, "ground");
   const g = compile(ground);
   assert.match(g.vertexShader, /vWetP = /);
-  for (const part of [/uniform vec3 uWetHorizon/, /diffuseColor\.rgb \*= 1\.0 - 0\.38/, /outgoingLight = mix\(outgoingLight, wetS/]) assert.match(g.fragmentShader, part);
+  for (const part of [/uniform vec3 uWetHorizon/, /diffuseColor\.rgb \*= 1\.0 - 0\.38/, /outgoingLight = mix\(outgoingLight, wetS/, /snowHere = facing/]) assert.match(g.fragmentShader, part);
   assert.equal(g.uniforms.uWet, u.uWet, "shared, so weather changes numbers and never programs");
 
   const leaf = new THREE.MeshLambertMaterial();
@@ -175,7 +203,8 @@ test("the wet look fits the real Lambert shader and keeps a material's own hook"
   leaf.customProgramCacheKey = () => "wind-3";
   makeWet(leaf, u, "foliage");
   const l = compile(leaf);
-  assert.ok(l.uniforms.wind && l.uniforms.uWet && !l.uniforms.uSheen);
+  assert.ok(l.uniforms.wind && l.uniforms.uWet && l.uniforms.uCover && !l.uniforms.uSheen);
+  assert.match(l.fragmentShader, /0\.9 \* uCover/);
   assert.equal(leaf.customProgramCacheKey(), "wind-3|wet-foliage");
   assert.notEqual(ground.customProgramCacheKey(), leaf.customProgramCacheKey());
 });
@@ -228,4 +257,58 @@ test("clouds fade the sun's disc and clear skies bring it back; pixel probes nev
   new VegetationProbe({ ...b, renderer }, 4, 4).measure(w, camera(), [], 100, [0, 100]);
   assert.deepEqual(seen, ["ground"]);
   assert.ok(v.group.visible && v.group.getObjectByName("rain").visible, "the rain is back after the probe");
+});
+
+test("snow, hail and bouncing stones draw only in their weather, fewer at each cheaper level, never none", () => {
+  const w = world();
+  const v = new WeatherView({ THREE, backend: "webgl2", renderer: {} } as any, w, { surface: () => 0, wet: (o) => (o.parent === w.ground ? "ground" : null) });
+  let flakes = Infinity, stones = Infinity;
+  for (const level of WEATHER_LEVELS) {
+    v.setLevel(level);
+    step(v, "blizzard");
+    assert.equal(v.stats.flakes, level.flakes);
+    assert.ok(v.stats.flakes > 0 && v.stats.flakes < flakes && v.stats.drops === 0 && v.stats.stones === 0);
+    flakes = v.stats.flakes;
+    assert.equal(v.wet.uCover.value, 1, "the snow lies as deep at every level");
+    step(v, "hail");
+    assert.ok(v.stats.stones > 0 && v.stats.stones < stones && v.stats.flakes === 0);
+    assert.equal(v.stats.bounces, level.bounces);
+    stones = v.stats.stones;
+    for (const n of ["snow", "hail", "hail bouncing"]) {
+      const m = v.group.getObjectByName(n);
+      assert.equal(m.visible, m.geometry.instanceCount > 0);
+      assert.ok(m.geometry.instanceCount <= m.geometry.attributes.seed.count);
+    }
+    step(v, "clear");
+    assert.equal(v.stats.stones + v.stats.flakes + v.stats.bounces, 0);
+  }
+  step(v, "blizzard", true);
+  assert.equal(v.stats.flakes, 0, "no snow under water");
+});
+
+test("plain weather still snows and hails", () => {
+  const v = new WeatherView({ THREE, backend: "webgpu", renderer: {} } as any, world(), { surface: () => 0 });
+  v.setLevel(WEATHER_LEVELS[0]!);
+  const points = v.group.children.find((o: any) => o.isPoints), lines = v.group.children.find((o: any) => o.isLineSegments);
+  for (const kind of ["snow", "hail", "sleet"] as const) {
+    step(v, kind);
+    assert.ok(points.visible && v.stats.flakes + v.stats.stones > 0, kind);
+  }
+  step(v, "snow");
+  assert.equal(lines.visible, false);
+  step(v, "clear");
+  assert.equal(points.visible, false);
+});
+
+test("rain lands on rising flood water: the shelter map is measured again while it moves", () => {
+  let level = 0;
+  const m = new ShelterMap(() => level, 16);
+  while (m.update(0, 0, 200));
+  level = 1;
+  assert.equal(m.at(0, 0), 0);
+  for (let i = 0; i < 4; i++) m.refresh(64);
+  // The map's outermost row and column are never filled.
+  const filled = [...m.data].filter((h) => h > -9000);
+  assert.equal(filled.length, 15 * 15);
+  assert.ok(filled.every((h) => h === 1));
 });
