@@ -134,6 +134,17 @@ export const CHARACTER_LEVELS: CharacterLevel[] = [
   { name: "detailed to 10 m", near: 10, maxNear: 10, mid: 20, far: 50 },
 ];
 
+/**
+ * Moving lights, richest first. Never off: a camp fire lights its surroundings on every device.
+ * What drops is how many burn at once and how many cast shadows (the shadow-casting light budget).
+ */
+export const LIGHT_LEVELS: (EffectLevel & { lights: number; perCell: number; shadows: number; size: number; every: number })[] = [
+  { name: "64 lights, 2 cast shadows", lights: 64, perCell: 8, shadows: 2, size: 512, every: 1 },
+  { name: "48 lights, 1 casts shadows", lights: 48, perCell: 8, shadows: 1, size: 512, every: 1 },
+  { name: "32 lights, 1 casts soft shadows", lights: 32, perCell: 6, shadows: 1, size: 256, every: 2 },
+  { name: "16 lights, no shadows from them", lights: 16, perCell: 6, shadows: 0, size: 256, every: 2 },
+];
+
 export interface SurfaceLevel extends EffectLevel {
   /** Texels across each material's texture. */
   size: number;

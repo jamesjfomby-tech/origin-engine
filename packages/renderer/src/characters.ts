@@ -112,6 +112,8 @@ export class CharacterView {
         this.skin(mesh.material, "skinned");
         mesh.customDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking });
         this.skin(mesh.customDepthMaterial, "skinned-depth");
+        // Point lights draw their shadows with this one; only its depth is read, so the same will do.
+        mesh.customDistanceMaterial = mesh.customDepthMaterial;
       }
       this.group.add(mesh);
       this.models.push({ mesh, who, own, bodyIndices: m.bodyIndices });
@@ -139,7 +141,7 @@ export class CharacterView {
     for (const m of this.models) {
       m.mesh.material.dispose();
       m.mesh.material = new T.MeshLambertMaterial({ vertexColors: true });
-      m.mesh.customDepthMaterial = undefined;
+      m.mesh.customDepthMaterial = m.mesh.customDistanceMaterial = undefined;
       // Gear is last in the index, so everyone is drawn without it.
       m.mesh.geometry.setDrawRange(0, m.bodyIndices);
       m.mesh.instanceColor = m.own;

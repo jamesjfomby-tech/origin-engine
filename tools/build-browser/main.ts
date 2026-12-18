@@ -36,6 +36,8 @@ const entries = [
   "packages/water/src/flood.ts",
   "packages/lighting/src/index.ts",
   "packages/lighting/src/weather.ts",
+  "packages/lighting/src/lights.ts",
+  "packages/renderer/src/lights.ts",
   "packages/voxel/src/field.ts",
   "packages/voxel/src/mesh.ts",
   "packages/voxel/src/world.ts",
@@ -158,7 +160,7 @@ async function threeScript(contents: string, globalName: string): Promise<string
 const threeSources: Record<string, string> = {
   // Cascaded shadow maps (slice 47) ship with three as an add-on under the same MIT licence.
   webgl2: await threeScript("export * from 'three'; export { CSM } from 'three/addons/csm/CSM.js'; export { CSMShader } from 'three/addons/csm/CSMShader.js';", "THREE"),
-  webgpu: await threeScript("export * from 'three/webgpu'; export * as TSL from 'three/tsl';", "THREE_WEBGPU"),
+  webgpu: await threeScript("export * from 'three/webgpu'; export * as TSL from 'three/tsl'; export { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';", "THREE_WEBGPU"),
 };
 for (const [name, src] of Object.entries(threeSources)) writeFileSync(resolve(root, `dist/three-${name}.js`), src);
 

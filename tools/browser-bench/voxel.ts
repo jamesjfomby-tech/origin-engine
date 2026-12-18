@@ -105,6 +105,7 @@ function summarizeFx(fx: any) {
     plants: summarizePlants(fx.plants),
     weather: fx.weather ?? null,
     characters: fx.characters ? { ...fx.characters, msOrigin: describe(fx.characters.msOrigin), msBaseline: describe(fx.characters.msBaseline), tour: undefined, byPhase: charactersByPhase(fx.characters.tour) } : null,
+    lights: fx.lights ? { ...fx.lights, msOrigin: describe(fx.lights.msOrigin), msBaseline: describe(fx.lights.msBaseline), tour: undefined, byPhase: lightsByPhase(fx.lights.tour) } : null,
     materials: fx.materials ? { ...fx.materials, msFrame: describe(fx.materials.msFrame) } : null,
     particles: fx.particles ? { ...fx.particles, msEvents: describe(fx.particles.msEvents), msOrigin: describe(fx.particles.msOrigin), msBaseline: describe(fx.particles.msBaseline), tour: undefined, byPhase: particlesByPhase(fx.particles.tour) } : null,
     warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, unadoptedMax: fx.unadoptedMax, changes: fx.changes, now: fx.now, sky: fx.sky,
@@ -317,6 +318,16 @@ function particlesByPhase(rows: [string, number, number, number, number][]) {
   }));
 }
 
+/** Moving lights shown, shadows cast, crowded columns and bytes uploaded, averaged over each phase of the tour. */
+function lightsByPhase(rows: [string, number, number, number, number][]) {
+  const by: Record<string, number[][]> = {};
+  for (const [phase, ...v] of rows ?? []) (by[phase] ??= []).push(v);
+  return Object.fromEntries(Object.entries(by).map(([p, v]) => {
+    const mean = (i: number) => +(v.reduce((n, r) => n + r[i]!, 0) / v.length).toFixed(1);
+    return [p, { shown: mean(0), shadows: mean(1), crowded: mean(2), bytes: Math.round(mean(3)) }];
+  }));
+}
+
 /** Characters drawn, detailed and posed (Origin, baseline), averaged over each phase of the tour. */
 function charactersByPhase(rows: [string, number, number, number, number][]) {
   const by: Record<string, number[][]> = {};
@@ -429,6 +440,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         const c = f.characters;
         console.log(`  characters ${c.mode}${c.reason ? ` (${c.reason})` : ""}: animate mean/P95/max origin ${c.msOrigin.mean}/${c.msOrigin.p95}/${c.msOrigin.max} ms, baseline ${c.msBaseline.mean}/${c.msBaseline.p95}/${c.msBaseline.max} ms; by phase ${JSON.stringify(c.byPhase)}`);
         for (const r of c.sweep?.rows ?? []) console.log(`  crowd sweep ${r.level}: gpu ${r.gpuMs?.p50 ?? "-"} (none ${c.sweep.noneGpuMs?.p50 ?? "-"}) ms, animate ${r.cpuMs?.p50}/${r.cpuMs?.p95} ms, posed ${r.posed} of ${r.drawn}, ${r.draws} draws, ${r.triangles} triangles, pixels ${r.pixels}, first ${r.firstFrameMs} ms, cov ${r.coverage}`);
+      }
+      if (f.lights) {
+        const c = f.lights;
+        console.log(`  lights ${c.mode}${c.reason ? ` (${c.reason})` : ""}: ${c.materials} materials, frame mean/P95/max origin ${c.msOrigin.mean}/${c.msOrigin.p95}/${c.msOrigin.max} ms, baseline ${c.msBaseline.mean}/${c.msBaseline.p95}/${c.msBaseline.max} ms; ${JSON.stringify(c.stats)}; by phase ${JSON.stringify(c.byPhase)}`);
+        for (const r of c.sweep?.rows ?? []) console.log(`  light sweep ${r.level}: gpu ${r.gpuMs?.p50 ?? "-"}/${r.gpuMs?.p95 ?? "-"} ms, frame ${r.cpuMs?.p50}/${r.cpuMs?.p95} ms, shown ${r.shown}, crowded ${r.crowded} of ${r.reaching}, brightened ${r.brightened}, darkened ${r.darkened}, in shadow ${r.shadowed}, gain ${r.meanGain}, first ${r.firstFrameMs} ms, cov ${r.coverage}`);
       }
       if (f.materials) {
         const c = f.materials;

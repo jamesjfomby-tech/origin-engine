@@ -95,7 +95,12 @@ ${only >= 0 ? "" : /* glsl */ `
   float near = uSurf.x * (1.0 - smoothstep(uSurf.w * 0.55, uSurf.w, far));
   if (near > 0.0) {
     surfAway = smoothstep(uSurf.w * 0.05, uSurf.w * 0.35, far);
-    vec3 side = pow(abs(surfGround), vec3(5.0));
+    // At the lip of a cut the smoothed normal can point up while the face is a wall: the texture
+    // would smear down it. Where the two disagree, the face says from which side to read.
+    vec3 face = cross(dx, dy);
+    face *= sign(dot(face, surfGround)) / max(length(face), 1e-9);
+    vec3 from = mix(face, surfGround, smoothstep(0.8, 0.96, dot(face, surfGround)));
+    vec3 side = pow(abs(from), vec3(5.0));
     side /= side.x + side.y + side.z;
 ${only >= 0 ? `    surfLayer(${only}, 1.0, p, side, dx, dy);` : /* glsl */ `
     float wave = sin(p.x * 0.05 + p.z * 0.031) * 2.0 + sin(p.x * 0.17 - p.z * 0.13);

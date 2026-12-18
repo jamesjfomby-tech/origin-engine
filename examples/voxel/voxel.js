@@ -561,6 +561,83 @@ function campFire(i, x, z) {
 }
 campFire(0, START.x - 5, START.z - 11);
 campFire(1, START.x + 22, START.z - 48);
+// Moving lights (slice 47): the fires, lantern posts round both camps, a lantern in every player's hand, and
+// a spell and sparks in the fight. Lanterns are lit as the light goes. Both halves get the same lights; Origin's
+// half draws up to the level's cap, some with shadows, the baseline the usual four most important.
+const POSTS = { n: 18, at: [], meshes: [], lamp: [], hands: [] };
+{
+  const pole = new T3.CylinderGeometry(0.035, 0.05, 1.9, 6).translate(0, 0.95, 0), lamp = new T3.CylinderGeometry(0.09, 0.11, 0.24, 6).translate(0, 2.02, 0);
+  for (const side of [O, L]) {
+    const p = new T3.InstancedMesh(pole, new T3.MeshLambertMaterial({ color: '#3a2c20' }), POSTS.n), q = new T3.InstancedMesh(lamp, new T3.MeshBasicMaterial(), POSTS.n);
+    for (const m of [p, q]) { m.frustumCulled = false; side.world.scene.add(m); POSTS.meshes.push(m); }
+    p.userData.casts = side === O; POSTS.lamp.push(q.material);
+    const h = new T3.InstancedMesh(new T3.CylinderGeometry(0.06, 0.075, 0.16, 6), q.material, 32);
+    h.frustumCulled = false; h.count = 0; side.world.scene.add(h); POSTS.hands.push(h);
+  }
+}
+function placePosts(from, n, x, z, r0, at = START) {
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + from, r = r0 * (0.75 + 0.5 * ((i * 7 + from) % 5) / 4);
+    let px = x + Math.cos(a) * r, pz = z + Math.sin(a) * r;
+    // Never right in front of where the player stands.
+    const dx = px - at.x, dz = pz - at.z, d = Math.hypot(dx, dz) || 1;
+    if (d < 6) { px = at.x + (dx / d) * 6; pz = at.z + (dz / d) * 6; }
+    POSTS.at[from + i] = [px, pz];
+  }
+  movePosts();
+}
+function movePosts() {
+  const m = new T3.Matrix4();
+  POSTS.at.forEach(([x, z], i) => { m.makeTranslation(x, plantGround(x, z), z); for (const q of POSTS.meshes) q.setMatrixAt(i, m); });
+  for (const q of POSTS.meshes) q.instanceMatrix.needsUpdate = true;
+  POSTS.edits = O.vox.edits.length;
+}
+placePosts(0, 8, START.x, START.z - 8, 13);
+placePosts(8, 10, START.x + 22, START.z - 48, 12);
+const ORB = { on: false, from: null, to: null, t: 0, next: 1.2, meshes: [O, L].map((side) => { const m = new T3.Mesh(new T3.SphereGeometry(0.13, 10, 8), new T3.MeshBasicMaterial({ color: new T3.Color(1.6, 3, 8) })); m.visible = false; side.world.scene.add(m); return m; }) };
+O.lights = new K.LightView(B, O.world, K.LIGHT_LEVELS[0]);
+L.lights = new K.LightView(B, L.world, K.LIGHT_LEVELS[0], { few: true });
+const LIGHTS = {
+  views: [O.lights, L.lights],
+  set(...a) { for (const v of LIGHTS.views) v.field.set(...a); },
+  flash(...a) { for (const v of LIGHTS.views) v.field.flash(...a); },
+  /** How far the day has gone: 0 in daylight, 1 at night. */
+  dusk: () => Math.max(0, Math.min(1, (12 - skyNow.elevation) / 12 + 0.25 * (skyNow.cloud ?? 0))),
+};
+const HAND = new T3.Matrix4();
+function drawLights(dt) {
+  const now = clock / 1000, rain = WX.now?.rain ?? 0, dusk = LIGHTS.dusk();
+  if (POSTS.edits !== O.vox.edits.length) movePosts();
+  FIRES.forEach((f, i) => { if (waterTop(f.x, f.z) <= f.y + 0.1) LIGHTS.set('fire' + i, 'camp fire', f.x, f.y + 0.95, f.z, (1 - 0.55 * rain) * (0.3 + 0.7 * dusk)); });
+  for (const m of POSTS.lamp) m.color.setRGB(0.12 + 5 * dusk, 0.1 + 2.9 * dusk, 0.08 + 1.1 * dusk);
+  let held = 0;
+  if (dusk > 0) {
+    POSTS.at.forEach(([x, z], i) => LIGHTS.set('post' + i, 'lantern', x, plantGround(x, z) + 2.02, z, dusk));
+    for (const c of CAST.players) {
+      const sin = Math.sin(c.yaw), cos = Math.cos(c.yaw), x = c.x - sin * 0.35 - cos * 0.42, y = c.y + 0.95, z = c.z - cos * 0.35 + sin * 0.42;
+      LIGHTS.set('hand' + c.id, 'carried lantern', x, y, z, dusk, c.protect);
+      // Someone walking through you would put their lantern in your eye: it still shines, unseen.
+      if (held < 32 && Math.hypot(x - camera.position.x, y - camera.position.y, z - camera.position.z) > 1.3) { HAND.makeTranslation(x, y, z); for (const h of POSTS.hands) h.setMatrixAt(held, HAND); held++; }
+    }
+  }
+  for (const h of POSTS.hands) { h.count = held; h.instanceMatrix.needsUpdate = held > 0; }
+  // The fight's caster: a slow bolt that lights what it passes and bursts where it lands.
+  const caster = CAST.foes[0], mark = CAST.foes[2];
+  if (!caster) { ORB.on = false; ORB.next = now + 1; }
+  else if (!ORB.on && now >= ORB.next) { ORB.on = true; ORB.t = 0; ORB.from = [caster.x, caster.y + 1.7, caster.z]; ORB.to = [mark.x, mark.y + 0.4, mark.z]; }
+  if (ORB.on) {
+    ORB.t += dt / 1.1;
+    const k = Math.min(1, ORB.t), p = ORB.from.map((v, a) => v + (ORB.to[a] - v) * k); p[1] += Math.sin(k * Math.PI) * 1.1;
+    for (const m of ORB.meshes) m.position.set(...p);
+    LIGHTS.set('orb', 'spell', ...p, 1, true);
+    if (k >= 1) { ORB.on = false; ORB.next = now + 1.3; LIGHTS.flash('spell burst', p[0], p[1] + 0.5, p[2]); FXP.burst('spark', p[0], p[1], p[2], { tint: [0.25, 0.6, 2.5] }); }
+  }
+  for (const m of ORB.meshes) m.visible = ORB.on;
+  O.lights.field.night = dusk;
+  const t0 = performance.now(); O.lights.update(now, dt, camera);
+  const t1 = performance.now(); L.lights.update(now, dt, camera);
+  if (BENCH) { rec.lightO.push(+(t1 - t0).toFixed(3)); rec.lightL.push(+(performance.now() - t1).toFixed(3)); if (frame % 12 === 0) { const s = O.lights.field.stats; rec.lightStats.push([PHASES[tour.i].name, s.shown, O.lights.field.places.filter((p) => p.row >= 0).length, s.crowded, O.lights.stats.uploadedBytes]); } }
+}
 const LEAF_FROM = { x: 0, z: 0, until: -1 };
 function drawParticles(dt) {
   const t0 = performance.now(), c = camera.position, now = clock / 1000;
@@ -614,6 +691,7 @@ VQ = new K.VisualQuality([
   { id: 'weather', label: 'Weather', levels: K.WEATHER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
   { id: 'characters', label: 'Characters', levels: K.CHARACTER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
   { id: 'particles', label: 'Particles', levels: K.PARTICLE_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
+  { id: 'lights', label: 'Moving lights', levels: K.LIGHT_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
   { id: 'materials', label: 'Materials', levels: K.SURFACE_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
 ], CAL.level);
 const fx = { rebuilt: [], gpu: { origin: [], baseline: [] }, waterBuildMs };
@@ -628,11 +706,12 @@ function applyPost() { POST.setLevel(VQ.setting('post')); }
 function applyWater() { O.water.setLevel(VQ.setting('water')); }
 function applyPlants() { O.plants.setLevel(VQ.setting('plants')); }
 function applyParticles() { O.parts.setLevel(VQ.setting('particles')); }
+function applyLights() { O.lights.setLevel(VQ.setting('lights')); }
 function applyMaterials() { SURFACES.setLevel(VQ.setting('materials')); }
 function applyCharacters() { O.chars.setLevel(VQ.setting('characters')); }
 function applyWeather() { O.weather.setLevel(VQ.setting('weather')); }
-VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); else if (c.effect === 'weather') applyWeather(); else if (c.effect === 'characters') applyCharacters(); else if (c.effect === 'particles') applyParticles(); else if (c.effect === 'materials') applyMaterials(); };
-applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); applyParticles(); applyMaterials();
+VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); else if (c.effect === 'weather') applyWeather(); else if (c.effect === 'characters') applyCharacters(); else if (c.effect === 'particles') applyParticles(); else if (c.effect === 'materials') applyMaterials(); else if (c.effect === 'lights') applyLights(); };
+applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); applyParticles(); applyMaterials(); applyLights();
 // No frame of play without a texture: wait for the set (or the reason there is none).
 { const t0 = performance.now(); while (!SURFACES.settled && performance.now() - t0 < 8000) { TEXPOOL.tick(); SURFACES.update(true); await new Promise((r) => setTimeout(r, 4)); } fx.surfaceWaitMs = +(performance.now() - t0).toFixed(1); }
 // The start area's plants are made while the loading screen is still up.
@@ -671,20 +750,22 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
   // The fires may be out of view here: draw them anyway, so their bark compiles now and not when first seen.
   const logs = FIRES.flatMap((f) => f.logs.flatMap((g) => g.children));
   for (const m of logs) m.frustumCulled = false;
+  for (const m of ORB.meshes) { m.visible = true; m.frustumCulled = false; }
   O.plants.warm(true); L.plants.warm(true); O.chars.warm(true); L.chars.warm(true); O.parts.warm(true); L.parts.warm(true);
   O.weather.warm(true); L.weather.warm(true); O.water.warm(true); L.water.warm(true); updateSky(true);
   B.render(L.world, camera, split === 'x' ? [0, 0, W / 2, Hh] : [0, Hh / 2, W, Hh / 2]);
   for (let g = 0; g < LADDER.length; g++) {
     const t0 = performance.now();
     SHADOW.setLevel(at('shadows', g)); O.view.castShadow = O.view.receiveShadow = at('shadows', g).cascades > 0;
-    POST.setLevel(at('post', g)); O.water.setLevel(at('water', g)); O.plants.setLevel(at('plants', g)); O.plants.sync(START.x, START.z); O.weather.setLevel(at('weather', g));
+    POST.setLevel(at('post', g)); O.water.setLevel(at('water', g)); O.plants.setLevel(at('plants', g)); O.plants.sync(START.x, START.z); O.weather.setLevel(at('weather', g)); O.lights.setLevel(at('lights', g));
     O.water.update(camera, rect, 0); POST.render(O.world, camera, rect); syncFrame();
     fx.warm.push({ level: g, ms: +(performance.now() - t0).toFixed(1) });
   }
   O.plants.warm(false); L.plants.warm(false); O.chars.warm(false); L.chars.warm(false); O.parts.warm(false); L.parts.warm(false);
   O.weather.warm(false); L.weather.warm(false); O.water.warm(false); L.water.warm(false);
   for (const m of logs) m.frustumCulled = true;
-  applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); applyParticles(); O.plants.sync(START.x, START.z);
+  for (const m of ORB.meshes) { m.visible = false; m.frustumCulled = true; }
+  applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); applyParticles(); applyLights(); O.plants.sync(START.x, START.z);
 }
 applyLevel(G.level);
 
@@ -871,6 +952,7 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
   const wv = VQ.inspect().find((e) => e.id === 'water');
   const xv = VQ.inspect().find((e) => e.id === 'weather');
   const cv = VQ.inspect().find((e) => e.id === 'characters');
+  const ltv = VQ.inspect().find((e) => e.id === 'lights');
   const mtv = VQ.inspect().find((e) => e.id === 'materials');
   const ptv = VQ.inspect().find((e) => e.id === 'particles');
   return [
@@ -897,11 +979,15 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
     { kind: 'choice', id: 'characters', label: 'Characters', value: cv.pinned ? String(cv.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.CHARACTER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('characters', clock); else VQ.pin('characters', +val, clock); UI.invalidate(); } },
-    { kind: 'label', id: 'particles-why', text: O.parts.mode === 'plain' ? `Particles are plain: ${O.parts.reason}` : ptv.pinned ? `Particles: ${ptv.name}, held by you.` : `Particles: ${ptv.name}, chosen for this device. ${ptv.why}`, tone: 'dim' },
     { kind: 'label', id: 'materials-why', text: SURFACES.mode === 'plain' ? `Materials are plain: ${SURFACES.reason}` : `${mtv.pinned ? `Materials: ${mtv.name}, held by you.` : `Materials: ${mtv.name}, chosen for this device. ${mtv.why}`} ${SURFACES.library.reason}`, tone: 'dim' },
     { kind: 'choice', id: 'materials', label: 'Materials', value: mtv.pinned ? String(mtv.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.SURFACE_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('materials', clock); else VQ.pin('materials', +val, clock); UI.invalidate(); } },
+    { kind: 'label', id: 'lights-why', text: O.lights.mode === 'few' ? `Moving lights: the four most important only. ${O.lights.reason}` : `${ltv.pinned ? `Moving lights: ${ltv.name}, held by you.` : `Moving lights: ${ltv.name}, chosen for this device. ${ltv.why}`} ${O.lights.reason}`, tone: 'dim' },
+    { kind: 'choice', id: 'lights', label: 'Moving lights', value: ltv.pinned ? String(ltv.level) : 'auto',
+      options: [{ value: 'auto', label: 'Automatic' }, ...K.LIGHT_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
+      onChange: (val) => { if (val === 'auto') VQ.unpin('lights', clock); else VQ.pin('lights', +val, clock); UI.invalidate(); } },
+    { kind: 'label', id: 'particles-why', text: O.parts.mode === 'plain' ? `Particles are plain: ${O.parts.reason}` : ptv.pinned ? `Particles: ${ptv.name}, held by you.` : `Particles: ${ptv.name}, chosen for this device. ${ptv.why}`, tone: 'dim' },
     { kind: 'choice', id: 'particles', label: 'Particles', value: ptv.pinned ? String(ptv.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.PARTICLE_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('particles', clock); else VQ.pin('particles', +val, clock); UI.invalidate(); } },
@@ -1015,6 +1101,7 @@ function mpStart() {
     }
   };
   campFire(1, tour.x + fx * 7 - fz * 2.5, tour.z + fz * 7 + fx * 2.5);
+  placePosts(8, 10, FIRES[1].x, FIRES[1].z, 12, tour);
   MP.bots = RINGS.map(([r0, r1], i) => {
     const a = (i / RINGS.length) * Math.PI * 2 * 5, r = r0 + rnd() * (r1 - r0);
     const x = tour.x + fx * 9 + Math.cos(a) * r, z = tour.z + fz * 9 + Math.sin(a) * r;
@@ -1113,7 +1200,7 @@ function drawFoes() {
     if (f.hit && tour.t >= f.hit) {
       f.hit = 0;
       const dx = tour.x - f.x, dz = tour.z - f.z, l = Math.hypot(dx, dz) || 1, x = f.x + (dx / l) * 0.9, z = f.z + (dz / l) * 0.9, y = f.y;
-      FXP.queue.push(() => { FXP.burst('spark', x, y + 1.35, z, { important: f.protect, direction: [dx / l * 0.4, 0.5, dz / l * 0.4] }); FXP.hoof(f.x, y + 0.05, f.z); });
+      FXP.queue.push(() => { LIGHTS.flash('spark', x, y + 1.35, z, 1, f.protect); FXP.burst('spark', x, y + 1.35, z, { important: f.protect, direction: [dx / l * 0.4, 0.5, dz / l * 0.4] }); FXP.hoof(f.x, y + 0.05, f.z); });
     }
     CAST.foes.push(f);
   });
@@ -1290,7 +1377,7 @@ function trackEdits() {
   if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
   if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { surfMs: [], partEvents: [], partO: [], partL: [], partStats: [], charO: [], charL: [], charStats: [], editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [], veg: [] };
+const rec = { lightO: [], lightL: [], lightStats: [], surfMs: [], partEvents: [], partO: [], partL: [], partStats: [], charO: [], charL: [], charStats: [], editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [], veg: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -1427,6 +1514,7 @@ function loop(now) {
   if (MP.on && MP.me) { const v = mpDraw(); if (frame % 6 === 0) MP.frames.push({ frame, ...v }); }
   drawCharacters(tour.paused || (drive.on && menuHas) ? 0 : dt);
   drawParticles(tour.paused || (drive.on && menuHas) ? 0 : dt);
+  drawLights(tour.paused || (drive.on && menuHas) ? 0 : dt);
   const half = split === 'x' ? [[0, 0, W / 2, Hh], [W / 2, 0, W / 2, Hh]] : [[0, Hh / 2, W, Hh / 2], [0, 0, W, Hh / 2]];
   if (!cap || now - lastRender >= 1000 / cap - 2) {
     updateSky();
@@ -1547,6 +1635,7 @@ async function finish() {
       characters: { mode: O.chars.mode, reason: O.chars.reason, levels: K.CHARACTER_LEVELS.map((l) => l.name), typical: TYPICAL_CHARACTERS.name, paletteBytes: O.chars.paletteBytes, origin: { ...O.chars.stats }, baseline: { ...L.chars.stats }, msOrigin: rec.charO, msBaseline: rec.charL, tour: rec.charStats, sweep: fx.crowdSweep ?? null },
       particles: { mode: O.parts.mode, reason: O.parts.reason, levels: K.PARTICLE_LEVELS.map((l) => l.name), origin: { ...O.parts.field.stats }, baseline: { ...L.parts.field.stats }, msEvents: rec.partEvents, msOrigin: rec.partO, msBaseline: rec.partL, tour: rec.partStats, sweep: fx.particleSweep ?? null },
       materials: { mode: SURFACES.mode, reason: SURFACES.reason, levels: K.SURFACE_LEVELS.map((l) => l.name), texels: SURFACES.current?.size ?? 0, bytes: SURFACES.bytes, stats: { ...SURFACES.stats }, library: { ...SURFACES.library.stats }, libraryReason: SURFACES.library.reason, workerMs: +TEXPOOL.stats.workerMs.toFixed(0), waitMs: fx.surfaceWaitMs, msFrame: rec.surfMs, untexturedFrames: fx.untextured ?? 0, sweep: fx.surfaceSweep ?? null },
+      lights: { mode: O.lights.mode, reason: O.lights.reason, baseline: L.lights.reason, levels: K.LIGHT_LEVELS.map((l) => l.name), stats: { ...O.lights.field.stats }, materials: O.lights.stats.materials, shadowBytes: O.lights.bytes, msOrigin: rec.lightO, msBaseline: rec.lightL, tour: rec.lightStats, sweep: fx.lightSweep ?? null },
       water: { mode: O.water.mode, reason: O.water.reason, bodies: WATER.bodies, cascades: WATER.cascades.map((c) => ({ body: c.body, drop: +c.drop.toFixed(1) })), notes: WATER.notes, stats: O.water.stats, compiled: O.water.compiled(), wetFrames: fx.wetFrames ?? 0, wetPhases: fx.wetPhases ?? {}, buildMs: fx.waterBuildMs, sweep: fx.waterSweep ?? null }, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
       sweep: fx.sweep ?? null, warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, gpu: fx.gpu, unadoptedMax: fx.unadoptedMax ?? 0,
       changes: VQ.log.slice(), now: VQ.inspect(), sky: { startHour: SKY.startHour, secondsPerHour: SKY.secondsPerHour, endHour: +skyNow.hour.toFixed(2) },
@@ -1608,7 +1697,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, CAST, crowdSweep, particleSweep, surfaceSweep, SURFACES, TEXPOOL, FXP, FIRES, campFire, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, CAST, crowdSweep, particleSweep, surfaceSweep, lightSweep, LIGHTS, POSTS, SURFACES, TEXPOOL, FXP, FIRES, campFire, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
@@ -1855,6 +1944,68 @@ async function crowdSweep(raf, rect) {
   O.chars.setLevel(keep); O.chars.update([], view, 0);
   return { ...CROWD, noneGpuMs: sum(times.none ?? []), rows };
 }
+// A camp at night: two fires, 70 lanterns and 24 people. Each level, no lights at all, and the usual four plain
+// lights on the same ground, in short blocks in a new random order each round. Pixels, without
+// post-processing: how much of the view the lights brighten, and that they never darken any of it.
+async function lightSweep(raf, rect) {
+  const gl = B.renderer.getContext(), pr = B.renderer.getPixelRatio(), keep = O.lights.level, gx = START.x, gz = START.z;
+  WX.fixed = 'clear'; SKY.fixed = 23;
+  const gy = F.height(gx, gz);
+  camera.position.set(gx, gy + 3.2, gz); camera.lookAt(gx, F.height(gx, gz - 20), gz - 20); camera.updateMatrixWorld(); updateSky(true);
+  const people = Array.from({ length: 24 }, (_, i) => { const x = gx + ((i * 7) % 24) - 12, z = gz - 6 - ((i * 5) % 24); return { id: 'lit' + i, rig: 0, x, y: F.height(x, z), z, yaw: i, scale: 1, color: lin(['#a03028', '#3a5c7a', '#8a8a4a'][i % 3]), gear: 0 }; });
+  for (let k = 0; k < 20; k++) O.chars.update(people, { x: gx, y: gy + 3.2, z: gz, fx: 0, fz: -1 }, 1 / 60, {});
+  const cases = [...K.LIGHT_LEVELS.map((level, i) => ({ level: i, name: level.name, set: level, n: 72 })), { level: 'none', name: 'no moving lights, the richest level idle', set: K.LIGHT_LEVELS[0], n: 0 }, { level: 'bare', name: 'no moving lights, the cheapest level idle', set: K.LIGHT_LEVELS[3], n: 0 }, { level: 'usual', name: 'the four most important only, no shadows', set: { ...K.LIGHT_LEVELS[3], lights: 4 }, n: 72 }];
+  const field = O.lights.field;
+  let t = 1000;
+  field.night = 1;
+  const step = (c) => {
+    t += 1 / 60;
+    for (let i = 0; i < c.n; i++) {
+      if (i < 2) { const x = gx - 4 + i * 9, z = gz - 12 - i * 5; field.set('sf' + i, 'camp fire', x, F.height(x, z) + 0.95, z); }
+      else { const a = i * 2.39996, r = 3.4 * Math.sqrt(i), x = gx + Math.cos(a) * r, z = gz - 18 + Math.sin(a) * r; field.set('sl' + i, 'lantern', x, F.height(x, z) + 2, z); }
+    }
+    const t0 = performance.now(); O.lights.update(t, 1 / 60, camera); return performance.now() - t0;
+  };
+  const draw = () => { O.water.update(camera, rect, 0); POST.render(O.world, camera, rect); };
+  const settle = (c) => { O.lights.setLevel(c.set); for (let i = 0; i < 80; i++) step(c); };
+  const [X, Y, RW, RH] = rect.map((v) => Math.round(v * pr));
+  const grab = () => { const px = new Uint8Array(RW * RH * 4); gl.readPixels(X, Y, RW, RH, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+  const rows = [], px = [];
+  VQ.pin('post', 4, 0); for (const g of [O.parts.group]) g.visible = false;
+  for (const c of cases) {
+    settle(c); await raf(); const t0 = performance.now(); draw(); syncFrame(); const first = performance.now() - t0; step(c); draw(); px.push(grab());
+    // The same frame with the moving lights' shadows faded out: what they cover.
+    let shadowed = 0;
+    if (c.set.shadows) {
+      const lamps = O.lights.group.children.filter((l) => l.castShadow), was = lamps.map((l) => l.shadow.intensity);
+      for (const l of lamps) l.shadow.intensity = 0; draw(); lamps.forEach((l, i) => { l.shadow.intensity = was[i]; });
+      const open = grab(), p = px.at(-1); let n = 0;
+      for (let k = 0; k < RW * Math.floor(RH * 0.6) * 4; k += 4) { n++; if (open[k] + open[k + 1] + open[k + 2] - p[k] - p[k + 1] - p[k + 2] > 12) shadowed++; }
+      shadowed = +(shadowed / n).toFixed(4);
+    }
+    rows.push({ level: c.level, name: c.name, firstFrameMs: +first.toFixed(1), shown: field.stats.shown, shadowed, crowded: field.stats.crowded, reaching: field.stats.reaching, shadowBytes: O.lights.bytes, coverage: +(await probe.measure(O.world, camera)).toFixed(4), cpu: [] });
+  }
+  const dark = px[cases.findIndex((c) => c.level === 'none')];
+  rows.forEach((q, i) => { let up = 0, down = 0, sum = 0, n = 0; for (let k = 0; k < RW * Math.floor(RH * 0.6) * 4; k += 4) { const d = px[i][k] + px[i][k + 1] + px[i][k + 2] - dark[k] - dark[k + 1] - dark[k + 2]; n++; sum += d / 3; if (d > 24) up++; if (d < -12) down++; } q.brightened = +(up / n).toFixed(4); q.darkened = +(down / n).toFixed(4); q.meanGain = +(sum / n).toFixed(1); });
+  VQ.unpin('post', 0); VQ.pin('post', 0, 0);
+  let s = 11; const r = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+  GPU.poll(); GPU.results.length = 0;
+  const times = {}, collect = () => { GPU.poll(); for (const q of GPU.results) (times[q.tag] ??= []).push(q.ms); GPU.results.length = 0; };
+  for (let round = 0; round < 8; round++) {
+    const order = [...cases.keys()];
+    for (let k = order.length - 1; k > 0; k--) { const q = Math.floor(r() * (k + 1)); [order[k], order[q]] = [order[q], order[k]]; }
+    for (const i of order) {
+      settle(cases[i]);
+      for (let f = 0; f < 14; f++) { await raf(); const ms = step(cases[i]); if (f >= 4) { rows[i].cpu.push(ms); GPU.begin('l' + i); } draw(); if (f >= 4) GPU.end(); collect(); }
+    }
+  }
+  for (let i = 0; i < 12; i++) { await raf(); collect(); }
+  const sum = (a) => { a.sort((x, y) => x - y); return a.length ? { n: a.length, p50: +a[a.length >> 1].toFixed(3), p95: +a[Math.floor(0.95 * (a.length - 1))].toFixed(3) } : null; };
+  rows.forEach((q, i) => { q.gpuMs = sum(times['l' + i] ?? []); q.cpuMs = sum(q.cpu); delete q.cpu; });
+  O.parts.group.visible = true; O.chars.update([], { x: gx, y: gy, z: gz, fx: 0, fz: -1 }, 0);
+  O.lights.setLevel(keep); for (let i = 0; i < 40; i++) { t += 1 / 60; O.lights.update(t, 1 / 60, camera); }
+  return { lanterns: 70, fires: 2, people: 24, rows };
+}
 // Every level of the surface materials, the same shader with its textures off, and the plain ground there
 // was before (the far horizon keeps the new light), each drawn in a new random order each round: standing, over a fresh pit, and from a height.
 // Pixels: how much fine contrast the ground has, and how far its average colour moves (it should not).
@@ -2086,6 +2237,7 @@ async function fxSweep() {
   fx.crowdSweep = await crowdSweep(raf, rect);
   fx.particleSweep = await particleSweep(raf, rect);
   fx.surfaceSweep = await surfaceSweep(raf, rect);
+  fx.lightSweep = await lightSweep(raf, rect);
   VQ.reset(0);
   SKY.fixed = null; WX.fixed = null;
   // Back to automatic: the rig is rebuilt with new shadow maps. Draw that once here and record
