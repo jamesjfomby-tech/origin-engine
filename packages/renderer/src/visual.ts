@@ -134,6 +134,29 @@ export const CHARACTER_LEVELS: CharacterLevel[] = [
   { name: "detailed to 10 m", near: 10, maxNear: 10, mid: 20, far: 50 },
 ];
 
+export interface SurfaceLevel extends EffectLevel {
+  /** Texels across each material's texture. */
+  size: number;
+  /** Relief catches the light. */
+  relief: boolean;
+  /** A second, larger reading of the same texture hides the repeat. */
+  broad: boolean;
+  /** Where close detail has faded into the ground's own colour, m. */
+  reach: number;
+  anisotropy: number;
+}
+
+/**
+ * Surface materials, richest first. Every level keeps a texture on every surface; a lower one is
+ * softer, flatter and nearer. All are one shader with different numbers, so a change never compiles.
+ */
+export const SURFACE_LEVELS: SurfaceLevel[] = [
+  { name: "512 texels, relief", size: 512, relief: true, broad: true, reach: 160, anisotropy: 8 },
+  { name: "256 texels, relief", size: 256, relief: true, broad: true, reach: 110, anisotropy: 4 },
+  { name: "128 texels, relief", size: 128, relief: true, broad: false, reach: 80, anisotropy: 2 },
+  { name: "64 texels, flat", size: 64, relief: false, broad: false, reach: 60, anisotropy: 1 },
+];
+
 export interface ParticleViewLevel extends EffectLevel {
   /** Most particles alive, the share of each effect drawn, the share of its distance, and the most bursts at once. */
   cap: number;

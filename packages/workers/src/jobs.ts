@@ -14,6 +14,7 @@ import { makeSurface, type SurfaceSpec } from "../../terrain/src/surface.ts";
 import { bladeMatrices, bladeTints, generateGrassBlades } from "../../vegetation/src/field.ts";
 import { fieldFor, meshChunk } from "../../voxel/src/mesh.ts";
 import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
+import { bakeSurface, type BakedSurface, type SurfaceMaterial } from "../../materials/src/surfaces.ts";
 import type { VoxelChunkJob, VoxelChunkResult } from "../../voxel/src/world.ts";
 
 export interface LadderJob {
@@ -70,7 +71,21 @@ export interface MaskResult {
   ms: number;
 }
 
-export type GenerationJob = LadderJob | GrassJob | VoxelJob | MaskJob;
+/** One material's textures at one size. */
+export interface SurfaceJob {
+  kind: "surface";
+  id: number;
+  material: SurfaceMaterial;
+  size: number;
+}
+
+export interface SurfaceResult extends BakedSurface {
+  kind: "surface";
+  id: number;
+  ms: number;
+}
+
+export type GenerationJob = LadderJob | GrassJob | VoxelJob | MaskJob | SurfaceJob;
 
 export interface LadderResult {
   kind: "ladder";
@@ -97,7 +112,7 @@ export interface GrassResult {
   ms: number;
 }
 
-export type GenerationResult = LadderResult | GrassResult | VoxelResult | MaskResult;
+export type GenerationResult = LadderResult | GrassResult | VoxelResult | MaskResult | SurfaceResult;
 
 const surfaces = new Map<string, ReturnType<typeof makeSurface>>();
 function surfaceFor(spec: SurfaceSpec) {
@@ -118,6 +133,10 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
     const mask = expectedGroundMask(editedHeight(fieldFor(job.spec), job.edits ?? []), job.camera, job.width, job.rows, job.maxDistance);
     return { result: { kind: "mask", id: job.id, mask, ms: clock() - t0 }, transfer: [mask.buffer as ArrayBuffer] };
   }
+  if (job.kind === "surface") {
+    const s = bakeSurface(job.material, job.size);
+    return { result: { kind: "surface", id: job.id, ...s, ms: clock() - t0 }, transfer: [s.albedo.buffer as ArrayBuffer, s.detail.buffer as ArrayBuffer] };
+  }
   if (job.kind === "voxel") {
     const m = meshChunk(job.spec, job, job.edits);
     const result: VoxelResult = {
@@ -133,11 +152,12 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
       positions: m.positions,
       normals: m.normals,
       colors: m.colors,
+      depths: m.depths,
       indices: m.indices,
       count: m.count,
       ms: clock() - t0,
     };
-    const transfer = [m.positions.buffer, m.normals.buffer, m.colors.buffer, m.indices.buffer] as ArrayBuffer[];
+    const transfer = [m.positions.buffer, m.normals.buffer, m.colors.buffer, m.depths.buffer, m.indices.buffer] as ArrayBuffer[];
     return { result, transfer };
   }
   const surface = surfaceFor(job.surface);

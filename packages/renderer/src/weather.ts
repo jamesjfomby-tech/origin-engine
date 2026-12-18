@@ -303,7 +303,11 @@ float wetNoise(vec2 p) {
 const SNOW_GROUND = /* glsl */ `
 float snowHere = 0.0;
 if (uCover > 0.001) {
+#ifdef SURFACED
+  float facing = smoothstep(0.45, 0.8, surfGround.y);
+#else
   float facing = smoothstep(0.45, 0.8, inverseTransformDirection(normal, viewMatrix).y);
+#endif
   // Grain in two turned layers, so no grid shows; gone where it is finer than the pixels.
   vec2 turned = mat2(0.8, 0.6, -0.6, 0.8) * vWetP.xz;
   float fine = wetNoise(turned * 7.0) * 0.5 + wetNoise(mat2(0.28, 0.96, -0.96, 0.28) * turned * 17.0) * 0.5;
@@ -313,13 +317,23 @@ if (uCover > 0.001) {
   // Soft drifts, long across the wind, and a little grain close by.
   float drift = wetNoise(vWetP.xz * vec2(0.16, 0.5)) * 0.6 + wetNoise(vWetP.xz * vec2(0.9, 2.6)) * 0.4;
   diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.55, 0.63, 0.76), vec3(0.78, 0.82, 0.87), smoothstep(0.2, 0.75, drift)) * (0.95 + 0.07 * fine), snowHere);
+#ifdef SURFACED
+  // Snow fills the relief under it.
+  normal = normalize(mix(normal, (viewMatrix * vec4(surfGround, 0.0)).xyz, 0.85 * snowHere));
+  surfOpen = mix(surfOpen, 1.0, snowHere);
+#endif
 }`;
 const SNOW_FOLIAGE = /* glsl */ `
 if (uCover > 0.001) diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.74, 0.79, 0.86), 0.9 * uCover * smoothstep(0.1, 0.7, inverseTransformDirection(normal, viewMatrix).y));`;
 
 const WET_SHEEN = /* glsl */ `
 if (uWet > 0.001 && uSheen > 0.5) {
+  // Puddles and sheen lie on the ground's shape, not on its grain.
+#ifdef SURFACED
+  vec3 wetN = normalize(mix(surfGround, inverseTransformDirection(normal, viewMatrix), 0.35 * (1.0 - uWet)));
+#else
   vec3 wetN = inverseTransformDirection(normal, viewMatrix);
+#endif
   vec3 wetV = normalize(cameraPosition - vWetP);
   float up = smoothstep(0.55, 0.95, wetN.y);
   float puddle = 0.0;
@@ -365,6 +379,8 @@ export function makeWet(material: any, u: WetUniforms, kind: WetKind): void {
       .replace("#include <common>", `#include <common>\n${WET_PARS}`)
       .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= 1.0 - 0.38 * uWet;")
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>\n${SNOW_GROUND}`)
+      // A physically based ground is smoother wet, and under snow as rough as snow.
+      .replace("#include <lights_physical_fragment>", "roughnessFactor = mix(mix(roughnessFactor, 0.32, 0.75 * uWet), 0.7, snowHere);\n#include <lights_physical_fragment>")
       .replace("#include <opaque_fragment>", `${WET_SHEEN}\n#include <opaque_fragment>`);
   };
   material.customProgramCacheKey = () => `${ownKey ? ownKey.call(material) : own ? String(own) : ""}|wet-${kind}`;
@@ -444,7 +460,7 @@ export class WeatherView {
       world.scene.traverse((o: any) => {
         if (!o.isMesh) return;
         const kind = options.wet!(o);
-        if (!kind || !o.material?.isMeshLambertMaterial || seen.has(o.material)) return;
+        if (!kind || !(o.material?.isMeshLambertMaterial || o.material?.isMeshStandardMaterial) || seen.has(o.material)) return;
         seen.add(o.material);
         makeWet(o.material, this.wet, kind);
       });

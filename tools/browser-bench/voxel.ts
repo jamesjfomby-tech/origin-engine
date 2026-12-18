@@ -105,6 +105,7 @@ function summarizeFx(fx: any) {
     plants: summarizePlants(fx.plants),
     weather: fx.weather ?? null,
     characters: fx.characters ? { ...fx.characters, msOrigin: describe(fx.characters.msOrigin), msBaseline: describe(fx.characters.msBaseline), tour: undefined, byPhase: charactersByPhase(fx.characters.tour) } : null,
+    materials: fx.materials ? { ...fx.materials, msFrame: describe(fx.materials.msFrame) } : null,
     particles: fx.particles ? { ...fx.particles, msEvents: describe(fx.particles.msEvents), msOrigin: describe(fx.particles.msOrigin), msBaseline: describe(fx.particles.msBaseline), tour: undefined, byPhase: particlesByPhase(fx.particles.tour) } : null,
     warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, unadoptedMax: fx.unadoptedMax, changes: fx.changes, now: fx.now, sky: fx.sky,
   };
@@ -428,6 +429,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         const c = f.characters;
         console.log(`  characters ${c.mode}${c.reason ? ` (${c.reason})` : ""}: animate mean/P95/max origin ${c.msOrigin.mean}/${c.msOrigin.p95}/${c.msOrigin.max} ms, baseline ${c.msBaseline.mean}/${c.msBaseline.p95}/${c.msBaseline.max} ms; by phase ${JSON.stringify(c.byPhase)}`);
         for (const r of c.sweep?.rows ?? []) console.log(`  crowd sweep ${r.level}: gpu ${r.gpuMs?.p50 ?? "-"} (none ${c.sweep.noneGpuMs?.p50 ?? "-"}) ms, animate ${r.cpuMs?.p50}/${r.cpuMs?.p95} ms, posed ${r.posed} of ${r.drawn}, ${r.draws} draws, ${r.triangles} triangles, pixels ${r.pixels}, first ${r.firstFrameMs} ms, cov ${r.coverage}`);
+      }
+      if (f.materials) {
+        const c = f.materials;
+        console.log(`  materials ${c.mode}${c.reason ? ` (${c.reason})` : ""}: ${c.texels} texels, ${(c.bytes / 1e6).toFixed(1)} MB, frame mean/P95/max ${c.msFrame.mean}/${c.msFrame.p95}/${c.msFrame.max} ms, frames without textures ${c.untexturedFrames}, waited ${c.waitMs} ms while loading; ${JSON.stringify(c.stats)}`);
+        for (const r of c.sweep?.rows ?? []) console.log(`  material sweep ${r.view} ${r.level}: gpu ${r.gpuMs?.p50 ?? "-"}/${r.gpuMs?.p95 ?? "-"} ms, fine contrast ${r.fineContrast}, colour shift ${r.colourShift}, ${(r.bytes / 1e6).toFixed(1)} MB, made in ${r.bakeMs} ms, ready after ${r.readyMs} ms, first ${r.firstFrameMs} ms, cov ${r.coverage}`);
       }
       if (f.particles) {
         const c = f.particles;

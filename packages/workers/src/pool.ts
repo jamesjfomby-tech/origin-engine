@@ -15,10 +15,11 @@
  *
  * SharedArrayBuffer is not used, so the pool needs no cross-origin isolation.
  */
-import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderResult, MaskJob, VoxelJob, VoxelResult } from "./jobs.ts";
+import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderResult, MaskJob, SurfaceJob, VoxelJob, VoxelResult } from "./jobs.ts";
 import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
 import { fieldFor } from "../../voxel/src/mesh.ts";
 import type { VoxelChunkJob } from "../../voxel/src/world.ts";
+import type { BakedSurface, SurfaceMaterial } from "../../materials/src/surfaces.ts";
 import type { SurfaceSpec } from "../../terrain/src/surface.ts";
 
 export interface WorkerLike {
@@ -182,7 +183,7 @@ export class GenerationPool {
   }
 
   /** Queue a job. Lower priority runs first. Returns the job id. */
-  submit(job: Omit<LadderJobInput, "id"> | Omit<GrassJob, "id"> | Omit<VoxelJob, "id"> | Omit<MaskJob, "id">, priority = 0): number {
+  submit(job: Omit<LadderJobInput, "id"> | Omit<GrassJob, "id"> | Omit<VoxelJob, "id"> | Omit<MaskJob, "id"> | Omit<SurfaceJob, "id">, priority = 0): number {
     const full = { ...job, id: this.nextId++ } as GenerationJob;
     this.stats.submitted++;
     if (!this.healthy) {
@@ -274,6 +275,11 @@ export class GenerationPool {
     return new VoxelBuilderAdapter(this);
   }
 
+  /** Builder for SurfaceLibrary: material textures, behind all geometry in the queue. */
+  surfaceBuilder(): SurfaceBuilderAdapter {
+    return new SurfaceBuilderAdapter(this);
+  }
+
   terminate(): void {
     for (const s of this.slots) {
       s.worker?.terminate();
@@ -332,6 +338,25 @@ export class GrassBuilderAdapter {
   }
   failed(): { cx: number; cz: number }[] {
     return this.pool.takeLost("grass");
+  }
+}
+
+export class SurfaceBuilderAdapter {
+  private pool: GenerationPool;
+  constructor(pool: GenerationPool) {
+    this.pool = pool;
+  }
+  get healthy(): boolean {
+    return this.pool.healthy;
+  }
+  request(material: SurfaceMaterial, size: number): void {
+    this.pool.submit({ kind: "surface", material, size }, 1e6);
+  }
+  collect(): BakedSurface[] {
+    return this.pool.take("surface");
+  }
+  failed(): { name: string; size: number }[] {
+    return this.pool.takeLost("surface").map((j) => ({ name: j.material.name, size: j.size }));
   }
 }
 

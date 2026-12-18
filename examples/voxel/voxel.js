@@ -107,9 +107,17 @@ const ATT = new K.AttentionMap();
 const O = { world: B.createWorld(WORLD), calls: 0, ground: 1, streamMs: 0 };
 O.vox = new K.VoxelWorld({ spec: SPEC, levels: 5, cells: 16, baseVoxel: 1, radius: 2, attention: (x, y, z) => ATT.importance(x, y, z) });
 O.ladder = new K.HorizonLadder(START.x, START.z, { height: F.height, color: SURF.color, levels: 4, gridCells: 64, baseSpacing: 16 });
-O.hole = B.holedGroundMaterial();
+// Surface materials (slice 47): grass, straw, soil, rock, snow and bark with real relief and shine on
+// Origin's half; the baseline keeps plain vertex colours. The textures are made here, in a worker of their
+// own so a dig never waits behind one, and stream in at the size the governor's level asks for.
+const TEXPOOL = K.GenerationPool.browser(K.source, { size: 1, maxInFlight: 1, timeoutMs: 20000 });
+const SURFACES = new K.SurfaceView(B, new K.SurfaceLibrary(K.SURFACE_MATERIALS, TEXPOOL.surfaceBuilder(), () => performance.now()), { now: () => performance.now() });
+O.hole = B.holedGroundMaterial(SURFACES.material());
 O.ladderView = B.ladderView(O.world, O.ladder, O.hole.material);
-O.view = B.voxelView(O.world, O.vox);
+O.view = B.voxelView(O.world, O.vox, SURFACES.material());
+// Benchmarks also time the ground without materials, under the same shadows and weather.
+const OLD_GROUND = BENCH ? B.groundMaterial() : null;
+if (OLD_GROUND) { const m = new T3.Mesh(new T3.BufferGeometry(), OLD_GROUND); m.visible = false; O.world.ground.add(m); }
 const L = { world: B.createWorld(WORLD), calls: 0, ground: 1, streamMs: 0 };
 L.vox = new K.TypicalVoxelStreamer({ spec: SPEC, viewChunks: 8, voxel: 2 });
 L.view = B.voxelView(L.world, L.vox);
@@ -364,9 +372,13 @@ function stream(x, y, z, ms, inflight, originMs = ms) {
   L.view.sync();
   const t2 = performance.now();
   if (PLANTS) streamPlants(x, z);
+  const t3 = performance.now();
+  TEXPOOL.tick(); SURFACES.update(!VQ);
+  const texMs = performance.now() - t3;
+  if (BENCH && VQ) rec.surfMs.push(+texMs.toFixed(3));
   POOL.tick();
   pendingHandler += POOL.stats.handlerMs - lastHandler; lastHandler = POOL.stats.handlerMs;
-  O.streamMs = t1 - t0; L.streamMs = t2 - t1;
+  O.streamMs = t1 - t0 + texMs; L.streamMs = t2 - t1;
 }
 
 // ---------- 24.1: residency and hidden calibration while the loading screen is up ----------
@@ -392,6 +404,8 @@ const cal = new K.Calibrator({
   }),
 });
 const loadT0 = performance.now();
+// The likely size is made while the ground loads.
+{ const e = K.SURFACE_LEVELS[Math.min(START_PROFILE.level, K.SURFACE_LEVELS.length - 1)]; SURFACES.setLevel(e); }
 await new Promise((resolve) => {
   let calibrating = false;
   const tick = () => {
@@ -527,7 +541,7 @@ const FXP = {
 // Camp fires: one by the start, one where players gather (placed when Together begins). Rain beats the
 // flames down and thickens the smoke.
 const FIRES = [];
-const LOG_MATERIAL = [0, 1].map(() => new T3.MeshLambertMaterial({ color: '#43301f' }));
+const LOG_MATERIAL = [SURFACES.material({ only: 'bark', color: '#43301f' }), new T3.MeshLambertMaterial({ color: '#43301f' })];
 const LOG = new T3.CylinderGeometry(0.06, 0.075, 0.75, 7);
 function campFire(i, x, z) {
   let f = FIRES[i];
@@ -600,6 +614,7 @@ VQ = new K.VisualQuality([
   { id: 'weather', label: 'Weather', levels: K.WEATHER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
   { id: 'characters', label: 'Characters', levels: K.CHARACTER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
   { id: 'particles', label: 'Particles', levels: K.PARTICLE_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
+  { id: 'materials', label: 'Materials', levels: K.SURFACE_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
 ], CAL.level);
 const fx = { rebuilt: [], gpu: { origin: [], baseline: [] }, waterBuildMs };
 function applyShadows() {
@@ -613,10 +628,13 @@ function applyPost() { POST.setLevel(VQ.setting('post')); }
 function applyWater() { O.water.setLevel(VQ.setting('water')); }
 function applyPlants() { O.plants.setLevel(VQ.setting('plants')); }
 function applyParticles() { O.parts.setLevel(VQ.setting('particles')); }
+function applyMaterials() { SURFACES.setLevel(VQ.setting('materials')); }
 function applyCharacters() { O.chars.setLevel(VQ.setting('characters')); }
 function applyWeather() { O.weather.setLevel(VQ.setting('weather')); }
-VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); else if (c.effect === 'weather') applyWeather(); else if (c.effect === 'characters') applyCharacters(); else if (c.effect === 'particles') applyParticles(); };
-applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); applyParticles();
+VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); else if (c.effect === 'weather') applyWeather(); else if (c.effect === 'characters') applyCharacters(); else if (c.effect === 'particles') applyParticles(); else if (c.effect === 'materials') applyMaterials(); };
+applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); applyParticles(); applyMaterials();
+// No frame of play without a texture: wait for the set (or the reason there is none).
+{ const t0 = performance.now(); while (!SURFACES.settled && performance.now() - t0 < 8000) { TEXPOOL.tick(); SURFACES.update(true); await new Promise((r) => setTimeout(r, 4)); } fx.surfaceWaitMs = +(performance.now() - t0).toFixed(1); }
 // The start area's plants are made while the loading screen is still up.
 { const t0 = performance.now(); PLANTS.update(START.x, START.z, {}); streamPlants(START.x, START.z); fx.plantFillMs = +(performance.now() - t0).toFixed(1); }
 // Time of day: a day passes in under five minutes. One lap of the tour runs from 13:00
@@ -650,6 +668,9 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
   const at = (id, g) => { const e = VQ.effects.get(id); return e.levels[e.byGovernor[Math.min(g, e.byGovernor.length - 1)]]; };
   camera.position.set(...POSES[0].at); camera.lookAt(...POSES[0].look);
   fx.warm = [];
+  // The fires may be out of view here: draw them anyway, so their bark compiles now and not when first seen.
+  const logs = FIRES.flatMap((f) => f.logs.flatMap((g) => g.children));
+  for (const m of logs) m.frustumCulled = false;
   O.plants.warm(true); L.plants.warm(true); O.chars.warm(true); L.chars.warm(true); O.parts.warm(true); L.parts.warm(true);
   O.weather.warm(true); L.weather.warm(true); O.water.warm(true); L.water.warm(true); updateSky(true);
   B.render(L.world, camera, split === 'x' ? [0, 0, W / 2, Hh] : [0, Hh / 2, W, Hh / 2]);
@@ -662,6 +683,7 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
   }
   O.plants.warm(false); L.plants.warm(false); O.chars.warm(false); L.chars.warm(false); O.parts.warm(false); L.parts.warm(false);
   O.weather.warm(false); L.weather.warm(false); O.water.warm(false); L.water.warm(false);
+  for (const m of logs) m.frustumCulled = true;
   applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyCharacters(); applyParticles(); O.plants.sync(START.x, START.z);
 }
 applyLevel(G.level);
@@ -849,6 +871,7 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
   const wv = VQ.inspect().find((e) => e.id === 'water');
   const xv = VQ.inspect().find((e) => e.id === 'weather');
   const cv = VQ.inspect().find((e) => e.id === 'characters');
+  const mtv = VQ.inspect().find((e) => e.id === 'materials');
   const ptv = VQ.inspect().find((e) => e.id === 'particles');
   return [
     { kind: 'label', id: 'shadows-why', text: v.pinned ? `Shadows: ${v.name}, held by you.` : `Shadows: ${v.name}, chosen for this device. ${v.why}`, tone: 'dim' },
@@ -875,6 +898,10 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
       options: [{ value: 'auto', label: 'Automatic' }, ...K.CHARACTER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('characters', clock); else VQ.pin('characters', +val, clock); UI.invalidate(); } },
     { kind: 'label', id: 'particles-why', text: O.parts.mode === 'plain' ? `Particles are plain: ${O.parts.reason}` : ptv.pinned ? `Particles: ${ptv.name}, held by you.` : `Particles: ${ptv.name}, chosen for this device. ${ptv.why}`, tone: 'dim' },
+    { kind: 'label', id: 'materials-why', text: SURFACES.mode === 'plain' ? `Materials are plain: ${SURFACES.reason}` : `${mtv.pinned ? `Materials: ${mtv.name}, held by you.` : `Materials: ${mtv.name}, chosen for this device. ${mtv.why}`} ${SURFACES.library.reason}`, tone: 'dim' },
+    { kind: 'choice', id: 'materials', label: 'Materials', value: mtv.pinned ? String(mtv.level) : 'auto',
+      options: [{ value: 'auto', label: 'Automatic' }, ...K.SURFACE_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
+      onChange: (val) => { if (val === 'auto') VQ.unpin('materials', clock); else VQ.pin('materials', +val, clock); UI.invalidate(); } },
     { kind: 'choice', id: 'particles', label: 'Particles', value: ptv.pinned ? String(ptv.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.PARTICLE_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('particles', clock); else VQ.pin('particles', +val, clock); UI.invalidate(); } },
@@ -1263,7 +1290,7 @@ function trackEdits() {
   if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
   if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { partEvents: [], partO: [], partL: [], partStats: [], charO: [], charL: [], charStats: [], editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [], veg: [] };
+const rec = { surfMs: [], partEvents: [], partO: [], partL: [], partStats: [], charO: [], charL: [], charStats: [], editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [], veg: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -1411,6 +1438,7 @@ function loop(now) {
     // Tagged with the shadow level it was drawn at; results arrive a few frames later.
     GPU.begin(`o${VQ.level('shadows')}.${VQ.level('post')}.${VQ.level('water')}`);
     if (BENCH) { const k = `${PHASES[tour.i].name}/${WX.now.kind}`; (fx.wxFrames ??= {})[k] = (fx.wxFrames[k] ?? 0) + 1; fx.wxReadable = Math.min(fx.wxReadable ?? 1, WX.look.readability); fx.floodPeak = Math.max(fx.floodPeak ?? 0, WX.now.flood); if (tour.alt < 4) { const f = underfoot('dry'); (fx.underfoot ??= {})[f] = (fx.underfoot[f] ?? 0) + 1; } }
+    if (BENCH && SURFACES.mode === 'textured' && !SURFACES.current) fx.untextured = (fx.untextured ?? 0) + 1;
     O.water.update(camera, half[1], clock / 1000);
     O.calls = POST.render(O.world, camera, half[1]).calls;
     GPU.end();
@@ -1518,6 +1546,7 @@ async function finish() {
       weather: { mode: O.weather.mode, reason: O.weather.reason, levels: K.WEATHER_LEVELS.map((l) => l.name), stats: { ...O.weather.stats }, baseline: { ...L.weather.stats }, frames: fx.wxFrames ?? {}, minReadability: fx.wxReadable ?? null, floods: { pools: FLOODS.pools.length, buildMs: floodBuildMs, vertices: floodMesh.depth.length, peak: +(fx.floodPeak ?? 0).toFixed(3), maxStepMs: +(fx.floodMs ?? 0).toFixed(2) }, underfoot: fx.underfoot ?? {}, sweep: fx.weatherSweep ?? null },
       characters: { mode: O.chars.mode, reason: O.chars.reason, levels: K.CHARACTER_LEVELS.map((l) => l.name), typical: TYPICAL_CHARACTERS.name, paletteBytes: O.chars.paletteBytes, origin: { ...O.chars.stats }, baseline: { ...L.chars.stats }, msOrigin: rec.charO, msBaseline: rec.charL, tour: rec.charStats, sweep: fx.crowdSweep ?? null },
       particles: { mode: O.parts.mode, reason: O.parts.reason, levels: K.PARTICLE_LEVELS.map((l) => l.name), origin: { ...O.parts.field.stats }, baseline: { ...L.parts.field.stats }, msEvents: rec.partEvents, msOrigin: rec.partO, msBaseline: rec.partL, tour: rec.partStats, sweep: fx.particleSweep ?? null },
+      materials: { mode: SURFACES.mode, reason: SURFACES.reason, levels: K.SURFACE_LEVELS.map((l) => l.name), texels: SURFACES.current?.size ?? 0, bytes: SURFACES.bytes, stats: { ...SURFACES.stats }, library: { ...SURFACES.library.stats }, libraryReason: SURFACES.library.reason, workerMs: +TEXPOOL.stats.workerMs.toFixed(0), waitMs: fx.surfaceWaitMs, msFrame: rec.surfMs, untexturedFrames: fx.untextured ?? 0, sweep: fx.surfaceSweep ?? null },
       water: { mode: O.water.mode, reason: O.water.reason, bodies: WATER.bodies, cascades: WATER.cascades.map((c) => ({ body: c.body, drop: +c.drop.toFixed(1) })), notes: WATER.notes, stats: O.water.stats, compiled: O.water.compiled(), wetFrames: fx.wetFrames ?? 0, wetPhases: fx.wetPhases ?? {}, buildMs: fx.waterBuildMs, sweep: fx.waterSweep ?? null }, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
       sweep: fx.sweep ?? null, warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, gpu: fx.gpu, unadoptedMax: fx.unadoptedMax ?? 0,
       changes: VQ.log.slice(), now: VQ.inspect(), sky: { startHour: SKY.startHour, secondsPerHour: SKY.secondsPerHour, endHour: +skyNow.hour.toFixed(2) },
@@ -1579,7 +1608,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, CAST, crowdSweep, particleSweep, FXP, FIRES, campFire, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, CAST, crowdSweep, particleSweep, surfaceSweep, SURFACES, TEXPOOL, FXP, FIRES, campFire, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
@@ -1826,6 +1855,62 @@ async function crowdSweep(raf, rect) {
   O.chars.setLevel(keep); O.chars.update([], view, 0);
   return { ...CROWD, noneGpuMs: sum(times.none ?? []), rows };
 }
+// Every level of the surface materials, the same shader with its textures off, and the plain ground there
+// was before (the far horizon keeps the new light), each drawn in a new random order each round: standing, over a fresh pit, and from a height.
+// Pixels: how much fine contrast the ground has, and how far its average colour moves (it should not).
+async function surfaceSweep(raf, rect) {
+  const gl = B.renderer.getContext(), pr = B.renderer.getPixelRatio(), keep = SURFACES.level;
+  WX.fixed = 'clear'; SKY.fixed = 15.5;
+  const cases = [];
+  // Largest last, so the set the tour wants is the one left in the library.
+  for (const level of [...K.SURFACE_LEVELS].reverse()) {
+    const bake0 = TEXPOOL.stats.workerMs, t0 = performance.now();
+    SURFACES.setLevel(level);
+    while (SURFACES.current?.size !== level.size && performance.now() - t0 < 20000) { await raf(); TEXPOOL.tick(); SURFACES.update(); }
+    cases.unshift({ level: K.SURFACE_LEVELS.indexOf(level), name: level.name, set: level, bytes: SURFACES.bytes, bakeMs: +(TEXPOOL.stats.workerMs - bake0).toFixed(0), readyMs: +(performance.now() - t0).toFixed(0), tex: SURFACES.detach() });
+  }
+  cases.push({ level: 'no textures', name: 'the same light, no textures', set: K.SURFACE_LEVELS[3], tex: null }, { level: 'before', name: 'plain ground, as before', old: true, set: K.SURFACE_LEVELS[3], tex: null });
+  const own = O.view.material;
+  const use = (c) => { SURFACES.show(c.tex, c.set); for (const m of O.view.group.children) m.material = c.old ? OLD_GROUND : own; };
+  const gy = col.groundY(START.x, START.z) ?? F.height(START.x, START.z);
+  const views = [
+    { name: 'eye level', at: [START.x, gy + 1.8, START.z], look: [START.x + 1, gy - 0.4, START.z - 9] },
+    { name: 'overhead', at: [START.x + 30, gy + 45, START.z + 30], look: [START.x - 20, gy, START.z - 30] },
+  ];
+  const [X, Y, RW, RH] = rect.map((v) => Math.round(v * pr));
+  const grab = () => { const px = new Uint8Array(RW * RH * 4); gl.readPixels(X, Y, RW, RH, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+  const draw = () => { O.water.update(camera, rect, 0); POST.render(O.world, camera, rect); };
+  let s = 5; const r = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
+  const rows = [];
+  for (const v of views) {
+    camera.position.set(...v.at); camera.lookAt(...v.look); camera.updateMatrixWorld(); updateSky(true);
+    VQ.pin('post', 4, 0);
+    // The lower 40% of the picture is ground in both views.
+    const look = (px) => { let n = 0, fine = 0; const mean = [0, 0, 0], l = (i) => px[i] * 0.21 + px[i + 1] * 0.72 + px[i + 2] * 0.07; for (let y = 0; y < RH * 0.4 - 1; y++) for (let x = 0; x < RW - 1; x++) { const i = (y * RW + x) * 4; n++; fine += Math.abs(l(i) - l(i + 4)) + Math.abs(l(i) - l(i + RW * 4)); for (let a = 0; a < 3; a++) mean[a] += px[i + a]; } return { fine: fine / n / 2, mean: mean.map((q) => q / n) }; };
+    const list = [];
+    for (const c of cases) {
+      use(c); await raf(); const t0 = performance.now(); draw(); syncFrame(); const first = performance.now() - t0; draw();
+      const p = look(grab());
+      list.push({ view: v.name, level: c.level, name: c.name, firstFrameMs: +first.toFixed(1), fineContrast: +p.fine.toFixed(2), mean: p.mean, coverage: +(await probe.measure(O.world, camera)).toFixed(4), bytes: c.bytes ?? 0, bakeMs: c.bakeMs ?? null, readyMs: c.readyMs ?? null });
+    }
+    const flat = list.find((q) => q.level === 'no textures').mean;
+    for (const q of list) { q.colourShift = +Math.max(...q.mean.map((m, a) => Math.abs(m - flat[a]))).toFixed(1); q.mean = q.mean.map((m) => +m.toFixed(1)); }
+    VQ.unpin('post', 0); VQ.pin('post', 0, 0);
+    GPU.poll(); GPU.results.length = 0;
+    const times = {}, collect = () => { GPU.poll(); for (const q of GPU.results) (times[q.tag] ??= []).push(q.ms); GPU.results.length = 0; };
+    for (let round = 0; round < 50; round++) {
+      const order = [...cases.keys()];
+      for (let k = order.length - 1; k > 0; k--) { const q = Math.floor(r() * (k + 1)); [order[k], order[q]] = [order[q], order[k]]; }
+      for (const i of order) { use(cases[i]); await raf(); GPU.begin('m' + i); draw(); GPU.end(); collect(); }
+    }
+    for (let i = 0; i < 12; i++) { await raf(); collect(); }
+    list.forEach((q, i) => { const a = (times['m' + i] ?? []).sort((x, y) => x - y); q.gpuMs = a.length ? { n: a.length, p50: +a[a.length >> 1].toFixed(3), p95: +a[Math.floor(0.95 * (a.length - 1))].toFixed(3) } : null; });
+    rows.push(...list);
+  }
+  use(cases[0]); for (const c of cases.slice(1)) { c.tex?.albedo.dispose(); c.tex?.detail.dispose(); }
+  SURFACES.setLevel(keep);
+  return { hour: 15.5, rows };
+}
 async function fxSweep() {
   const raf = () => new Promise((r) => requestAnimationFrame(r));
   const gy = col.groundY(START.x, START.z) ?? F.height(START.x, START.z);
@@ -2000,6 +2085,7 @@ async function fxSweep() {
   fx.weatherSweep = await weatherSweep(raf, rect);
   fx.crowdSweep = await crowdSweep(raf, rect);
   fx.particleSweep = await particleSweep(raf, rect);
+  fx.surfaceSweep = await surfaceSweep(raf, rect);
   VQ.reset(0);
   SKY.fixed = null; WX.fixed = null;
   // Back to automatic: the rig is rebuilt with new shadow maps. Draw that once here and record

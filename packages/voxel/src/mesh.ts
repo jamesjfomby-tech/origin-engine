@@ -24,6 +24,8 @@ export interface ChunkMesh {
   positions: Float32Array;
   normals: Float32Array;
   colors: Float32Array;
+  /** How far below the unedited ground each vertex is, m: what a cut lays bare. */
+  depths: Float32Array;
   indices: Uint32Array;
   /** Vertices. Zero for a chunk with no surface in it. */
   count: number;
@@ -120,7 +122,7 @@ export class ChunkMesher {
     // Wait at most one call for a frame with room; a pass larger than the whole budget runs anyway.
     if (deadline !== Infinity && this.now() + ChunkMesher.meshEstimateMs > deadline && this.waits++ < 1) return false;
     const t1 = this.now();
-    this.result = this.signs === 3 ? this.mesh() : { positions: new Float32Array(0), normals: new Float32Array(0), colors: new Float32Array(0), indices: new Uint32Array(0), count: 0 };
+    this.result = this.signs === 3 ? this.mesh() : { positions: new Float32Array(0), normals: new Float32Array(0), colors: new Float32Array(0), depths: new Float32Array(0), indices: new Uint32Array(0), count: 0 };
     this.meshMs = this.now() - t1;
     if (this.signs === 3) ChunkMesher.meshEstimateMs = ChunkMesher.meshEstimateMs * 0.9 + this.meshMs * 0.1;
     return true;
@@ -136,6 +138,7 @@ export class ChunkMesher {
     const pos: number[] = [];
     const nor: number[] = [];
     const col: number[] = [];
+    const deep: number[] = [];
     const corner = new Float32Array(8);
     for (let k = 0; k < cellsPerSide; k++) {
       for (let j = 0; j < cellsPerSide; j++) {
@@ -174,8 +177,9 @@ export class ChunkMesher {
           vertexOf[(k * cellsPerSide + j) * cellsPerSide + i] = pos.length / 3;
           pos.push(x, y, z);
           nor.push(-gx / gl, -gy / gl, -gz / gl);
-          const [r, g, b] = field.color(x, y, z, field.height(x, z));
+          const ground = field.height(x, z), [r, g, b] = field.color(x, y, z, ground);
           col.push(r, g, b);
+          deep.push(ground - y);
         }
       }
     }
@@ -245,6 +249,7 @@ export class ChunkMesher {
       positions: new Float32Array(pos),
       normals: new Float32Array(nor),
       colors: new Float32Array(col),
+      depths: new Float32Array(deep),
       indices: new Uint32Array(idx),
       count: pos.length / 3,
     };

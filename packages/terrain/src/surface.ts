@@ -29,6 +29,11 @@ export function hexToLinear(hex: string): [number, number, number] {
   return [ch((v >> 16) & 255), ch((v >> 8) & 255), ch(v & 255)];
 }
 
+/** Height bands of the ground's colours and materials: offset and width, m. Colour and texture share them. */
+export const SURFACE_BANDS = { mid: [18, 26], gold: [-4, 14], rock: [-18, 10], snow: [-32, 8] } as const;
+/** Moves the bands up and down across the land, so no line follows a height exactly. */
+export const surfaceWave = (x: number, z: number) => Math.sin(x * 0.05 + z * 0.031) * 2 + Math.sin(x * 0.17 - z * 0.13);
+
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 
 export function surfaceHeight(spec: SurfaceSpec): (x: number, z: number) => number {
@@ -44,11 +49,11 @@ export function surfaceColor(spec: SurfaceSpec): (x: number, y: number, z: numbe
   const rock = hexToLinear(p.rock);
   const snow = hexToLinear(p.snow);
   return (x, y, z) => {
-    const n = Math.sin(x * 0.05 + z * 0.031) * 2 + Math.sin(x * 0.17 - z * 0.13);
-    const t1 = clamp01((y + 18 + n) / 26);
-    const t2 = clamp01((y - 4 + n) / 14);
-    const t3 = clamp01((y - 18 + n) / 10);
-    const t4 = clamp01((y - 32 + n) / 8);
+    const n = surfaceWave(x, z), B = SURFACE_BANDS;
+    const t1 = clamp01((y + B.mid[0] + n) / B.mid[1]);
+    const t2 = clamp01((y + B.gold[0] + n) / B.gold[1]);
+    const t3 = clamp01((y + B.rock[0] + n) / B.rock[1]);
+    const t4 = clamp01((y + B.snow[0] + n) / B.snow[1]);
     const out: [number, number, number] = [0, 0, 0];
     for (let i = 0; i < 3; i++) {
       let c = low[i]! + (mid[i]! - low[i]!) * t1;

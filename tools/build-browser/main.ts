@@ -40,6 +40,8 @@ const entries = [
   "packages/voxel/src/mesh.ts",
   "packages/voxel/src/world.ts",
   "packages/voxel/src/baseline.ts",
+  "packages/materials/src/surfaces.ts",
+  "packages/renderer/src/surfaces.ts",
   "packages/workers/src/jobs.ts",
   "packages/workers/src/pool.ts",
   "packages/vegetation/src/field.ts",

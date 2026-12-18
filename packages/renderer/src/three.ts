@@ -271,17 +271,16 @@ export class ThreeBackend {
   }
 
   /** Draws a VoxelWorld's (or a baseline streamer's) chunk meshes. */
-  voxelView(world: ThreeWorld, source: { chunks: Map<string, VoxelChunkLike> }): VoxelView {
-    return new VoxelView(this, world, source);
+  voxelView(world: ThreeWorld, source: { chunks: Map<string, VoxelChunkLike> }, material?: any): VoxelView {
+    return new VoxelView(this, world, source, material);
   }
 
   /**
    * Ground material with a square hole: nothing inside [x0, z0, x1, z1] is drawn. The voxel
    * horizon impostor uses it so it is drawn only beyond the voxel levels. null: no hole.
    */
-  holedGroundMaterial(): { material: any; setHole(square: [number, number, number, number] | null): void } {
+  holedGroundMaterial(material: any = this.groundMaterial()): { material: any; setHole(square: [number, number, number, number] | null): void } {
     const T = this.THREE;
-    const material = this.groundMaterial();
     const planes = [new T.Plane(new T.Vector3(-1, 0, 0), 0), new T.Plane(new T.Vector3(1, 0, 0), 0), new T.Plane(new T.Vector3(0, 0, -1), 0), new T.Plane(new T.Vector3(0, 0, 1), 0)];
     material.clipIntersection = true;
     if ("localClippingEnabled" in this.renderer) this.renderer.localClippingEnabled = true;
@@ -521,7 +520,7 @@ export class ChunkView {
  */
 export interface VoxelChunkLike {
   key: string;
-  mesh: { positions: Float32Array; normals: Float32Array; colors: Float32Array; indices: Uint32Array; count: number } | null;
+  mesh: { positions: Float32Array; normals: Float32Array; colors: Float32Array; depths?: Float32Array; indices: Uint32Array; count: number } | null;
   revision: number;
   visible: boolean;
 }
@@ -536,16 +535,16 @@ export class VoxelView {
   private b: ThreeBackend;
   private source: { chunks: Map<string, VoxelChunkLike> };
   private meshes = new Map<string, any>();
-  private material: any;
+  readonly material: any;
   uploads = 0;
   /** Shadow flags for chunk meshes, set on each new mesh (slice 47 sun shadows). */
   castShadow = false;
   receiveShadow = false;
 
-  constructor(b: ThreeBackend, world: ThreeWorld, source: { chunks: Map<string, VoxelChunkLike> }) {
+  constructor(b: ThreeBackend, world: ThreeWorld, source: { chunks: Map<string, VoxelChunkLike> }, material = b.groundMaterial()) {
     this.b = b;
     this.source = source;
-    this.material = b.groundMaterial();
+    this.material = material;
     this.group = new b.THREE.Group();
     world.ground.add(this.group);
   }
@@ -570,6 +569,8 @@ export class VoxelView {
         g.setAttribute("position", new T.BufferAttribute(c.mesh.positions, 3));
         g.setAttribute("normal", new T.BufferAttribute(c.mesh.normals, 3));
         g.setAttribute("color", new T.BufferAttribute(c.mesh.colors, 3));
+        // Only surface materials read it; a mesh without it reads as uncut ground.
+        if (c.mesh.depths && this.material.userData?.surfaced) g.setAttribute("aDepth", new T.BufferAttribute(c.mesh.depths, 1));
         g.setIndex(new T.BufferAttribute(c.mesh.indices, 1));
         g.computeBoundingSphere();
         if (m) {
