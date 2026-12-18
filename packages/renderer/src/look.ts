@@ -57,7 +57,10 @@ export function applySky(b: ThreeBackend, world: ThreeWorld, sky: SkyState, key 
       const u = sky.sunDirection;
       disc.position.set(u[0] * radius * 0.9, u[1] * radius * 0.9, u[2] * radius * 0.9);
       disc.lookAt(0, 0, 0);
-      disc.visible = sky.elevation > -2;
+      disc.visible = sky.elevation > -2 && (sky.cloud ?? 0) < 0.95;
+      // Cloud fades the disc into the sky behind it.
+      const own = (disc.userData.color ??= disc.material.color.clone());
+      disc.material.color.copy(own).lerp(mid, clamp(sky.cloud ?? 0));
     }
   }
 }

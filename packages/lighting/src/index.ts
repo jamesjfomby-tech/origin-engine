@@ -85,6 +85,8 @@ export interface SkyState {
   sky: { top: string; mid: string; horizon: string };
   /** Light on a lit surface relative to golden hour (key + hemisphere). */
   light: number;
+  /** Cloud cover, 0 to 1, when weather is on it (overcast() in weather.ts). Hides the sun's disc. */
+  cloud?: number;
 }
 
 interface SkyKey {

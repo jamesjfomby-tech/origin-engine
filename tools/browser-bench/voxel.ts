@@ -100,6 +100,7 @@ function summarizeFx(fx: any) {
     post: fx.post ?? null,
     water: fx.water ?? null,
     plants: summarizePlants(fx.plants),
+    weather: fx.weather ?? null,
     warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, unadoptedMax: fx.unadoptedMax, changes: fx.changes, now: fx.now, sky: fx.sky,
   };
 }
@@ -395,6 +396,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         console.log(`  post ${f.post.mode} (hdr ${f.post.hdr}, ${f.post.compiled} programs): ${f.post.reason}; warm while loading ${JSON.stringify((f.warm ?? []).map((w: any) => w.ms))} ms`);
         console.log(`  post sweep ${ps}`);
         console.log(`  tour gpu by post level: ${pl}`);
+      }
+      if (f.weather) {
+        const w = f.weather;
+        console.log(`  weather ${w.mode}${w.reason ? ` (${w.reason})` : ""}: frames ${JSON.stringify(w.frames)}; least readability ${w.minReadability}; origin ${JSON.stringify(w.stats)}`);
+        for (const r of w.sweep?.rows ?? []) console.log(`  weather sweep ${r.kind}/${r.level}: gpu ${r.gpuMs?.p50 ?? "-"} p95 ${r.gpuMs?.p95 ?? "-"} ms, first ${r.firstFrameMs} ms, drops ${r.drops}+${r.splashes}, rain pixels ${r.rainPixels}, readable ${r.readable} (promised ${r.promised}), cov ${r.coverage}`);
       }
       if (f.plants) {
         const p = f.plants;

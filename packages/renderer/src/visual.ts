@@ -114,6 +114,27 @@ export const PLANT_LEVELS: PlantLevel[] = [
   { name: "trees to 130 m", trees: 130, bushes: 50, ferns: 0, detail: 30 },
 ];
 
+export interface WeatherLevel extends EffectLevel {
+  /** Rain streaks in the air around the camera at full rain. */
+  drops: number;
+  /** Splashes on the ground and water at full rain. */
+  splashes: number;
+  /** Wet ground: 0 darkens, 1 also reflects the sky, 2 adds puddles. */
+  sheen: 0 | 1 | 2;
+}
+
+/**
+ * How weather is drawn, richest first. There is no "off" and no level changes the weather itself:
+ * light, fog, wet darkening and rain are the same world for everyone; a lower level draws fewer
+ * streaks and plainer wet ground.
+ */
+export const WEATHER_LEVELS: WeatherLevel[] = [
+  { name: "dense rain, splashes, puddles", drops: 7000, splashes: 900, sheen: 2 },
+  { name: "rain, splashes, wet sheen", drops: 4500, splashes: 400, sheen: 1 },
+  { name: "rain, wet sheen", drops: 2500, splashes: 0, sheen: 1 },
+  { name: "light rain, darker ground", drops: 1200, splashes: 0, sheen: 0 },
+];
+
 export interface EffectSpec<L extends EffectLevel = EffectLevel> {
   id: string;
   label: string;

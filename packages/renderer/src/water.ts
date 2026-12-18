@@ -343,6 +343,9 @@ export class WaterView {
     const prevScissor = r.getScissorTest();
     r.setScissorTest(false);
     this.group.visible = false;
+    // Rain hangs in the air around the real camera: it has no place in a mirror or the lakebed.
+    const overlays = this.world.scene.children.filter((o: any) => o.visible && o.userData.overlay);
+    for (const o of overlays) o.visible = false;
     const sky = this.world.sky;
     let reflected = false, refracted = false;
     try {
@@ -377,6 +380,7 @@ export class WaterView {
     } finally {
       if (sky) sky.position.copy(cam);
       this.group.visible = true;
+      for (const o of overlays) o.visible = true;
       r.setRenderTarget(prevTarget);
       r.setScissorTest(prevScissor);
     }

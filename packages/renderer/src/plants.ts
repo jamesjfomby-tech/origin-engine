@@ -459,8 +459,11 @@ export class VegetationProbe {
     scene.background = new T.Color(0, 0, 0);
     scene.fog = null;
     if (world.sky) world.sky.visible = false;
+    const overlays: any[] = [];
     scene.traverse((o: any) => {
-      if (!o.isMesh || o === world.sky || o.parent === world.sky) return;
+      // Rain is drawn over the scene, it is not a surface in it.
+      if (o.userData.overlay && o.visible) { o.visible = false; overlays.push(o); }
+      if (!o.isMesh || o === world.sky || o.parent === world.sky || o.userData.overlay) return;
       swapped.push([o, o.material]);
       o.material = this.mask(o.material, vegSet.has(o), maxDist);
     });
@@ -478,6 +481,7 @@ export class VegetationProbe {
     r.setScissorTest(scissor);
     if (r.shadowMap) r.shadowMap.autoUpdate = shadowAuto;
     for (const [o, m] of swapped) o.material = m;
+    for (const o of overlays) o.visible = true;
     scene.background = saved.bg;
     scene.fog = saved.fog;
     if (world.sky) world.sky.visible = saved.sky;

@@ -448,7 +448,10 @@ function streamPlants(x, z) {
   const edits = O.vox.edits;
   if (edits.length !== plantEdits) {
     if (edits.length < plantEdits) for (const c of PLANTS.cells.values()) PLANTS.invalidate((c.cx + 0.5) * PLANTS.cellSize, (c.cz + 0.5) * PLANTS.cellSize, 1);
-    else for (let i = plantEdits; i < edits.length; i++) PLANTS.invalidate(edits[i].x, edits[i].z, edits[i].r + 2);
+    else for (let i = plantEdits; i < edits.length; i++) {
+      PLANTS.invalidate(edits[i].x, edits[i].z, edits[i].r + 2);
+      O.weather?.invalidate(edits[i].x, edits[i].z, edits[i].r + 1); L.weather?.invalidate(edits[i].x, edits[i].z, edits[i].r + 1);
+    }
     plantGround = K.editedHeight(F, edits); plantEdits = edits.length;
   }
   PLANTS.update(x, z, { maxCells: 6, maxMs: 0.4 });
@@ -461,11 +464,25 @@ function streamPlants(x, z) {
 O.water = new K.WaterView(B, O.world, WATER, { nearDetail: () => [O.view.group, O.world.grass, O.plants.group] });
 L.water = new K.WaterView(B, L.world, WATER);
 L.water.setLevel(K.WATER_LEVELS[K.WATER_LEVELS.length - 1]);
+// Weather: one cycle per lap of the tour, the same on both halves (it is the world's, like the time
+// of day). Rain builds while digging, the storm is over the fight, the ground dries during the
+// flight, and fog lies over Together. Origin's rain and wet ground follow the device; the baseline
+// draws the cheapest level. Rain lands on the edited ground or the lakes, so caves stay dry.
+const LAP_S = 83;
+const WX = { cycle: new K.WeatherCycle([{ kind: 'rain', from: 13, to: 50, fade: 6 }, { kind: 'storm', from: 29, to: 48, fade: 5 }, { kind: 'fog', from: 62, to: 80, fade: 5 }], LAP_S), fixed: null, now: null, look: null };
+const CLEAR_FOG = { fogNear: 260, fogFar: 2400 };
+const rainSurface = (x, z) => { const g = plantGround(x, z), w = WATER.levelAt(x, z); return w === null ? g : Math.max(g, w); };
+const within = (o, g) => { for (let p = o; p; p = p.parent) if (p === g) return true; return false; };
+const wetKind = (side) => (o) => (within(o, side.world.ground) || within(o, side.view.group) ? 'ground' : within(o, side.plants.group) || (side.canopy && within(o, side.canopy.group)) ? 'foliage' : null);
+O.weather = new K.WeatherView(B, O.world, { surface: rainSurface, wet: wetKind(O) });
+L.weather = new K.WeatherView(B, L.world, { surface: rainSurface, wet: wetKind(L) });
+L.weather.setLevel(K.WEATHER_LEVELS[K.WEATHER_LEVELS.length - 1]);
 VQ = new K.VisualQuality([
   { id: 'shadows', label: 'Shadows', levels: K.SHADOW_LEVELS, byGovernor: [0, 1, 2, 3, 4] },
   { id: 'post', label: 'Post-processing', levels: K.POST_LEVELS, byGovernor: [0, 1, 2, 3, 4] },
   { id: 'water', label: 'Water', levels: K.WATER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
   { id: 'plants', label: 'Trees', levels: K.PLANT_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
+  { id: 'weather', label: 'Weather', levels: K.WEATHER_LEVELS, byGovernor: [0, 1, 2, 3, 3] },
 ], CAL.level);
 const fx = { rebuilt: [], gpu: { origin: [], baseline: [] }, waterBuildMs };
 function applyShadows() {
@@ -478,8 +495,9 @@ function applyShadows() {
 function applyPost() { POST.setLevel(VQ.setting('post')); }
 function applyWater() { O.water.setLevel(VQ.setting('water')); }
 function applyPlants() { O.plants.setLevel(VQ.setting('plants')); }
-VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); };
-applyShadows(); applyPost(); applyWater(); applyPlants();
+function applyWeather() { O.weather.setLevel(VQ.setting('weather')); }
+VQ.onChange = (c) => { if (c.effect === 'shadows') applyShadows(); else if (c.effect === 'post') applyPost(); else if (c.effect === 'water') applyWater(); else if (c.effect === 'plants') applyPlants(); else if (c.effect === 'weather') applyWeather(); };
+applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather();
 // The start area's plants are made while the loading screen is still up.
 { const t0 = performance.now(); PLANTS.update(START.x, START.z, {}); streamPlants(START.x, START.z); fx.plantFillMs = +(performance.now() - t0).toFixed(1); }
 // Time of day: a day passes in under five minutes. One lap of the tour runs from 13:00
@@ -488,10 +506,16 @@ const SKY = { turn: -0.68, startHour: 13, secondsPerHour: 12, fixed: null };
 let skyNow = K.skyAt(SKY.startHour, { azimuth: SKY.turn });
 function updateSky(force) {
   const hour = SKY.fixed ?? SKY.startHour + clock / 1000 / SKY.secondsPerHour;
-  skyNow = K.skyAt(hour, { azimuth: SKY.turn });
+  // The sky under the weather: lights, fog, water and haze all take it from here.
+  const wx = WX.now = WX.fixed ? K.steadyWeather(WX.fixed, clock / 1000) : WX.cycle.at(clock / 1000);
+  WX.look = K.weatherLook(wx, CLEAR_FOG);
+  skyNow = K.overcast(K.skyAt(hour, { azimuth: SKY.turn }), wx, WX.look);
   if (force || frame % 6 === 0) { for (const side of [O, L]) { K.applySky(B, side.world, skyNow); side.water.setSky(skyNow); } POST.setSky(skyNow); }
   // Under a lake the fog closes in, on both halves (applySky has just reset the fog colour).
   const wet = WATER.underwater(camera.position.x, camera.position.y, camera.position.z);
+  const hpx = (split === 'x' ? Hh : Hh / 2) * (B.renderer.getPixelRatio?.() ?? 1);
+  O.weather.update(camera, wx, WX.look, skyNow, clock / 1000, hpx, wet);
+  L.weather.update(camera, wx, WX.look, skyNow, clock / 1000, hpx, wet);
   O.water.underwater(wet); L.water.underwater(wet);
   if (wet && !force) { fx.wetFrames = (fx.wetFrames ?? 0) + 1; const ph = PHASES[tour.i].name; (fx.wetPhases ??= {})[ph] = (fx.wetPhases[ph] ?? 0) + 1; }
   SHADOW.update();
@@ -506,16 +530,18 @@ const GPU = new K.GpuTimer(B.backend === 'webgl2' ? B.renderer.getContext() : nu
   camera.position.set(...POSES[0].at); camera.lookAt(...POSES[0].look);
   fx.warm = [];
   O.plants.warm(true); L.plants.warm(true);
+  O.weather.warm(true); L.weather.warm(true); updateSky(true);
   B.render(L.world, camera, split === 'x' ? [0, 0, W / 2, Hh] : [0, Hh / 2, W, Hh / 2]);
   for (let g = 0; g < LADDER.length; g++) {
     const t0 = performance.now();
     SHADOW.setLevel(at('shadows', g)); O.view.castShadow = O.view.receiveShadow = at('shadows', g).cascades > 0;
-    POST.setLevel(at('post', g)); O.water.setLevel(at('water', g)); O.plants.setLevel(at('plants', g)); O.plants.sync(START.x, START.z);
+    POST.setLevel(at('post', g)); O.water.setLevel(at('water', g)); O.plants.setLevel(at('plants', g)); O.plants.sync(START.x, START.z); O.weather.setLevel(at('weather', g));
     O.water.update(camera, rect, 0); POST.render(O.world, camera, rect); syncFrame();
     fx.warm.push({ level: g, ms: +(performance.now() - t0).toFixed(1) });
   }
   O.plants.warm(false); L.plants.warm(false);
-  applyShadows(); applyPost(); applyWater(); applyPlants(); O.plants.sync(START.x, START.z);
+  O.weather.warm(false); L.weather.warm(false);
+  applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); O.plants.sync(START.x, START.z);
 }
 applyLevel(G.level);
 
@@ -699,6 +725,7 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
   const v = VQ.inspect().find((e) => e.id === 'shadows');
   const pv = VQ.inspect().find((e) => e.id === 'post');
   const wv = VQ.inspect().find((e) => e.id === 'water');
+  const xv = VQ.inspect().find((e) => e.id === 'weather');
   return [
     { kind: 'label', id: 'shadows-why', text: v.pinned ? `Shadows: ${v.name}, held by you.` : `Shadows: ${v.name}, chosen for this device. ${v.why}`, tone: 'dim' },
     { kind: 'choice', id: 'shadows', label: 'Shadows', value: v.pinned ? String(v.level) : 'auto',
@@ -712,10 +739,17 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
     { kind: 'choice', id: 'water', label: 'Water', value: wv.pinned ? String(wv.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.WATER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('water', clock); else VQ.pin('water', +val, clock); UI.invalidate(); } },
+    { kind: 'choice', id: 'weather', label: 'Weather', value: WX.fixed ?? 'cycle',
+      options: [{ value: 'cycle', label: 'Changing' }, { value: 'clear', label: 'Clear' }, { value: 'rain', label: 'Rain' }, { value: 'storm', label: 'Storm' }, { value: 'fog', label: 'Fog' }],
+      onChange: (val) => { WX.fixed = val === 'cycle' ? null : val; updateSky(true); UI.invalidate(); } },
+    { kind: 'label', id: 'weather-why', text: O.weather.mode === 'plain' ? `Rain is plain: ${O.weather.reason}` : xv.pinned ? `Weather detail: ${xv.name}, held by you.` : `Weather detail: ${xv.name}, chosen for this device. ${xv.why}`, tone: 'dim' },
+    { kind: 'choice', id: 'weather-detail', label: 'Weather detail', value: xv.pinned ? String(xv.level) : 'auto',
+      options: [{ value: 'auto', label: 'Automatic' }, ...K.WEATHER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
+      onChange: (val) => { if (val === 'auto') VQ.unpin('weather', clock); else VQ.pin('weather', +val, clock); UI.invalidate(); } },
     { kind: 'choice', id: 'hour', label: 'Time of day', value: SKY.fixed === null ? 'cycle' : String(SKY.fixed),
       options: [{ value: 'cycle', label: 'Passing' }, { value: '8', label: 'Morning' }, { value: '12.5', label: 'Noon' }, { value: '17.5', label: 'Evening' }, { value: '23', label: 'Night' }],
       onChange: (val) => { SKY.fixed = val === 'cycle' ? null : +val; updateSky(true); UI.invalidate(); } },
-    { kind: 'button', id: 'reset-visuals', label: 'Reset visuals', detail: 'Every effect back to automatic', onActivate: () => { VQ.reset(clock); SKY.fixed = null; updateSky(true); UI.setStatus('Visuals are automatic again.'); UI.invalidate(); } },
+    { kind: 'button', id: 'reset-visuals', label: 'Reset visuals', detail: 'Every effect back to automatic', onActivate: () => { VQ.reset(clock); SKY.fixed = null; WX.fixed = null; updateSky(true); UI.setStatus('Visuals are automatic again.'); UI.invalidate(); } },
   ];
 } };
 // Keep what was done when the page goes away.
@@ -1121,6 +1155,15 @@ function nextZone(zone) {
   }
   return null;
 }
+// Fog is silent; a lightning flash is followed by its thunder.
+const soundWeather = () => (WX.now && WX.now.kind !== 'fog' ? WX.now.kind : 'clear');
+let thunderAt = null, wasFlash = false;
+function thunder() {
+  const f = (WX.now?.flash ?? 0) > 0.3;
+  if (f && !wasFlash) thunderAt = clock + 1400;
+  wasFlash = f;
+  if (thunderAt !== null && clock >= thunderAt) { thunderAt = null; SND.trigger('thunder'); }
+}
 function loop(now) {
   requestAnimationFrame(loop);
   const realMs = last ? now - last : 16.7; last = now;
@@ -1139,9 +1182,10 @@ function loop(now) {
   const menuHas = UI.captures;
   if (BENCH) rec.inputMs.push(+INPUT.map.stats.sampleMs.toFixed(4)); else if (!menuHas) handInput(inp);
   if (drive.on && (tour.paused || menuHas)) { /* in control and in a menu: hold still */ }
-  else if (drive.on) { clock += dt * 1000; turn = driveStep(dt, inp); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: 'grass' }, dt); }
-  else if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: 'clear', surface: PHASES[tour.i].dig ? 'dirt' : 'grass' }, dt); }
+  else if (drive.on) { clock += dt * 1000; turn = driveStep(dt, inp); SND.update({ speed: tour.speed, altitude: tour.alt, weather: soundWeather(), surface: 'grass' }, dt); }
+  else if (!tour.paused) { clock += dt * 1000; turn = step(dt); SND.update({ speed: tour.speed, altitude: tour.alt, weather: soundWeather(), surface: PHASES[tour.i].dig ? 'dirt' : 'grass' }, dt); }
   lastTurn = turn;
+  thunder();
   // Entities: logic on its fixed step after the camera moved; drawing once a frame.
   const e0 = performance.now();
   if (!tour.paused && !(drive.on && menuHas)) ENT.step(dt); else ENT.step(0);
@@ -1177,6 +1221,7 @@ function loop(now) {
     GPU.end();
     // Tagged with the shadow level it was drawn at; results arrive a few frames later.
     GPU.begin(`o${VQ.level('shadows')}.${VQ.level('post')}.${VQ.level('water')}`);
+    if (BENCH) { const k = `${PHASES[tour.i].name}/${WX.now.kind}`; (fx.wxFrames ??= {})[k] = (fx.wxFrames[k] ?? 0) + 1; fx.wxReadable = Math.min(fx.wxReadable ?? 1, WX.look.readability); }
     O.water.update(camera, half[1], clock / 1000);
     O.calls = POST.render(O.world, camera, half[1]).calls;
     GPU.end();
@@ -1281,6 +1326,7 @@ async function finish() {
     fx: {
       mode: SHADOW.mode, reason: SHADOW.reason, post: { mode: POST.mode, reason: POST.reason, hdr: POST.hdr, compiled: POST.compiled(), sweep: fx.postSweep ?? null },
       plants: { levels: K.PLANT_LEVELS.map((l) => l.name), typical: TYPICAL_PLANTS.name, fillMs: fx.plantFillMs, streamMs: fx.plantMs ?? [], field: PLANTS.stats(), origin: O.plants.stats, baseline: L.plants.stats, canopyUploads: O.canopy.view.uploads, bands: VEG_BANDS, tour: rec.veg, sweep: fx.plantSweep ?? null },
+      weather: { mode: O.weather.mode, reason: O.weather.reason, levels: K.WEATHER_LEVELS.map((l) => l.name), stats: { ...O.weather.stats }, baseline: { ...L.weather.stats }, frames: fx.wxFrames ?? {}, minReadability: fx.wxReadable ?? null, sweep: fx.weatherSweep ?? null },
       water: { mode: O.water.mode, reason: O.water.reason, bodies: WATER.bodies, cascades: WATER.cascades.map((c) => ({ body: c.body, drop: +c.drop.toFixed(1) })), notes: WATER.notes, stats: O.water.stats, compiled: O.water.compiled(), wetFrames: fx.wetFrames ?? 0, wetPhases: fx.wetPhases ?? {}, buildMs: fx.waterBuildMs, sweep: fx.waterSweep ?? null }, gpuTimer: GPU.available, disjoint: GPU.disjoint, dropped: GPU.dropped,
       sweep: fx.sweep ?? null, warm: fx.warm ?? null, resetFrameMs: fx.resetFrameMs, audioStartMs: fx.audioStartMs, rebuilt: fx.rebuilt, gpu: fx.gpu, unadoptedMax: fx.unadoptedMax ?? 0,
       changes: VQ.log.slice(), now: VQ.inspect(), sky: { startHour: SKY.startHour, secondsPerHour: SKY.secondsPerHour, endHour: +skyNow.hour.toFixed(2) },
@@ -1342,7 +1388,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, WX, updateSky, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
@@ -1351,6 +1397,73 @@ requestAnimationFrame(loop);
 // Slice 47 measurement, before the tour: every shadow level drawn from the same two views at
 // the same hour. GPU time per draw, the first frame after the change (programs rebuild), and
 // the coverage probe, which must read the same at every level.
+// Weather, at eye level in the open, at 13:00. Cases are drawn in turn, one a frame, so each sees
+// the same GPU clock speed. Combat readability is read from the finished picture: how far a
+// player-sized figure's colour stands from what is around it, against the same figure in clear air.
+async function weatherSweep(raf, rect) {
+  const gl = B.renderer.getContext(), pr = B.renderer.getPixelRatio();
+  SKY.fixed = 13;
+  const gy = col.groundY(START.x, START.z) ?? F.height(START.x, START.z);
+  camera.position.set(START.x, gy + 1.8, START.z);
+  const at = [START.x, 0, START.z - 25]; at[1] = F.height(at[0], at[2]);
+  camera.lookAt(at[0], at[1] + 0.9, at[2]); camera.updateMatrixWorld();
+  const figure = new B.THREE.Mesh(new B.THREE.BoxGeometry(0.7, 1.8, 0.7), new B.THREE.MeshLambertMaterial({ color: '#b03a2e' }));
+  figure.position.set(at[0], at[1] + 0.9, at[2]); O.world.scene.add(figure); SHADOW.adopt();
+  const draw = () => { clock += 1000 / 60; updateSky(true); O.water.update(camera, rect, clock / 1000); POST.render(O.world, camera, rect); };
+  const read = (x, y, w, h) => { const px = new Uint8Array(w * h * 4); gl.readPixels(Math.round(x), Math.round(y), w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+  const mean = (px) => { const c = [0, 0, 0]; for (let i = 0; i < px.length; i += 4) for (let k = 0; k < 3; k++) c[k] += px[i + k]; return c.map((v) => v / (px.length / 4)); };
+  const screen = (x, y, z) => { const p = new B.THREE.Vector3(x, y, z).project(camera); return [(rect[0] + (p.x * 0.5 + 0.5) * rect[2]) * pr, (rect[1] + (p.y * 0.5 + 0.5) * rect[3]) * pr]; };
+  const a = screen(at[0] - 0.2, at[1] + 0.4, at[2]), b = screen(at[0] + 0.2, at[1] + 1.5, at[2]);
+  const fw = Math.max(2, Math.round(b[0] - a[0])), fh = Math.max(2, Math.round(b[1] - a[1]));
+  const contrast = () => {
+    // Mean of 12 frames: rain moves across the figure.
+    let sum = 0;
+    for (let i = 0; i < 12; i++) {
+      draw();
+      const f = mean(read(a[0], a[1], fw, fh)), l = mean(read(a[0] - fw * 4, a[1], fw, fh)), r = mean(read(a[0] + fw * 4, a[1], fw, fh));
+      sum += Math.hypot(...f.map((v, k) => v - (l[k] + r[k]) / 2));
+    }
+    return sum / 12;
+  };
+  const rows = [];
+  WX.fixed = 'clear';
+  for (let i = 0; i < 8; i++) { await raf(); draw(); }
+  const clear = contrast();
+  for (const kind of ['clear', 'rain', 'storm', 'fog']) for (let level = 0; level < K.WEATHER_LEVELS.length; level++) {
+    if ((kind === 'clear' || kind === 'fog') && level > 0) continue;
+    WX.fixed = kind; VQ.pin('weather', level, 0);
+    const t0 = performance.now(); draw(); syncFrame(); const firstMs = performance.now() - t0;
+    for (let i = 0; i < 8; i++) { await raf(); draw(); }
+    const c = contrast();
+    // Rain in the picture: pixels it changes, the same frame drawn with and without it.
+    POST.render(O.world, camera, rect);
+    const [X, Y, RW, RH] = rect.map((v) => Math.round(v * pr));
+    const withRain = read(X, Y, RW, RH);
+    O.weather.group.visible = false; POST.render(O.world, camera, rect);
+    const dry = read(X, Y, RW, RH);
+    O.weather.group.visible = true;
+    let changed = 0; for (let i = 0; i < dry.length; i += 4) if (Math.abs(dry[i] - withRain[i]) + Math.abs(dry[i + 1] - withRain[i + 1]) + Math.abs(dry[i + 2] - withRain[i + 2]) > 12) changed++;
+    figure.visible = false;
+    const coverage = await probe.measure(O.world, camera);
+    figure.visible = true;
+    rows.push({ kind, level, name: K.WEATHER_LEVELS[level].name, firstFrameMs: +firstMs.toFixed(1), drops: O.weather.stats.drops, splashes: O.weather.stats.splashes, promised: +WX.look.readability.toFixed(3), contrast: +c.toFixed(1), readable: +(c / clear).toFixed(3), rainPixels: +(changed / (dry.length / 4)).toFixed(4), coverage: +coverage.toFixed(4), tag: `w${kind}${level}` });
+  }
+  // GPU time, the cases interleaved.
+  GPU.poll(); GPU.results.length = 0;
+  const times = {};
+  const collect = () => { GPU.poll(); for (const r of GPU.results) (times[r.tag] ??= []).push(r.ms); GPU.results.length = 0; };
+  for (let i = 0; i < rows.length * 40; i++) {
+    const r = rows[i % rows.length];
+    await raf();
+    WX.fixed = r.kind; VQ.pin('weather', r.level, 0);
+    GPU.begin(r.tag); draw(); GPU.end(); collect();
+  }
+  for (let i = 0; i < 12; i++) { await raf(); collect(); }
+  for (const r of rows) { const ms = (times[r.tag] ?? []).sort((x, y) => x - y); r.gpuMs = ms.length ? { n: ms.length, p50: +ms[ms.length >> 1].toFixed(3), p95: +ms[Math.floor(0.95 * (ms.length - 1))].toFixed(3) } : null; delete r.tag; }
+  O.world.scene.remove(figure); figure.geometry.dispose(); figure.material.dispose();
+  clock = 0;
+  return { clearContrast: +clear.toFixed(1), figurePixels: [fw, fh], rows };
+}
 async function fxSweep() {
   const raf = () => new Promise((r) => requestAnimationFrame(r));
   const gy = col.groundY(START.x, START.z) ?? F.height(START.x, START.z);
@@ -1360,6 +1473,7 @@ async function fxSweep() {
   ];
   const rect = split === 'x' ? [W / 2, 0, W / 2, Hh] : [0, 0, W, Hh / 2];
   SKY.fixed = 17.5; // golden hour: long shadows, the hardest case for the shadow maps
+  WX.fixed = 'clear'; // each effect alone; weather has its own sweep at the end
   const out = [];
   for (const v of views) {
     camera.position.set(...v.at); camera.lookAt(...v.look);
@@ -1519,8 +1633,10 @@ async function fxSweep() {
   }
   fx.plantSweep = { wood, density: +best.toFixed(3), bands: VEG_BANDS, rows: prows };
   PLANTS.update(START.x, START.z, {}); streamPlants(START.x, START.z);
+  VQ.unpin('plants', 0);
+  fx.weatherSweep = await weatherSweep(raf, rect);
   VQ.reset(0);
-  SKY.fixed = null;
+  SKY.fixed = null; WX.fixed = null;
   // Back to automatic: the rig is rebuilt with new shadow maps. Draw that once here and record
   // it, so the tour's first frame does not also carry it.
   const t0 = performance.now();
