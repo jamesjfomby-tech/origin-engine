@@ -97,8 +97,10 @@ const rot = (q: F64, i: number, x: number, y: number, z: number, out: F64, o: nu
   out[o + 1] = y + qw * ty + qz * tx - qx * tz;
   out[o + 2] = z + qw * tz + qx * ty - qy * tx;
 };
-/** Shortest turn that takes one direction to another. */
-const arc = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, out: F64) => {
+/** Shortest turn that takes direction FROM to direction ONTO. They are passed in arrays: as arguments each number would be allocated. */
+const FROM = new Float64Array(3), ONTO = new Float64Array(3);
+const arc = (out: F64) => {
+  const ax = FROM[0]!, ay = FROM[1]!, az = FROM[2]!, bx = ONTO[0]!, by = ONTO[1]!, bz = ONTO[2]!;
   const w = Math.sqrt((ax * ax + ay * ay + az * az) * (bx * bx + by * by + bz * bz)) + ax * bx + ay * by + az * bz;
   const x = ay * bz - az * by, y = az * bx - ax * bz, z = ax * by - ay * bx, l = Math.sqrt(x * x + y * y + z * z + w * w);
   if (l < 1e-9) { out[0] = out[1] = out[2] = 0; out[3] = 1; return; }
@@ -431,13 +433,12 @@ export class ModelAnimator extends Animator {
   override glance(c: CharacterInput, dt: number, face: number): number {
     const s = this.follow(c, dt, NOWHERE, face), from = this.m.baked;
     if (s.action > 0 || s.air > 0.03) return -1;
-    const pick = (clip: Clip | undefined, u: number) => { const b = clip && from.get(clip.name); return b ? b.row + (Math.round(u * b.rows) % b.rows) : -1; };
     const clips = this.m.clips;
-    if (this.go > 0.98) return s.guard > 0.03 ? -1 : s.trot < 0.03 ? pick(clips.get("walk"), s.phase) : s.trot > 0.97 ? pick(clips.get("run"), s.phase) : -1;
+    if (this.go > 0.98) return s.guard > 0.03 ? -1 : s.trot < 0.03 ? pick(from, clips.get("walk"), s.phase) : s.trot > 0.97 ? pick(from, clips.get("run"), s.phase) : -1;
     if (this.go > 0.02) return -1;
-    if (s.graze > 0.97) return pick(clips.get("graze"), this.loop(clips.get("graze") ?? clips.get("idle")!, s));
-    if (s.guard > 0.97) return pick(clips.get("guard"), this.loop(clips.get("guard") ?? clips.get("idle")!, s));
-    return s.graze < 0.03 && s.guard < 0.03 ? pick(clips.get("idle"), this.loop(clips.get("idle")!, s)) : -1;
+    if (s.graze > 0.97) return pick(from, clips.get("graze"), this.loop(clips.get("graze") ?? clips.get("idle")!, s));
+    if (s.guard > 0.97) return pick(from, clips.get("guard"), this.loop(clips.get("guard") ?? clips.get("idle")!, s));
+    return s.graze < 0.03 && s.guard < 0.03 ? pick(from, clips.get("idle"), this.loop(clips.get("idle")!, s)) : -1;
   }
 
   override pose(c: CharacterInput, dt: number, ctx: PoseContext, out: Float32Array, o: number, face = c.yaw): void {
@@ -497,8 +498,9 @@ export class ModelAnimator extends Animator {
         dz += (p[u + 2]! + (i % 2 ? -0.14 : 0.1) - p[f + 2]!) * s.air;
       }
       const tx = p[f]! + dx, ty = p[f + 1]! + dy, tz = p[f + 2]! + dz;
-      for (const j of l.under) { p[j * 3] = p[j * 3]! + dx; p[j * 3 + 1] = p[j * 3 + 1]! + dy; p[j * 3 + 2] = p[j * 3 + 2]! + dz; }
-      this.reach(l, i, tx, ty, tz);
+      for (let n = 0; n < l.under.length; n++) { const j = l.under[n]!; p[j * 3] = p[j * 3]! + dx; p[j * 3 + 1] = p[j * 3 + 1]! + dy; p[j * 3 + 2] = p[j * 3 + 2]! + dz; }
+      TO[0] = tx; TO[1] = ty; TO[2] = tz;
+      this.reach(l, i);
     }
     const B = m.bind;
     for (let j = 0; j < J; j++) {
@@ -514,17 +516,17 @@ export class ModelAnimator extends Animator {
   }
 
   private look(list: number[], about: number, yaw: number, pitch: number): void {
-    const p = pose.p, ox = p[about * 3]!, oy = p[about * 3 + 1]!, oz = p[about * 3 + 2]!;
     const sy = Math.sin(yaw / 2), cy = Math.cos(yaw / 2), sx = Math.sin(pitch / 2), cx = Math.cos(pitch / 2);
     // Yaw after pitch, about the body's own axes.
     t4[0] = cy * sx; t4[1] = sy * cx; t4[2] = -sy * sx; t4[3] = cy * cx;
-    this.about(list, ox, oy, oz);
+    this.about(list, about * 3);
   }
 
-  /** Turns joints by t4 about a point. */
-  private about(list: number[], ox: number, oy: number, oz: number): void {
-    const q = pose.q, p = pose.p;
-    for (const j of list) {
+  /** Turns joints by t4 about where the joint at `o` is. */
+  private about(list: number[], o: number): void {
+    const q = pose.q, p = pose.p, ox = p[o]!, oy = p[o + 1]!, oz = p[o + 2]!;
+    for (let i = 0; i < list.length; i++) {
+      const j = list[i]!;
       rot(t4, 0, p[j * 3]! - ox, p[j * 3 + 1]! - oy, p[j * 3 + 2]! - oz, t3, 0);
       p[j * 3] = t3[0]! + ox; p[j * 3 + 1] = t3[1]! + oy; p[j * 3 + 2] = t3[2]! + oz;
       mul(t4, 0, q, j * 4, q, j * 4);
@@ -532,8 +534,8 @@ export class ModelAnimator extends Animator {
   }
 
   /** Bends a leg so its end meets the foot. The knee keeps to the side the clip has it on. */
-  private reach(l: Model["legs"][number], i: number, tx: number, ty: number, tz: number): void {
-    const p = pose.p, u = l.upper * 3, k = l.lower * 3, [, low] = this.rig.legs[i]!.length!;
+  private reach(l: Model["legs"][number], i: number): void {
+    const p = pose.p, u = l.upper * 3, k = l.lower * 3, low = this.rig.legs[i]!.length![1], tx = TO[0]!, ty = TO[1]!, tz = TO[2]!;
     const ux = p[u]!, uy = p[u + 1]!, uz = p[u + 2]!, kx = p[k]! - ux, ky = p[k + 1]! - uy, kz = p[k + 2]! - uz;
     const A = Math.sqrt(kx * kx + ky * ky + kz * kz), dx = tx - ux, dy = ty - uy, dz = tz - uz, d0 = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
     const D = clamp(d0, Math.abs(A - low) + 0.01, (A + low) * 0.9995), ex = dx / d0, ey = dy / d0, ez = dz / d0;
@@ -544,18 +546,21 @@ export class ModelAnimator extends Animator {
     const lx = kx + t3[0]!, ly = ky + t3[1]!, lz = kz + t3[2]!, ll = lx * lx + ly * ly + lz * lz || 1e-6, along = (kx * lx + ky * ly + kz * lz) / ll;
     let ox = kx - lx * along, oy = ky - ly * along, oz = kz - lz * along;
     if (ox * ox + oy * oy + oz * oz < 1e-6) { ox = oy = 0; oz = i < 2 && this.m.quadruped ? 1 : -1; }
-    arc(lx, ly, lz, ex, ey, ez, t4);
+    FROM[0] = lx; FROM[1] = ly; FROM[2] = lz; ONTO[0] = ex; ONTO[1] = ey; ONTO[2] = ez;
+    arc(t4);
     rot(t4, 0, ox, oy, oz, t3, 0);
     const e = t3[0]! * ex + t3[1]! * ey + t3[2]! * ez, nx = t3[0]! - ex * e, ny = t3[1]! - ey * e, nz = t3[2]! - ez * e, nl = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
     const a = (A * A + D * D - low * low) / (2 * D), h = Math.sqrt(Math.max(0, A * A - a * a)) / nl;
     const wx = ex * a + nx * h, wy = ey * a + ny * h, wz = ez * a + nz * h;
-    arc(kx, ky, kz, wx, wy, wz, t4);
-    this.about(l.above, ux, uy, uz);
-    this.about(l.below, ux, uy, uz);
+    FROM[0] = kx; FROM[1] = ky; FROM[2] = kz; ONTO[0] = wx; ONTO[1] = wy; ONTO[2] = wz;
+    arc(t4);
+    this.about(l.above, u);
+    this.about(l.below, u);
     rot(pose.q, l.lower * 4, end[0]!, end[1]!, end[2]!, t3, 0);
     const sx = t3[0]!, sy = t3[1]!, sz = t3[2]!, jx = p[k]!, jy = p[k + 1]!, jz = p[k + 2]!;
-    arc(sx, sy, sz, tx - jx, ty - jy, tz - jz, t4);
-    this.about(l.below, jx, jy, jz);
+    FROM[0] = sx; FROM[1] = sy; FROM[2] = sz; ONTO[0] = tx - jx; ONTO[1] = ty - jy; ONTO[2] = tz - jz;
+    arc(t4);
+    this.about(l.below, k);
   }
 
   /** Writes the pose of one frame of one clip, for baking. */
@@ -565,6 +570,10 @@ export class ModelAnimator extends Animator {
   }
 }
 const NOWHERE: PoseContext = {};
+/** Where the leg being bent must reach. */
+const TO = new Float64Array(3);
+/** The baked row that shows a clip at a point of it, or -1. */
+const pick = (from: Model["baked"], clip: Clip | undefined, u: number): number => { const b = clip && from.get(clip.name); return b ? b.row + (Math.round(u * b.rows) % b.rows) : -1; };
 const STILL = (legs: number): MotionState => ({ x: 0, y: 0, z: 0, yaw: 0, speed: 0, phase: 0, turn: 0, trot: 0, air: 0, graze: 0, guard: 0, lookYaw: 0, lookPitch: 0, pitch: 0, sink: 0, action: 0, time: 0, feet: new Float32Array(legs) });
 
 /** The engine's mesh from the file's: two joints a vertex, facing -z, with what the rig can wear added. */

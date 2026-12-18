@@ -133,6 +133,9 @@ export function fillLadderRows(
 
 const now = () => (globalThis.performance ? performance.now() : Date.now());
 
+/** Returned when nothing was swapped in. */
+const NONE: number[] = [];
+
 export class HorizonLadder {
   readonly levels: number;
   readonly gridCells: number;
@@ -245,14 +248,22 @@ export class HorizonLadder {
     const maxV = budget.maxVertices ?? Infinity;
     const maxMs = budget.maxMs ?? Infinity;
     let spent = 0;
-    const swapped: number[] = [];
     // Start rebuilds for levels whose snapped centre moved (unless one is already running).
     for (let l = 0; l < this.levels; l++) {
       if (this.pending[l]) continue;
-      const [cx, cz] = this.target(l, x, z);
+      const snap = this.spacing(l) * 2, cx = Math.round(x / snap) * snap, cz = Math.round(z / snap) * snap;
       const d = this.displayed[l]!;
       if (cx !== d.cx || cz !== d.cz) this.pending[l] = this.allocate(cx, cz);
     }
+    let waiting = 0;
+    for (let l = 0; l < this.levels; l++) if (this.pending[l]) waiting++;
+    if (!waiting) {
+      // Nothing to build; the vertex budget still accrues, as it does below.
+      const verts = this.stride * this.stride;
+      if (this.builder?.healthy) this.credit = Math.min(this.credit + maxV, Math.max(maxV, verts * 2));
+      return NONE;
+    }
+    const swapped: number[] = [];
     // The coarsest level is essential: when it must move, it goes first, so the horizon
     // margin is never used up. The rest go most out-of-date first, in their own grid steps.
     const top = this.levels - 1;

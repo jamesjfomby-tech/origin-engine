@@ -173,7 +173,11 @@ export class VoxelWorld {
   private prepared = new Map<string, Focus>();
   private topRegion: [number, number] | null = null;
   private want = new Map<string, ChunkJobSpec>();
-  private wantSig = "";
+  /** What the wanted set was made from, as numbers: comparing them allocates nothing. */
+  private wantSig: number[] = [];
+  private nextSig: number[] = [];
+  /** The last update had nothing left to do: until something changes, neither has the next. */
+  private settled = false;
   private wantedColumns = new Set<string>();
   /**
    * Finest level drawn away from protected points (0 = all detail). Optional detail: a
@@ -429,25 +433,60 @@ export class VoxelWorld {
     return n;
   }
 
+  /** Writes what the wanted set depends on, and says whether it differs from last time. */
+  private signatureChanged(): boolean {
+    const a = this.nextSig, s0 = this.chunkSize(0);
+    let n = 0;
+    a[n++] = this.editVersion;
+    a[n++] = this.minLevel;
+    if (this.minLevel > 0) for (let i = 0; i < this.protect.length; i++) {
+      const p = this.protect[i]!;
+      a[n++] = Math.floor(p.x / s0); a[n++] = Math.floor(p.z / s0); a[n++] = p.r;
+    }
+    a[n++] = -0.5; // ends the protected points
+    n = this.signFocus(this.focus, a, n);
+    if (this.prepared.size) for (const f of this.prepared.values()) n = this.signFocus(f, a, n);
+    const b = this.wantSig;
+    let same = b.length === n;
+    for (let i = 0; same && i < n; i++) same = a[i] === b[i];
+    if (same) return false;
+    a.length = n;
+    this.wantSig = a;
+    this.nextSig = b;
+    return true;
+  }
+
+  private signFocus(f: Focus, a: number[], n: number): number {
+    for (let l = this.levels - 1; l > 0; l--) {
+      const s = this.chunkSize(l);
+      a[n++] = Math.floor(f.x / s); a[n++] = Math.floor(f.z / s);
+    }
+    if (this.levels === 1) { a[n++] = Math.floor(f.x / this.chunkSize(0)); a[n++] = Math.floor(f.z / this.chunkSize(0)); }
+    return n;
+  }
+
   /** Advance streaming for a traveler at (x, y, z). Returns chunks whose mesh changed. */
   update(x: number, y: number, z: number, budget: VoxelBudget = { ms: 1.5 }): number {
     const t0 = this.now();
     const deadline = t0 + budget.ms;
     this.updates++;
-    this.focus = { id: "traveler", x, y, z };
+    this.focus.x = x; this.focus.y = y; this.focus.z = z;
     const top = this.levels - 1;
 
     // 1. What every focus wants.
     // The wanted set changes only when a region moves, an edit lands or a preparation
     // starts or ends, so it is rebuilt only then.
+    const moved = this.signatureChanged();
+    if (this.settled && !moved && !this.dirty && !this.builder?.inflight) {
+      this.stats.inflight = 0;
+      this.stats.lastMs = this.now() - t0;
+      return 0;
+    }
+    this.settled = false;
     const foci = [this.focus, ...this.prepared.values()];
-    let sig = `${this.editVersion}|${this.minLevel}`;
-    if (this.minLevel > 0) for (const p of this.protect) sig += `|p${Math.floor(p.x / this.chunkSize(0))},${Math.floor(p.z / this.chunkSize(0))},${p.r}`;
-    for (const f of foci) for (let l = top; l >= 0; l--) sig += `|${this.region(l, f).join(",")}`;
     let dirty = this.dirty;
-    if (sig !== this.wantSig) {
+    if (moved) {
       dirty = true;
-      this.wantSig = sig;
       this.want = new Map();
       this.wantedColumns = new Set();
       for (let l = top; l >= 0; l--) for (const f of foci) this.wanted(l, f, this.want);
@@ -600,6 +639,7 @@ export class VoxelWorld {
     if (changed) dirty = true;
     this.dirty = false;
     if (!dirty) {
+      this.settled = todo.length === 0;
       this.stats.lastMs = this.now() - t0;
       return 0;
     }

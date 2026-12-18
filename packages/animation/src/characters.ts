@@ -66,15 +66,16 @@ export function legLength(rig: Rig, leg: Leg): [number, number] {
 }
 
 /** The gait at a speed, m/s. The stride never asks for more than the legs can reach. */
-export function gaitAt(rig: Rig, speed: number): Gait {
+export function gaitAt(rig: Rig, speed: number, out: Gait = { stride: 0, duty: 0, lift: 0, crouch: 0, run: 0 }): Gait {
   const v = Math.abs(speed);
   const run = smooth((v - rig.runAt * 0.45) / (rig.runAt * 0.55));
   const duty = rig.duty[0] + (rig.duty[1] - rig.duty[0]) * run;
   const crouch = rig.crouch[0] + (rig.crouch[1] - rig.crouch[0]) * Math.max(run, 0.8 * smooth(v));
-  const [a, b] = legLength(rig, rig.legs[0]!);
-  const reach = 2 * 0.94 * Math.sqrt(Math.max(0, (a + b) ** 2 - (a + b - crouch) ** 2));
+  const leg = rig.legs[0]!, long = leg.length ? leg.length[0] + leg.length[1] : rig.bones[leg.upper]!.at[1] - leg.ankle;
+  const reach = 2 * 0.94 * Math.sqrt(Math.max(0, long ** 2 - (long - crouch) ** 2));
   const stride = Math.min(v / (rig.cadence[0] + rig.cadence[1] * v), reach / duty);
-  return { stride, duty, lift: rig.lift * smooth(v / 0.8) * (1 + 0.8 * run), crouch, run };
+  out.stride = stride; out.duty = duty; out.lift = rig.lift * smooth(v / 0.8) * (1 + 0.8 * run); out.crouch = crouch; out.run = run;
+  return out;
 }
 
 /** Where a foot is at a point of its cycle: ahead of the hip, and above the ground, m. */
@@ -94,11 +95,13 @@ export function footAt(g: Gait, phase: number, out: [number, number] = [0, 0]): 
 }
 
 /** Hip and knee angles that put the ankle `ahead` of the hip and `below` it. */
-export function solveLeg(upper: number, lower: number, ahead: number, below: number, bend: 1 | -1): [number, number] {
-  const d = clamp(Math.hypot(ahead, below), Math.abs(upper - lower) + 0.02, (upper + lower) * 0.9995);
+export function solveLeg(upper: number, lower: number, ahead: number, below: number, bend: 1 | -1, out: [number, number] = [0, 0]): [number, number] {
+  const d = clamp(Math.sqrt(ahead * ahead + below * below), Math.abs(upper - lower) + 0.02, (upper + lower) * 0.9995);
   const hip = Math.acos(clamp((upper * upper + d * d - lower * lower) / (2 * upper * d), -1, 1));
   const knee = Math.acos(clamp((upper * upper + lower * lower - d * d) / (2 * upper * lower), -1, 1));
-  return [Math.atan2(ahead, below) + hip * bend, -(Math.PI - knee) * bend];
+  out[0] = Math.atan2(ahead, below) + hip * bend;
+  out[1] = -(Math.PI - knee) * bend;
+  return out;
 }
 
 /** Floats per bone in a palette: a 3×4 matrix by rows. */
@@ -137,9 +140,12 @@ export class Animator implements RigAnimator {
   protected salt: number;
   protected step: Step = { g: { stride: 0, duty: 0.6, lift: 0, crouch: 0, run: 0 }, fx: 0, fz: -1, span: 0 };
   readonly rig: Rig;
+  private legs: [number, number][];
+  private now: Gait = { stride: 0, duty: 0.6, lift: 0, crouch: 0, run: 0 };
   constructor(rig: Rig, salt = 0) {
     this.rig = rig;
     this.salt = salt;
+    this.legs = rig.legs.map((l) => legLength(rig, l));
   }
 
   get state(): Readonly<MotionState> | null {
@@ -152,7 +158,7 @@ export class Animator implements RigAnimator {
   }
 
   protected gait(speed: number): Gait {
-    return gaitAt(this.rig, speed);
+    return gaitAt(this.rig, speed, this.now);
   }
 
   /** Where a foot is now, seen from the character's middle: ahead, and to the right, m. */
@@ -167,7 +173,7 @@ export class Animator implements RigAnimator {
   protected follow(c: CharacterInput, dt: number, ctx: PoseContext, face: number): MotionState {
     const rig = this.rig, scale = c.scale ?? 1;
     let s = this.s;
-    const jumped = s && Math.hypot(c.x - s.x, c.z - s.z) > Math.max(1.5, 25 * dt);
+    const jumped = s && (c.x - s.x) ** 2 + (c.z - s.z) ** 2 > Math.max(1.5, 25 * dt) ** 2;
     if (!s || jumped) {
       s = this.s = {
         x: c.x, y: c.y, z: c.z, yaw: face, speed: 0, phase: (this.salt * 0.381966) % 1, turn: 0, trot: 0, air: 0, graze: 0, guard: c.guard ? 1 : 0,
@@ -175,14 +181,13 @@ export class Animator implements RigAnimator {
       };
     }
     const fx = -Math.sin(face), fz = -Math.cos(face);
-    const dx = c.x - s.x, dz = c.z - s.z, moved = Math.hypot(dx, dz) / scale;
+    const dx = c.x - s.x, dz = c.z - s.z, moved = Math.sqrt(dx * dx + dz * dz) / scale;
     const ahead = moved * (dx * fx + dz * fz < 0 ? -1 : 1);
-    const ease = (tau: number) => 1 - Math.exp(-dt / tau);
     if (dt > 0) {
-      s.speed += (ahead / dt - s.speed) * ease(0.1);
+      s.speed += (ahead / dt - s.speed) * easing(dt, 0.1);
       let dy = face - s.yaw;
       dy -= Math.round(dy / (2 * Math.PI)) * 2 * Math.PI;
-      s.turn += (clamp(dy / dt, -4, 4) - s.turn) * ease(0.15);
+      s.turn += (clamp(dy / dt, -4, 4) - s.turn) * easing(dt, 0.15);
     }
     s.time += dt;
     const g = this.gait(s.speed);
@@ -191,20 +196,20 @@ export class Animator implements RigAnimator {
     // From 0 up to 1 going backwards too, where % would turn negative.
     s.phase -= Math.floor(s.phase);
     if (s.phase >= 1) s.phase = 0;
-    s.trot += (g.run - s.trot) * ease(0.3);
+    s.trot += (g.run - s.trot) * easing(dt, 0.3);
     const gy = ctx.ground ? ctx.ground(c.x, c.z) : c.y;
     // Off the ground: the feet hang. (Standing in a cave the open ground is above; that is not air.)
     const climb = Math.abs(c.y - s.y);
     const falling = dt > 0 && climb / dt > 1.2 && (ctx.ground ? c.y - gy > 0.15 : climb > moved * 0.8);
-    s.air += ((falling ? 1 : 0) - s.air) * ease(0.08);
+    s.air += ((falling ? 1 : 0) - s.air) * easing(dt, 0.08);
     const still = 1 - smooth(Math.abs(s.speed) / 0.5);
-    s.graze += ((c.graze ? still : 0) - s.graze) * ease(0.45);
-    s.guard += ((c.guard ? 1 : 0) - s.guard) * ease(0.2);
+    s.graze += ((c.graze ? still : 0) - s.graze) * easing(dt, 0.45);
+    s.guard += ((c.guard ? 1 : 0) - s.guard) * easing(dt, 0.2);
     s.action = Math.max(0, s.action - dt / (rig.actTime ?? 0.55));
     s.x = c.x; s.y = c.y; s.z = c.z; s.yaw = face;
 
     // ---- ground under each foot, and the body over them ----
-    const legs = rig.legs, foot: [number, number] = [0, 0];
+    const legs = rig.legs, foot = FOOT;
     const rx = -fz, rz = fx;
     let lowest = 0, front = 0, back = 0, nf = 0, nb = 0;
     for (let i = 0; i < legs.length; i++) {
@@ -217,7 +222,7 @@ export class Animator implements RigAnimator {
         // A ceiling's or a pit rim's height is not where this character stands.
         if (Math.abs(gy - c.y) > 0.5) up = 0;
       }
-      s.feet[i] = s.feet[i]! + (up - s.feet[i]!) * (dt > 0 ? ease(0.05) : 1);
+      s.feet[i] = s.feet[i]! + (up - s.feet[i]!) * (dt > 0 ? easing(dt, 0.05) : 1);
       const f = s.feet[i]!;
       lowest = Math.min(lowest, f);
       if (legs.length < 4) continue;
@@ -225,19 +230,19 @@ export class Animator implements RigAnimator {
     }
     const span = nf && nb ? Math.abs(rig.bones[legs[0]!.upper]!.at[2] - rig.bones[legs[legs.length - 1]!.upper]!.at[2]) : 0;
     const slope = span ? Math.atan2(front / nf - back / nb, span) : 0;
-    s.pitch += (slope - s.pitch) * (dt > 0 ? ease(0.1) : 1);
+    s.pitch += (slope - s.pitch) * (dt > 0 ? easing(dt, 0.1) : 1);
     const sink = span ? (front / nf + back / nb) / 2 : lowest;
-    s.sink += (sink - s.sink) * (dt > 0 ? ease(0.08) : 1);
+    s.sink += (sink - s.sink) * (dt > 0 ? easing(dt, 0.08) : 1);
     // ---- what the head turns to ----
     if (ctx.look && s.graze < 0.3) {
-      const lx = ctx.look.x - c.x, lz = ctx.look.z - c.z, d = Math.hypot(lx, lz);
+      const lx = ctx.look.x - c.x, lz = ctx.look.z - c.z, d = Math.sqrt(lx * lx + lz * lz);
       const yaw = Math.atan2(-(lx * rx + lz * rz), lx * fx + lz * fz);
       const see = d < 9 && d > 0.4 && Math.abs(yaw) < 1.9 ? 1 : 0;
-      s.lookYaw += (see * clamp(yaw, -1.1, 1.1) - s.lookYaw) * ease(0.18);
-      s.lookPitch += (see * clamp(Math.atan2(ctx.look.y - (c.y + rig.bones[rig.head]!.at[1] * scale), d), -0.5, 0.5) - s.lookPitch) * ease(0.18);
+      s.lookYaw += (see * clamp(yaw, -1.1, 1.1) - s.lookYaw) * easing(dt, 0.18);
+      s.lookPitch += (see * clamp(Math.atan2(ctx.look.y - (c.y + rig.bones[rig.head]!.at[1] * scale), d), -0.5, 0.5) - s.lookPitch) * easing(dt, 0.18);
     } else {
-      s.lookYaw *= 1 - ease(0.18);
-      s.lookPitch *= 1 - ease(0.18);
+      s.lookYaw *= 1 - easing(dt, 0.18);
+      s.lookPitch *= 1 - easing(dt, 0.18);
     }
     this.step.g = g; this.step.fx = fx; this.step.fz = fz; this.step.span = span;
     return s;
@@ -245,7 +250,7 @@ export class Animator implements RigAnimator {
 
   /** `face` is the way the body faces when that is still turning toward `c.yaw`. */
   pose(c: CharacterInput, dt: number, ctx: PoseContext, out: Float32Array, o: number, face = c.yaw): void {
-    const rig = this.rig, s = this.follow(c, dt, ctx, face), { g, span } = this.step, legs = rig.legs, foot: [number, number] = [0, 0];
+    const rig = this.rig, s = this.follow(c, dt, ctx, face), g = this.step.g, span = this.step.span, legs = rig.legs, foot = FOOT;
     // ---- angles ----
     const n = rig.bones.length, R = scratch;
     R.fill(0, 0, n * 3);
@@ -258,10 +263,11 @@ export class Animator implements RigAnimator {
     const lean = s.pitch + rock - (span ? 0.16 * s.graze : 0);
     R[0] = lean;
     R[2] = span ? 0 : clamp(s.turn * 0.03 * Math.min(1, Math.abs(s.speed) / 3), -0.12, 0.12);
-    const legSwing = [0, 0];
+    const legSwing = SWING;
+    legSwing[0] = legSwing[1] = 0;
     for (let i = 0; i < legs.length; i++) {
       const leg = legs[i]!, hip = rig.bones[leg.upper]!.at, root = rig.bones[0]!.at;
-      const [a, b] = legLength(rig, leg);
+      const a = this.legs[i]![0], b = this.legs[i]![1];
       footAt(g, s.phase + leg.walk + (leg.run - leg.walk) * s.trot, foot);
       // The hip moves when the body tilts about its centre.
       const hy = hip[1] - root[1], hz = hip[2] - root[2];
@@ -269,7 +275,8 @@ export class Animator implements RigAnimator {
       const hang = (i % 2 ? 0.16 : -0.1) * s.air;
       const ahead2 = foot[0] * (1 - s.air) + hang + (hipZ - hip[2]);
       const below = hipY - (leg.ankle + s.feet[i]! + foot[1]) * (1 - s.air) - (hipY - (a + b) * 0.86) * s.air;
-      const [hipA, knee] = solveLeg(a, b, ahead2, Math.max(0.05, below), leg.bend);
+      solveLeg(a, b, ahead2, Math.max(0.05, below), leg.bend, BEND);
+      const hipA = BEND[0], knee = BEND[1];
       R[leg.upper * 3] = hipA - lean;
       R[leg.lower * 3] = knee;
       if (leg.foot !== undefined) {
@@ -286,16 +293,15 @@ export class Animator implements RigAnimator {
       R[k] = -(0.03 + 0.16 * g.run + 0.12 * strike + 0.06 * s.guard) + breath * 0.012;
       R[k + 1] = legSwing[0]! * 0.35 + 0.35 * strike - 0.3 * wind - 0.25 * s.guard;
     }
-    rig.arms?.forEach((arm, i) => {
-      const side = i === 0 ? -1 : 1, u = arm.upper * 3, l = arm.lower * 3;
+    if (rig.arms) for (let i = 0; i < rig.arms.length; i++) {
+      const arm = rig.arms[i]!, side = i === 0 ? -1 : 1, u = arm.upper * 3, l = arm.lower * 3;
       R[u] = legSwing[1 - i]! * (0.95 + 0.4 * g.run) + breath * 0.02;
       R[u + 2] = side * (0.07 + 0.03 * g.run);
       R[l] = 0.2 + 0.95 * g.run + 0.15 * Math.max(0, legSwing[1 - i]!);
-      const mix = (j: number, to: number, w: number) => { R[j] = R[j]! + (to - R[j]!) * w; };
       mix(u, 0.75 - 0.15 * i, s.guard); mix(l, 1.45, s.guard);
       mix(u, -0.2, s.air * 0.6); mix(u + 2, side * 0.6, s.air * 0.8);
       if (i === 1) { mix(u, 2.5, wind); mix(l, 1.1, wind); mix(u, 0.55, strike); mix(l, 0.25, strike); }
-    });
+    }
     const h = rig.head * 3;
     R[h + 1] = s.lookYaw * (rig.neck === undefined ? 1 : 0.6) - (rig.chest === undefined ? 0 : R[rig.chest * 3 + 1]!);
     R[h] = s.lookPitch - (rig.chest === undefined ? 0 : R[rig.chest * 3]! * 0.8);
@@ -339,9 +345,15 @@ export class Animator implements RigAnimator {
   }
 }
 const scratch = new Float64Array(64 * 3);
+/** Shared between calls, so posing allocates nothing; poses are worked out one at a time. */
+const FOOT: [number, number] = [0.5, 0.5], BEND: [number, number] = [0.5, 0.5], SWING: [number, number] = [0.5, 0.5];
+const mix = (j: number, to: number, w: number) => { scratch[j] = scratch[j]! + (to - scratch[j]!) * w; };
+/** How far something eases toward its target in a step of `dt`, with time constant `tau`. */
+const easing = (dt: number, tau: number) => 1 - Math.exp(-dt / tau);
 const W = new Float64Array(64 * 12);
 
 export interface CrowdMember {
+  id: string | number;
   input: CharacterInput;
   /** Row of the palette this character's bones are in. */
   row: number;
@@ -407,35 +419,42 @@ export class Crowd {
 
   update(list: readonly CharacterInput[], view: CrowdView, dt: number, level: CharacterLevel, ctx: PoseContext = {}): readonly CrowdMember[] {
     const frame = ++this.frame, st = this.stats;
-    this.dirty.length = 0;
     st.refused = 0;
+    // The order is kept from frame to frame, so sorting it again is quick and allocates nothing.
     const order = this.order;
-    order.length = 0;
     // Leave first, so their rows are free for who arrives.
-    for (const c of list) { const m = this.members.get(c.id); if (m) m.seen = frame; }
-    for (const [id, m] of this.members) if (m.seen !== frame) { this.members.delete(id); this.free.push(m.row); }
-    for (const c of list) {
-      const rig = this.rigs[c.rig];
+    for (let i = 0; i < list.length; i++) { const m = this.members.get(list[i]!.id); if (m) m.seen = frame; }
+    for (let i = 0; i < order.length; i++) if (order[i]!.seen !== frame) this.leave(order[i]!);
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i]!, rig = this.rigs[c.rig];
       let m = this.members.get(c.id);
-      if (!rig || !Number.isFinite(c.x + c.y + c.z + c.yaw)) { st.refused++; if (m) { this.members.delete(c.id); this.free.push(m.row); } continue; }
+      if (!rig || !Number.isFinite(c.x + c.y + c.z + c.yaw)) { st.refused++; if (m) this.leave(m); continue; }
       if (m && m.animator.rig !== rig) { m.animator = animatorOf(rig, this.made++); m.posed = false; }
       if (!m) {
         const row = this.free.pop();
         if (row === undefined) { st.refused++; continue; }
-        m = { input: c, row, show: row, face: c.yaw, detailed: false, every: 1, distance: 0, animator: animatorOf(rig, this.made++), owed: 0, posed: false, seen: frame };
+        m = { id: c.id, input: c, row, show: row, face: c.yaw, detailed: false, every: 1, distance: 0, animator: animatorOf(rig, this.made++), owed: 0, posed: false, seen: frame };
         this.members.set(c.id, m);
+        order.push(m);
       }
       m.input = c;
       const turn = c.yaw - m.face, short = turn - Math.round(turn / (2 * Math.PI)) * 2 * Math.PI;
       m.face += clamp(short * Math.min(1, dt * 14), -TURN * dt, TURN * dt);
-      m.distance = Math.hypot(c.x - view.x, c.y - view.y, c.z - view.z);
-      order.push(m);
+      m.distance = Math.sqrt((c.x - view.x) ** 2 + (c.y - view.y) ** 2 + (c.z - view.z) ** 2);
     }
-    order.sort((a, b) => Number(!!b.input.protect) - Number(!!a.input.protect) || a.distance - b.distance);
-    let near = 0;
+    let here = 0;
+    for (let i = 0; i < order.length; i++) if (order[i]!.seen === frame) order[here++] = order[i]!;
+    if (order.length !== here) order.length = here;
+    for (let i = 1; i < here; i++) {
+      const m = order[i]!;
+      let k = i - 1;
+      for (; k >= 0 && before(m, order[k]!); k--) order[k + 1] = order[k]!;
+      order[k + 1] = m;
+    }
+    let near = 0, written = 0;
     st.posed = st.held = st.outOfView = st.baked = 0;
-    for (const m of order) {
-      const c = m.input, d = m.distance;
+    for (let i = 0; i < here; i++) {
+      const m = order[i]!, c = m.input, d = m.distance;
       // 10% of slack, so someone on the line does not change model every frame.
       m.detailed = !!c.protect || (near < level.maxNear && d < level.near * (m.detailed ? 1.1 : 1));
       if (m.detailed) near++;
@@ -458,14 +477,23 @@ export class Crowd {
       m.animator.pose(c, m.detailed || !m.animator.glance ? Math.min(m.owed, 0.25) : 0, m.detailed ? ctx : DISTANT, this.palette, m.row * this.bones * BONE_FLOATS, m.face);
       m.owed = 0;
       m.posed = true;
-      this.dirty.push(m.row);
+      this.dirty[written++] = m.row;
       st.posed++;
     }
-    st.characters = order.length;
+    if (this.dirty.length !== written) this.dirty.length = written;
+    st.characters = here;
     st.detailed = near;
     return order;
   }
+
+  private leave(m: CrowdMember): void {
+    this.members.delete(m.id);
+    this.free.push(m.row);
+    m.seen = -1;
+  }
 }
+/** Drawn first: whoever is protected, then the nearest. */
+const before = (a: CrowdMember, b: CrowdMember) => (!!a.input.protect === !!b.input.protect ? a.distance < b.distance : !!a.input.protect);
 const animatorOf = (rig: Rig, salt: number): RigAnimator => (rig.animate ? rig.animate(salt) : new Animator(rig, salt));
 /** Beyond the detailed model: no ground under each foot and no glances, which nobody would see. */
 const DISTANT: PoseContext = {};

@@ -129,6 +129,10 @@ export class LightField {
   private strength = new Float32Array(LIGHT_GRID * LIGHT_GRID * CELL_LIGHTS);
   private holders: (Lit | null)[] = [];
   private flashTimes: number[] = [];
+  /** Kept between frames, so a frame allocates nothing. */
+  private order: Lit[] = [];
+  private best: Lit[] = [];
+  private worth = new Float64Array(MAX_SHADOW_LIGHTS);
   private flashId = 0;
   private tick = 0;
   private now = 0;
@@ -149,9 +153,8 @@ export class LightField {
   }
 
   private kind(name: string): LightKind {
-    const k = this.kinds.find((q) => q.name === name);
-    if (!k) throw new Error(`There is no light called "${name}".`);
-    return k;
+    for (let i = 0; i < this.kinds.length; i++) if (this.kinds[i]!.name === name) return this.kinds[i]!;
+    throw new Error(`There is no light called "${name}".`);
   }
 
   /** This light is here this frame. Call every frame it burns; `amount` scales its strength. */
@@ -189,23 +192,31 @@ export class LightField {
     this.tick++;
     this.now = now;
     this.gridChanged = false;
-    const order: Lit[] = [];
+    const order = this.order;
+    let n = 0;
     for (const l of this.lights.values()) {
       const life = l.kind.life;
       const over = life ? now - l.born >= life || now < l.born : l.seen < this.tick;
       if (over) l.amount = life ? 0 : l.amount;
-      const d = Math.hypot(l.x - x, l.y - y, l.z - z);
+      const d = Math.sqrt((l.x - x) ** 2 + (l.y - y) ** 2 + (l.z - z) ** 2);
       l.d = d;
       const gone = over || l.amount <= 0 || d > EXTENT;
       // How bright it is, seen from here; a light already shown is kept a little longer.
       l.score = gone ? 0 : (l.kind.power * l.amount * l.kind.weight * (l.important ? 8 : 1) * (l.shown > 0 ? 1.25 : 1)) / (1 + (d / l.kind.radius) ** 2);
       if (gone && l.shown <= 0 && over) { this.lights.delete(l.id); continue; }
       if (life && over) { l.shown = 0; this.drop(l); this.lights.delete(l.id); continue; }
-      order.push(l);
+      order[n++] = l;
     }
-    order.sort((a, b) => b.score - a.score || (a.id < b.id ? -1 : 1));
+    if (order.length !== n) order.length = n;
+    // Shorter than a sort() for a few dozen, and nothing is allocated.
+    for (let i = 1; i < n; i++) {
+      const l = order[i]!;
+      let k = i - 1;
+      for (; k >= 0 && (l.score > order[k]!.score || (l.score === order[k]!.score && l.id < order[k]!.id)); k--) order[k + 1] = order[k]!;
+      order[k + 1] = l;
+    }
     let held = 0, waiting = 0;
-    for (const r of this.rows) if (r) held++;
+    for (let i = 0; i < this.rows.length; i++) if (this.rows[i]) held++;
     for (let i = order.length - 1; i >= 0; i--) {
       const l = order[i]!;
       if (i < cap && l.score > 0) continue;
@@ -235,14 +246,14 @@ export class LightField {
       if (!l) { D.fill(0, o, o + 8); continue; }
       shown++;
       const k = l.kind, t = now + l.seed * 50, age = now - l.born;
-      const d = Math.hypot(l.x - x, l.z - z), edge = clamp01((EXTENT - d) / 16);
+      const d = Math.sqrt((l.x - x) ** 2 + (l.z - z) ** 2), edge = clamp01((EXTENT - d) / 16);
       const pulse = k.life ? clamp01(age / 0.03) * (1 - clamp01(age / k.life)) ** 2 : flickerAt(k, now, l.seed);
       const s = k.power * l.amount * l.shown * l.shown * (3 - 2 * l.shown) * edge * pulse;
       D[o] = l.x + k.sway * Math.sin(t * 8.3); D[o + 1] = l.y + k.sway * Math.sin(t * 11.9); D[o + 2] = l.z + k.sway * Math.cos(t * 9.7); D[o + 3] = k.radius;
       for (let a = 0; a < 3; a++) D[o + 4 + a] = l.color[a]! * s;
       const place = this.holders.indexOf(l);
       D[o + 7] = place >= 0 ? -1 - place : k.soft ?? 0;
-      if (Math.hypot(l.x - l.gx, l.z - l.gz) > PAD - k.sway * 1.5) this.stale = true;
+      if (Math.sqrt((l.x - l.gx) ** 2 + (l.z - l.gz) ** 2) > PAD - k.sway * 1.5) this.stale = true;
     }
     const ox = (Math.floor(x / LIGHT_CELL) - LIGHT_GRID / 2) * LIGHT_CELL, oz = (Math.floor(z / LIGHT_CELL) - LIGHT_GRID / 2) * LIGHT_CELL;
     if (ox !== this.origin[0] || oz !== this.origin[1]) this.stale = true;
@@ -264,8 +275,19 @@ export class LightField {
   private givePlaces(order: Lit[], step: number): void {
     const n = this.places.length;
     if (!n) return;
-    const best = this.night < 0.15 ? [] : order.filter((l) => l.row >= 0 && l.kind.casts && l.score > 0 && l.d < SHADOW_RANGE)
-      .sort((a, b) => b.score * (this.holders.includes(b) ? 1.4 : 1) - a.score * (this.holders.includes(a) ? 1.4 : 1)).slice(0, n);
+    // The best few, strongest first; one already holding a place is preferred by 40%.
+    const best = this.best, worth = this.worth;
+    let m = 0;
+    if (this.night >= 0.15) for (let i = 0; i < order.length; i++) {
+      const l = order[i]!;
+      if (l.row < 0 || !l.kind.casts || l.score <= 0 || l.d >= SHADOW_RANGE) continue;
+      const w = l.score * (this.holders.includes(l) ? 1.4 : 1);
+      if (m === n && w <= worth[m - 1]!) continue;
+      let k = m < n ? m++ : m - 1;
+      for (; k > 0 && worth[k - 1]! < w; k--) { worth[k] = worth[k - 1]!; best[k] = best[k - 1]!; }
+      worth[k] = w; best[k] = l;
+    }
+    if (best.length !== m) best.length = m;
     for (let i = 0; i < n; i++) {
       const p = this.places[i]!, h = this.holders[i];
       if (h && best.includes(h)) p.strength = Math.min(1, p.strength + step);
@@ -274,7 +296,8 @@ export class LightField {
         if (p.strength <= 0) { this.holders[i] = null; p.row = -1; }
       }
       if (!this.holders[i]) {
-        const next = best.find((l) => !this.holders.includes(l));
+        let next: Lit | null = null;
+        for (let k = 0; k < m && !next; k++) if (!this.holders.includes(best[k]!)) next = best[k]!;
         if (next) { this.holders[i] = next; p.row = next.row; p.strength = 0; }
       }
     }
