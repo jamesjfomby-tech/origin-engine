@@ -12,7 +12,7 @@
  *    drawn in full.
  *  - Animation reads movement and never changes it.
  */
-import type { Leg, Rig } from "./rigs.ts";
+import type { Leg, Rig, RigAnimator } from "./rigs.ts";
 
 export interface CharacterInput {
   id: string | number;
@@ -60,6 +60,7 @@ const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 const smooth = (t: number) => { const c = clamp(t, 0, 1); return c * c * (3 - 2 * c); };
 
 export function legLength(rig: Rig, leg: Leg): [number, number] {
+  if (leg.length) return leg.length;
   const hip = rig.bones[leg.upper]!.at[1], knee = rig.bones[leg.lower]!.at[1];
   return [hip - knee, knee - leg.ankle];
 }
@@ -103,7 +104,7 @@ export function solveLeg(upper: number, lower: number, ahead: number, below: num
 /** Floats per bone in a palette: a 3×4 matrix by rows. */
 export const BONE_FLOATS = 12;
 
-interface State {
+export interface MotionState {
   x: number; y: number; z: number; yaw: number;
   speed: number; phase: number; turn: number;
   /** How far the order of the legs has gone from a walk's to a run's; slower than the speed. */
@@ -121,17 +122,27 @@ export interface PoseContext {
   look?: { x: number; y: number; z: number } | null;
 }
 
+/** What the last step of a character's movement came to. */
+export interface Step {
+  g: Gait;
+  fx: number;
+  fz: number;
+  /** Between fore and hind legs, m; 0 for someone on two. */
+  span: number;
+}
+
 /** Poses one character and writes its skin matrices. */
-export class Animator {
-  private s: State | null = null;
-  private salt: number;
+export class Animator implements RigAnimator {
+  protected s: MotionState | null = null;
+  protected salt: number;
+  protected step: Step = { g: { stride: 0, duty: 0.6, lift: 0, crouch: 0, run: 0 }, fx: 0, fz: -1, span: 0 };
   readonly rig: Rig;
   constructor(rig: Rig, salt = 0) {
     this.rig = rig;
     this.salt = salt;
   }
 
-  get state(): Readonly<State> | null {
+  get state(): Readonly<MotionState> | null {
     return this.s;
   }
 
@@ -140,8 +151,20 @@ export class Animator {
     if (this.s) this.s.action = 1;
   }
 
-  /** `face` is the way the body faces when that is still turning toward `c.yaw`. */
-  pose(c: CharacterInput, dt: number, ctx: PoseContext, out: Float32Array, o: number, face = c.yaw): void {
+  protected gait(speed: number): Gait {
+    return gaitAt(this.rig, speed);
+  }
+
+  /** Where a foot is now, seen from the character's middle: ahead, and to the right, m. */
+  protected footHome(i: number, g: Gait, s: MotionState, out: [number, number]): void {
+    const leg = this.rig.legs[i]!, hip = this.rig.bones[leg.upper]!.at;
+    footAt(g, s.phase + leg.walk + (leg.run - leg.walk) * s.trot, out);
+    out[0] -= hip[2];
+    out[1] = hip[0];
+  }
+
+  /** Movement in, timing out: speed, step, what the feet stand on, and how far each action has got. */
+  protected follow(c: CharacterInput, dt: number, ctx: PoseContext, face: number): MotionState {
     const rig = this.rig, scale = c.scale ?? 1;
     let s = this.s;
     const jumped = s && Math.hypot(c.x - s.x, c.z - s.z) > Math.max(1.5, 25 * dt);
@@ -162,9 +185,12 @@ export class Animator {
       s.turn += (clamp(dy / dt, -4, 4) - s.turn) * ease(0.15);
     }
     s.time += dt;
-    const g = gaitAt(rig, s.speed);
+    const g = this.gait(s.speed);
     // At most 4 cycles a second: a burst from standing scrabbles for a step or two instead of whirring.
-    if (g.stride > 1e-4) s.phase = (s.phase + clamp(ahead / g.stride, -4 * dt, 4 * dt)) % 1;
+    if (g.stride > 1e-4) s.phase += clamp(ahead / g.stride, -4 * dt, 4 * dt);
+    // From 0 up to 1 going backwards too, where % would turn negative.
+    s.phase -= Math.floor(s.phase);
+    if (s.phase >= 1) s.phase = 0;
     s.trot += (g.run - s.trot) * ease(0.3);
     const gy = ctx.ground ? ctx.ground(c.x, c.z) : c.y;
     // Off the ground: the feet hang. (Standing in a cave the open ground is above; that is not air.)
@@ -174,7 +200,7 @@ export class Animator {
     const still = 1 - smooth(Math.abs(s.speed) / 0.5);
     s.graze += ((c.graze ? still : 0) - s.graze) * ease(0.45);
     s.guard += ((c.guard ? 1 : 0) - s.guard) * ease(0.2);
-    s.action = Math.max(0, s.action - dt / 0.55);
+    s.action = Math.max(0, s.action - dt / (rig.actTime ?? 0.55));
     s.x = c.x; s.y = c.y; s.z = c.z; s.yaw = face;
 
     // ---- ground under each foot, and the body over them ----
@@ -185,8 +211,8 @@ export class Animator {
       const leg = legs[i]!, hip = rig.bones[leg.upper]!.at;
       let up = 0;
       if (ctx.ground) {
-        footAt(g, s.phase + leg.walk + (leg.run - leg.walk) * s.trot, foot);
-        const a = (-hip[2] + foot[0]) * scale, b = hip[0] * scale;
+        this.footHome(i, g, s, foot);
+        const a = foot[0] * scale, b = foot[1] * scale;
         up = clamp((ctx.ground(c.x + fx * a + rx * b, c.z + fz * a + rz * b) - c.y) / scale, -0.4, 0.4) * (1 - s.air);
         // A ceiling's or a pit rim's height is not where this character stands.
         if (Math.abs(gy - c.y) > 0.5) up = 0;
@@ -194,6 +220,7 @@ export class Animator {
       s.feet[i] = s.feet[i]! + (up - s.feet[i]!) * (dt > 0 ? ease(0.05) : 1);
       const f = s.feet[i]!;
       lowest = Math.min(lowest, f);
+      if (legs.length < 4) continue;
       if (hip[2] < -0.05) { front += f; nf++; } else if (hip[2] > 0.05) { back += f; nb++; }
     }
     const span = nf && nb ? Math.abs(rig.bones[legs[0]!.upper]!.at[2] - rig.bones[legs[legs.length - 1]!.upper]!.at[2]) : 0;
@@ -201,7 +228,24 @@ export class Animator {
     s.pitch += (slope - s.pitch) * (dt > 0 ? ease(0.1) : 1);
     const sink = span ? (front / nf + back / nb) / 2 : lowest;
     s.sink += (sink - s.sink) * (dt > 0 ? ease(0.08) : 1);
+    // ---- what the head turns to ----
+    if (ctx.look && s.graze < 0.3) {
+      const lx = ctx.look.x - c.x, lz = ctx.look.z - c.z, d = Math.hypot(lx, lz);
+      const yaw = Math.atan2(-(lx * rx + lz * rz), lx * fx + lz * fz);
+      const see = d < 9 && d > 0.4 && Math.abs(yaw) < 1.9 ? 1 : 0;
+      s.lookYaw += (see * clamp(yaw, -1.1, 1.1) - s.lookYaw) * ease(0.18);
+      s.lookPitch += (see * clamp(Math.atan2(ctx.look.y - (c.y + rig.bones[rig.head]!.at[1] * scale), d), -0.5, 0.5) - s.lookPitch) * ease(0.18);
+    } else {
+      s.lookYaw *= 1 - ease(0.18);
+      s.lookPitch *= 1 - ease(0.18);
+    }
+    this.step.g = g; this.step.fx = fx; this.step.fz = fz; this.step.span = span;
+    return s;
+  }
 
+  /** `face` is the way the body faces when that is still turning toward `c.yaw`. */
+  pose(c: CharacterInput, dt: number, ctx: PoseContext, out: Float32Array, o: number, face = c.yaw): void {
+    const rig = this.rig, s = this.follow(c, dt, ctx, face), { g, span } = this.step, legs = rig.legs, foot: [number, number] = [0, 0];
     // ---- angles ----
     const n = rig.bones.length, R = scratch;
     R.fill(0, 0, n * 3);
@@ -252,16 +296,6 @@ export class Animator {
       mix(u, -0.2, s.air * 0.6); mix(u + 2, side * 0.6, s.air * 0.8);
       if (i === 1) { mix(u, 2.5, wind); mix(l, 1.1, wind); mix(u, 0.55, strike); mix(l, 0.25, strike); }
     });
-    if (ctx.look && s.graze < 0.3) {
-      const lx = ctx.look.x - c.x, lz = ctx.look.z - c.z, d = Math.hypot(lx, lz);
-      const yaw = Math.atan2(-(lx * rx + lz * rz), lx * fx + lz * fz);
-      const see = d < 9 && d > 0.4 && Math.abs(yaw) < 1.9 ? 1 : 0;
-      s.lookYaw += (see * clamp(yaw, -1.1, 1.1) - s.lookYaw) * ease(0.18);
-      s.lookPitch += (see * clamp(Math.atan2(ctx.look.y - (c.y + rig.bones[rig.head]!.at[1] * scale), d), -0.5, 0.5) - s.lookPitch) * ease(0.18);
-    } else {
-      s.lookYaw *= 1 - ease(0.18);
-      s.lookPitch *= 1 - ease(0.18);
-    }
     const h = rig.head * 3;
     R[h + 1] = s.lookYaw * (rig.neck === undefined ? 1 : 0.6) - (rig.chest === undefined ? 0 : R[rig.chest * 3 + 1]!);
     R[h] = s.lookPitch - (rig.chest === undefined ? 0 : R[rig.chest * 3]! * 0.8);
@@ -311,13 +345,15 @@ export interface CrowdMember {
   input: CharacterInput;
   /** Row of the palette this character's bones are in. */
   row: number;
+  /** Row to draw: its own, or past the last of them a baked one. */
+  show: number;
   /** Facing as drawn: turns toward the input's yaw at no more than a body can. */
   face: number;
   detailed: boolean;
   /** Frames between poses: 1, 2, 4 or 8. */
   every: number;
   distance: number;
-  animator: Animator;
+  animator: RigAnimator;
   /** Time not yet animated, s. */
   owed: number;
   posed: boolean;
@@ -339,8 +375,11 @@ export class Crowd {
   readonly bones: number;
   /** Skin matrices: `bones` × 12 floats a row. */
   readonly palette: Float32Array;
+  /** Rows of the palette: one a character, then the poses worked out once (rigs from models). */
+  readonly rows: number;
+  private bakedFrom: number[] = [];
   readonly members = new Map<string | number, CrowdMember>();
-  readonly stats = { characters: 0, detailed: 0, posed: 0, held: 0, outOfView: 0, refused: 0 };
+  readonly stats = { characters: 0, detailed: 0, posed: 0, /** Shown by a baked pose. */ baked: 0, held: 0, outOfView: 0, refused: 0 };
   /** Rows written by the last update. */
   readonly dirty: number[] = [];
   private free: number[] = [];
@@ -353,8 +392,13 @@ export class Crowd {
     this.rigs = rigs;
     this.capacity = capacity;
     this.bones = Math.max(...rigs.map((r) => r.bones.length));
-    this.palette = new Float32Array(capacity * this.bones * BONE_FLOATS);
     for (let i = capacity - 1; i >= 0; i--) this.free.push(i);
+    let rows = 0;
+    for (const r of rigs) { this.bakedFrom.push(capacity + rows); rows += r.baked?.rows ?? 0; }
+    const wide = this.bones * BONE_FLOATS;
+    this.rows = capacity + rows;
+    this.palette = new Float32Array(this.rows * wide);
+    rigs.forEach((r, i) => { if (r.baked) for (let k = 0; k < r.baked.rows; k++) this.palette.set(r.baked.data.subarray(k * r.baked.bones * BONE_FLOATS, (k + 1) * r.baked.bones * BONE_FLOATS), (this.bakedFrom[i]! + k) * wide); });
   }
 
   act(id: string | number): void {
@@ -374,11 +418,11 @@ export class Crowd {
       const rig = this.rigs[c.rig];
       let m = this.members.get(c.id);
       if (!rig || !Number.isFinite(c.x + c.y + c.z + c.yaw)) { st.refused++; if (m) { this.members.delete(c.id); this.free.push(m.row); } continue; }
-      if (m && m.animator.rig !== rig) m.animator = new Animator(rig, this.made++);
+      if (m && m.animator.rig !== rig) { m.animator = animatorOf(rig, this.made++); m.posed = false; }
       if (!m) {
         const row = this.free.pop();
         if (row === undefined) { st.refused++; continue; }
-        m = { input: c, row, face: c.yaw, detailed: false, every: 1, distance: 0, animator: new Animator(rig, this.made++), owed: 0, posed: false, seen: frame };
+        m = { input: c, row, show: row, face: c.yaw, detailed: false, every: 1, distance: 0, animator: animatorOf(rig, this.made++), owed: 0, posed: false, seen: frame };
         this.members.set(c.id, m);
       }
       m.input = c;
@@ -389,7 +433,7 @@ export class Crowd {
     }
     order.sort((a, b) => Number(!!b.input.protect) - Number(!!a.input.protect) || a.distance - b.distance);
     let near = 0;
-    st.posed = st.held = st.outOfView = 0;
+    st.posed = st.held = st.outOfView = st.baked = 0;
     for (const m of order) {
       const c = m.input, d = m.distance;
       // 10% of slack, so someone on the line does not change model every frame.
@@ -401,7 +445,17 @@ export class Crowd {
       const out = !c.protect && d > 12 && view.fx !== undefined && (c.x - view.x) * view.fx + (c.z - view.z) * view.fz! < -0.15 * d;
       const due = !m.posed || (!out && (m.every === 1 || (frame + m.row) % m.every === 0));
       if (!due) { if (out) st.outOfView++; else st.held++; continue; }
-      m.animator.pose(c, Math.min(m.owed, 0.25), m.detailed ? ctx : DISTANT, this.palette, m.row * this.bones * BONE_FLOATS, m.face);
+      const still = m.detailed || !m.animator.glance ? -1 : m.animator.glance(c, Math.min(m.owed, 0.25), m.face);
+      if (still >= 0) {
+        m.show = this.bakedFrom[c.rig]! + still;
+        m.owed = 0;
+        m.posed = true;
+        st.baked++;
+        continue;
+      }
+      m.show = m.row;
+      // A glance that asked for a pose has already kept the time.
+      m.animator.pose(c, m.detailed || !m.animator.glance ? Math.min(m.owed, 0.25) : 0, m.detailed ? ctx : DISTANT, this.palette, m.row * this.bones * BONE_FLOATS, m.face);
       m.owed = 0;
       m.posed = true;
       this.dirty.push(m.row);
@@ -412,6 +466,7 @@ export class Crowd {
     return order;
   }
 }
+const animatorOf = (rig: Rig, salt: number): RigAnimator => (rig.animate ? rig.animate(salt) : new Animator(rig, salt));
 /** Beyond the detailed model: no ground under each foot and no glances, which nobody would see. */
 const DISTANT: PoseContext = {};
 /** Fastest a body turns, radians a second. */

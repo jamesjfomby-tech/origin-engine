@@ -439,7 +439,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       if (f.characters) {
         const c = f.characters;
         console.log(`  characters ${c.mode}${c.reason ? ` (${c.reason})` : ""}: animate mean/P95/max origin ${c.msOrigin.mean}/${c.msOrigin.p95}/${c.msOrigin.max} ms, baseline ${c.msBaseline.mean}/${c.msBaseline.p95}/${c.msBaseline.max} ms; by phase ${JSON.stringify(c.byPhase)}`);
-        for (const r of c.sweep?.rows ?? []) console.log(`  crowd sweep ${r.level}: gpu ${r.gpuMs?.p50 ?? "-"} (none ${c.sweep.noneGpuMs?.p50 ?? "-"}) ms, animate ${r.cpuMs?.p50}/${r.cpuMs?.p95} ms, posed ${r.posed} of ${r.drawn}, ${r.draws} draws, ${r.triangles} triangles, pixels ${r.pixels}, first ${r.firstFrameMs} ms, cov ${r.coverage}`);
+        if (c.models) console.log(`  character models: ${c.models.loaded} of ${c.models.of} in use, read in ${c.models.readMs} ms${c.models.reasons.length ? `; ${c.models.reasons.join(" ")}` : ""}`);
+        for (const [what, sweep] of [["models", c.sweep], ["procedural", c.sweepRigs]] as const) for (const r of sweep?.rows ?? []) console.log(`  crowd sweep, ${what}, ${r.level}: gpu ${r.gpuMs?.p50 ?? "-"}/${r.gpuMs?.p95 ?? "-"} (none ${sweep.noneGpuMs?.p50 ?? "-"}/${sweep.noneGpuMs?.p95 ?? "-"}) ms, animate ${r.cpuMs?.p50}/${r.cpuMs?.p95} ms, posed ${r.posed} and ${r.baked} baked of ${r.drawn}, ${Math.round(r.bytes / 1024)} KB sent, ${r.draws} draws, ${r.triangles} triangles, pixels ${r.pixels}, first ${r.firstFrameMs} ms, cov ${r.coverage}`);
       }
       if (f.lights) {
         const c = f.lights;

@@ -214,7 +214,39 @@ ENT.addSystem({ name: 'follow', stage: 'fixed', order: 3, run(w) {
 // governor; the baseline draws everyone in full and poses everyone every frame, the usual
 // approach. Nobody is hidden at any level, and animation never changes where anyone is.
 const lin = (c) => new T3.Color(c).toArray();
-for (const side of [O, L]) side.chars = new K.CharacterView(B, side.world, [K.PERSON, K.GRAZER], { casts: side === O, capacity: 320 });
+// The people and animals are skinned glTF models shipped with the page (THIRD_PARTY.md has their sources).
+// If one is missing or broken, the procedural rig of the same kind stands in, and the menu says why.
+// `?models=off` leaves them all out; `?models=broken` damages one, to see that.
+async function modelBytes(name) {
+  if (Q.get('models') === 'off') throw new Error('models are turned off in the address');
+  const el = document.getElementById('model-' + name);
+  let bytes;
+  if (el) {
+    const text = atob(el.textContent.trim());
+    bytes = Uint8Array.from(text, (c) => c.charCodeAt(0));
+    el.textContent = '';
+  } else {
+    const r = await fetch('../../packages/animation/models/' + name + '.glb');
+    if (!r.ok) throw new Error(`the model file answered ${r.status}`);
+    bytes = new Uint8Array(await r.arrayBuffer());
+  }
+  return Q.get('models') === 'broken' && name === 'stag' ? bytes.slice(0, bytes.length >> 1) : bytes;
+}
+const MODELS = { names: ['farmer', 'worker', 'ranger', 'sheep', 'cow', 'stag', 'doe'], rigs: [], loaded: 0, reasons: [], ms: 0 };
+{
+  const files = await Promise.all(MODELS.names.map((n) => modelBytes(n).then((bytes) => ({ bytes, why: '' }), (e) => ({ bytes: null, why: e.message }))));
+  const t0 = performance.now();
+  MODELS.names.forEach((n, i) => {
+    const r = K.characterRig(n, files[i].bytes, K.CHARACTER_MODELS[n], files[i].why);
+    MODELS.rigs.push(r.rig);
+    if (r.model) MODELS.loaded++; else MODELS.reasons.push(r.reason);
+  });
+  MODELS.ms = +(performance.now() - t0).toFixed(1);
+}
+const RIG = Object.fromEntries(MODELS.names.map((n, i) => [n, i]));
+/** Which of the three people someone is. */
+const personRig = (i) => i % 3;
+for (const side of [O, L]) side.chars = new K.CharacterView(B, side.world, MODELS.rigs, { casts: side === O, capacity: 320 });
 const TYPICAL_CHARACTERS = { name: 'typical: everyone in view in full, every frame', near: 1e9, maxNear: 1e9, mid: 1e9, far: 1e9 };
 L.chars.setLevel(TYPICAL_CHARACTERS);
 const CAST = { herd: [], players: [], foes: [], all: [] };
@@ -225,7 +257,7 @@ ENT.addSystem({ name: 'draw', stage: 'frame', essential: true, run(w) {
   const k1 = w.alpha;
   w.each([C.pos, C.mind, C.kind], (e, p, m, k) => {
     let r = herdSeen.get(e);
-    if (!r) herdSeen.set(e, r = { ax: p.x, ay: p.y, az: p.z, bx: p.x, by: p.y, bz: p.z, tick: w.tick, c: { id: 'h' + e, rig: 1, x: 0, y: 0, z: 0, yaw: 0, scale: 1, color: HERD_COLOR[0], gear: 1, graze: false } });
+    if (!r) herdSeen.set(e, r = { ax: p.x, ay: p.y, az: p.z, bx: p.x, by: p.y, bz: p.z, tick: w.tick, c: { id: 'h' + e, rig: RIG.sheep, x: 0, y: 0, z: 0, yaw: 0, scale: 1, color: HERD_COLOR[0], gear: 1, graze: false } });
     if (r.tick !== w.tick) {
       // Drawn between the last two logic steps (30 Hz), so it moves smoothly at any frame rate.
       r.ax = r.bx; r.ay = r.by; r.az = r.bz; r.bx = p.x; r.by = p.y; r.bz = p.z; r.tick = w.tick;
@@ -234,7 +266,10 @@ ENT.addSystem({ name: 'draw', stage: 'frame', essential: true, run(w) {
     const c = r.c;
     c.x = r.ax + (r.bx - r.ax) * k1; c.y = r.ay + (r.by - r.ay) * k1; c.z = r.az + (r.bz - r.az) * k1;
     c.yaw = Math.atan2(-Math.cos(m.heading), -Math.sin(m.heading));
-    c.scale = k === 1 ? 1.05 : 0.9; c.color = HERD_COLOR[k]; c.gear = k === 1 ? 2 : 1;
+    // Sheep with a cow among them now and then; deer, every other one a stag. (Gear is the stand-ins'.)
+    const n = e & 0xfffff;
+    c.rig = k === 1 ? (n & 1 ? RIG.stag : RIG.doe) : n % 5 === 0 ? RIG.cow : RIG.sheep;
+    c.scale = k === 1 || c.rig === RIG.cow ? 1.05 : 1; c.color = HERD_COLOR[k]; c.gear = c.rig === RIG.stag ? 2 : c.rig === RIG.sheep ? 1 : 0;
     c.graze = m.speed === 0 && m.fear === 0;
     CAST.herd.push(c);
   });
@@ -975,7 +1010,7 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
     { kind: 'choice', id: 'weather-detail', label: 'Weather detail', value: xv.pinned ? String(xv.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.WEATHER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('weather', clock); else VQ.pin('weather', +val, clock); UI.invalidate(); } },
-    { kind: 'label', id: 'characters-why', text: O.chars.mode === 'plain' ? `Characters are plain: ${O.chars.reason}` : cv.pinned ? `Characters: ${cv.name}, held by you.` : `Characters: ${cv.name}, chosen for this device. ${cv.why}`, tone: 'dim' },
+    { kind: 'label', id: 'characters-why', text: O.chars.mode === 'plain' ? `Characters are plain: ${O.chars.reason}` : cv.pinned ? `Characters: ${cv.name}, held by you.` : `Characters: ${cv.name}, chosen for this device. ${cv.why} ${MODELS.loaded} of ${MODELS.names.length} models in use. ${MODELS.reasons.join(' ')}`, tone: 'dim' },
     { kind: 'choice', id: 'characters', label: 'Characters', value: cv.pinned ? String(cv.level) : 'auto',
       options: [{ value: 'auto', label: 'Automatic' }, ...K.CHARACTER_LEVELS.map((l, i) => ({ value: String(i), label: l.name }))],
       onChange: (val) => { if (val === 'auto') VQ.unpin('characters', clock); else VQ.pin('characters', +val, clock); UI.invalidate(); } },
@@ -1176,7 +1211,7 @@ function mpDraw() {
   for (const pl of list) {
     const tier = tierOf(pl.id); tiers[tier in tiers ? tier : 0]++;
     let c = playerSeen.get(pl.id);
-    if (!c) playerSeen.set(pl.id, c = { id: 'p' + pl.id, rig: 0, x: 0, y: 0, z: 0, yaw: 0, scale: 0.95 + (pl.id * 7 % 11) / 100, color: TIER_COLOR[0], gear: GEAR[pl.id % GEAR.length], protect: false });
+    if (!c) playerSeen.set(pl.id, c = { id: 'p' + pl.id, rig: personRig(pl.id), x: 0, y: 0, z: 0, yaw: 0, scale: 0.95 + (pl.id * 7 % 11) / 100, color: TIER_COLOR[0], gear: GEAR[pl.id % GEAR.length], protect: false });
     c.x = pl.x; c.y = pl.y; c.z = pl.z; c.yaw = pl.yaw; c.color = TIER_COLOR[tier] ?? TIER_COLOR[0]; c.protect = pl.id === friend;
     CAST.players.push(c);
   }
@@ -1184,7 +1219,7 @@ function mpDraw() {
 }
 // The fight: three sparring figures where the fight's targets are. They circle, guard and strike.
 // Presentation only (no rules, no damage); the middle one is your target and always in full detail.
-const FOES = [0, 1, 2].map((i) => ({ id: 'foe' + i, rig: 0, x: 0, y: 0, z: 0, yaw: 0, scale: 1.04, color: lin(['#a03028', '#7a2f5c', '#a3622a'][i]), gear: [4, 1, 4 | 2][i], guard: true, protect: i === 1, next: 0.8 + i * 0.6 }));
+const FOES = [0, 1, 2].map((i) => ({ id: 'foe' + i, rig: personRig(i), x: 0, y: 0, z: 0, yaw: 0, scale: 1.04, color: lin(['#a03028', '#7a2f5c', '#a3622a'][i]), gear: [4, 1, 4 | 2][i], guard: true, protect: i === 1, next: 0.8 + i * 0.6 }));
 function drawFoes() {
   CAST.foes.length = 0;
   const P = PHASES[tour.i];
@@ -1632,7 +1667,7 @@ async function finish() {
       mode: SHADOW.mode, reason: SHADOW.reason, post: { mode: POST.mode, reason: POST.reason, hdr: POST.hdr, compiled: POST.compiled(), sweep: fx.postSweep ?? null, aoCheck: fx.aoCheck ?? null },
       plants: { levels: K.PLANT_LEVELS.map((l) => l.name), typical: TYPICAL_PLANTS.name, fillMs: fx.plantFillMs, streamMs: fx.plantMs ?? [], field: PLANTS.stats(), origin: O.plants.stats, baseline: L.plants.stats, canopyUploads: O.canopy.view.uploads, bands: VEG_BANDS, tour: rec.veg, sweep: fx.plantSweep ?? null },
       weather: { mode: O.weather.mode, reason: O.weather.reason, levels: K.WEATHER_LEVELS.map((l) => l.name), stats: { ...O.weather.stats }, baseline: { ...L.weather.stats }, frames: fx.wxFrames ?? {}, minReadability: fx.wxReadable ?? null, floods: { pools: FLOODS.pools.length, buildMs: floodBuildMs, vertices: floodMesh.depth.length, peak: +(fx.floodPeak ?? 0).toFixed(3), maxStepMs: +(fx.floodMs ?? 0).toFixed(2) }, underfoot: fx.underfoot ?? {}, sweep: fx.weatherSweep ?? null },
-      characters: { mode: O.chars.mode, reason: O.chars.reason, levels: K.CHARACTER_LEVELS.map((l) => l.name), typical: TYPICAL_CHARACTERS.name, paletteBytes: O.chars.paletteBytes, origin: { ...O.chars.stats }, baseline: { ...L.chars.stats }, msOrigin: rec.charO, msBaseline: rec.charL, tour: rec.charStats, sweep: fx.crowdSweep ?? null },
+      characters: { models: { loaded: MODELS.loaded, of: MODELS.names.length, reasons: MODELS.reasons, readMs: MODELS.ms, names: MODELS.names }, sweepRigs: fx.crowdSweepRigs ?? null, mode: O.chars.mode, reason: O.chars.reason, levels: K.CHARACTER_LEVELS.map((l) => l.name), typical: TYPICAL_CHARACTERS.name, paletteBytes: O.chars.paletteBytes, origin: { ...O.chars.stats }, baseline: { ...L.chars.stats }, msOrigin: rec.charO, msBaseline: rec.charL, tour: rec.charStats, sweep: fx.crowdSweep ?? null },
       particles: { mode: O.parts.mode, reason: O.parts.reason, levels: K.PARTICLE_LEVELS.map((l) => l.name), origin: { ...O.parts.field.stats }, baseline: { ...L.parts.field.stats }, msEvents: rec.partEvents, msOrigin: rec.partO, msBaseline: rec.partL, tour: rec.partStats, sweep: fx.particleSweep ?? null },
       materials: { mode: SURFACES.mode, reason: SURFACES.reason, levels: K.SURFACE_LEVELS.map((l) => l.name), texels: SURFACES.current?.size ?? 0, bytes: SURFACES.bytes, stats: { ...SURFACES.stats }, library: { ...SURFACES.library.stats }, libraryReason: SURFACES.library.reason, workerMs: +TEXPOOL.stats.workerMs.toFixed(0), waitMs: fx.surfaceWaitMs, msFrame: rec.surfMs, untexturedFrames: fx.untextured ?? 0, sweep: fx.surfaceSweep ?? null },
       lights: { mode: O.lights.mode, reason: O.lights.reason, baseline: L.lights.reason, levels: K.LIGHT_LEVELS.map((l) => l.name), stats: { ...O.lights.field.stats }, materials: O.lights.stats.materials, shadowBytes: O.lights.bytes, msOrigin: rec.lightO, msBaseline: rec.lightL, tour: rec.lightStats, sweep: fx.lightSweep ?? null },
@@ -1881,22 +1916,27 @@ async function particleSweep(raf, rect) {
 // clock speed. Pixels say whether a cheaper level loses anyone: the share of the view the crowd
 // covers, the same moment drawn with and without it.
 const CROWD = { people: 250, animals: 50 };
-async function crowdSweep(raf, rect) {
+/** `models`: the people and animals from files; otherwise the same crowd of procedural rigs. */
+async function crowdSweep(raf, rect, models) {
+  const chars = models ? O.chars : new K.CharacterView(B, O.world, [K.PERSON, K.GRAZER], { casts: true, capacity: 320 });
+  if (!models) O.chars.group.visible = false;
   const gl = B.renderer.getContext(), pr = B.renderer.getPixelRatio();
   WX.fixed = 'clear'; SKY.fixed = 13; updateSky(true);
-  const keep = O.chars.level;
+  const keep = chars.level;
   const gy = F.height(START.x, START.z);
   camera.position.set(START.x, gy + 5, START.z); camera.lookAt(START.x, gy - 3, START.z - 40); camera.updateMatrixWorld();
   const list = [];
   let s = 12345; const r = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
   for (let i = 0; i < CROWD.people + CROWD.animals; i++) {
     const person = i < CROWD.people, d = 6 + 74 * Math.sqrt(r()), a = (r() - 0.5) * 1.2;
-    list.push({ id: 's' + i, rig: person ? 0 : 1, cx: START.x + Math.sin(a) * d, cz: START.z - Math.cos(a) * d, r: 1 + r() * 3, w: (r() < 0.5 ? -1 : 1) * (person ? 1.4 : 1) * (0.6 + r() * 1.4), p: r() * 6.28, x: 0, y: 0, z: 0, yaw: 0,
+    list.push({ id: 's' + i, rig: models ? (person ? personRig(i) : 3 + (i & 3)) : person ? 0 : 1, cx: START.x + Math.sin(a) * d, cz: START.z - Math.cos(a) * d, r: 1 + r() * 3, w: (r() < 0.5 ? -1 : 1) * (person ? 1.4 : 1) * (0.6 + r() * 1.4), p: r() * 6.28, x: 0, y: 0, z: 0, yaw: 0,
       scale: person ? 0.94 + r() * 0.12 : 0.95, color: [0.1 + r() * 0.6, 0.1 + r() * 0.6, 0.1 + r() * 0.6], gear: person ? GEAR[i % GEAR.length] & 7 : 1 + (i & 1) });
   }
   let t = 0;
   const move = (dt) => { t += dt; for (const c of list) { const a = c.p + (t * c.w) / c.r; c.x = c.cx + Math.cos(a) * c.r; c.z = c.cz + Math.sin(a) * c.r; c.y = F.height(c.x, c.z); c.yaw = Math.atan2(Math.sin(a) * Math.sign(c.w), -Math.cos(a) * Math.sign(c.w)); } };
   const view = { x: camera.position.x, y: camera.position.y, z: camera.position.z, fx: 0, fz: -1 }, ctx = { ground: F.height, look: camera.position };
+  // The shadows are fitted to this camera, not to where the tour left it.
+  SHADOW.update();
   const draw = () => { O.water.update(camera, rect, t); POST.render(O.world, camera, rect); };
   const [X, Y, RW, RH] = rect.map((v) => Math.round(v * pr));
   const grab = () => { const px = new Uint8Array(RW * RH * 4); gl.readPixels(X, Y, RW, RH, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
@@ -1904,25 +1944,26 @@ async function crowdSweep(raf, rect) {
   const rows = [];
   for (const [i, level] of cases.entries()) {
     // Post off while counting pixels: bloom and blur spread a figure past its edge.
-    VQ.pin('post', 4, 0); O.chars.setLevel(level);
-    t = 0; for (let k = 0; k < 24; k++) { move(1 / 60); O.chars.update(list, view, 1 / 60, ctx); }
+    VQ.pin('post', 4, 0); chars.setLevel(level);
+    t = 0; for (let k = 0; k < 24; k++) { move(1 / 60); chars.update(list, view, 1 / 60, ctx); }
     const t0 = performance.now(); draw(); syncFrame(); const first = performance.now() - t0;
-    await raf(); draw(); const on = grab();
-    O.chars.group.visible = false; draw(); const off = grab(); O.chars.group.visible = true;
+    const settled = async () => { for (let k = 0; k < 4; k++) { await raf(); draw(); } return grab(); };
+    const on = await settled();
+    chars.group.visible = false; const off = await settled(); chars.group.visible = true;
     let n = 0; for (let k = 0; k < on.length; k += 4) if (Math.abs(on[k] - off[k]) + Math.abs(on[k + 1] - off[k + 1]) + Math.abs(on[k + 2] - off[k + 2]) > 24) n++;
     const coverage = await probe.measure(O.world, camera);
-    rows.push({ level: i < K.CHARACTER_LEVELS.length ? i : 'typical', name: level.name, firstFrameMs: +first.toFixed(1), pixels: +(n / (on.length / 4)).toFixed(4), coverage: +coverage.toFixed(4), drawn: O.chars.stats.instances, draws: O.chars.stats.draws, triangles: O.chars.stats.triangles, detailed: O.chars.crowd.stats.detailed, cpu: [], posed: [] });
+    rows.push({ level: i < K.CHARACTER_LEVELS.length ? i : 'typical', name: level.name, firstFrameMs: +first.toFixed(1), pixels: +(n / (on.length / 4)).toFixed(4), coverage: +coverage.toFixed(4), drawn: chars.stats.instances, draws: chars.stats.draws, triangles: chars.stats.triangles, baked: [], bytes: [], detailed: chars.crowd.stats.detailed, cpu: [], posed: [] });
   }
   VQ.unpin('post', 0); VQ.pin('post', 0, 0);
   GPU.poll(); GPU.results.length = 0;
   const times = {}, collect = () => { GPU.poll(); for (const q of GPU.results) (times[q.tag] ??= []).push(q.ms); GPU.results.length = 0; };
   // Each case keeps its own crowd in step by posing it every frame; only its own frame is timed.
   for (const [i, level] of cases.entries()) {
-    O.chars.setLevel(level);
+    chars.setLevel(level);
     for (let k = 0; k < 120; k++) {
       await raf(); move(1 / 60);
-      const c0 = performance.now(); O.chars.update(list, view, 1 / 60, ctx); const ms = performance.now() - c0;
-      if (k >= 16) { rows[i].cpu.push(ms); rows[i].posed.push(O.chars.crowd.stats.posed); }
+      const c0 = performance.now(); chars.update(list, view, 1 / 60, ctx); const ms = performance.now() - c0;
+      if (k >= 16) { rows[i].cpu.push(ms); rows[i].posed.push(chars.crowd.stats.posed); rows[i].baked.push(chars.crowd.stats.baked); rows[i].bytes.push(chars.crowd.stats.posed ? chars.stats.bytes : 0); }
       draw();
     }
   }
@@ -1932,16 +1973,16 @@ async function crowdSweep(raf, rect) {
     const order = [...cases.keys(), -1];
     for (let k = order.length - 1; k > 0; k--) { const q = Math.floor(r() * (k + 1)); [order[k], order[q]] = [order[q], order[k]]; }
     for (const i of order) {
-      await raf(); move(1 / 60); O.chars.setLevel(cases[Math.max(i, 0)]); O.chars.update(list, view, 1 / 60, ctx);
-      O.chars.group.visible = i >= 0;
+      await raf(); move(1 / 60); chars.setLevel(cases[Math.max(i, 0)]); chars.update(list, view, 1 / 60, ctx);
+      chars.group.visible = i >= 0;
       GPU.begin(i < 0 ? 'none' : 'c' + i); draw(); GPU.end(); collect();
     }
   }
-  O.chars.group.visible = true;
+  chars.group.visible = true;
   for (let k = 0; k < 12; k++) { await raf(); collect(); }
   const sum = (a) => { const v = [...a].sort((x, y) => x - y); return v.length ? { n: v.length, p50: +v[v.length >> 1].toFixed(3), p95: +v[Math.floor(0.95 * (v.length - 1))].toFixed(3) } : null; };
-  for (const [i, q] of rows.entries()) { q.gpuMs = sum(times['c' + i] ?? []); q.cpuMs = sum(q.cpu); q.posed = +(q.posed.reduce((x, y) => x + y, 0) / q.posed.length).toFixed(1); delete q.cpu; }
-  O.chars.setLevel(keep); O.chars.update([], view, 0);
+  for (const [i, q] of rows.entries()) { q.gpuMs = sum(times['c' + i] ?? []); q.cpuMs = sum(q.cpu); for (const k of ['posed', 'baked', 'bytes']) q[k] = +(q[k].reduce((x, y) => x + y, 0) / q[k].length).toFixed(1); delete q.cpu; }
+  if (models) { chars.setLevel(keep); chars.update([], view, 0); } else { chars.dispose(); O.chars.group.visible = true; }
   return { ...CROWD, noneGpuMs: sum(times.none ?? []), rows };
 }
 // A camp at night: two fires, 70 lanterns and 24 people. Each level, no lights at all, and the usual four plain
@@ -1952,7 +1993,7 @@ async function lightSweep(raf, rect) {
   WX.fixed = 'clear'; SKY.fixed = 23;
   const gy = F.height(gx, gz);
   camera.position.set(gx, gy + 3.2, gz); camera.lookAt(gx, F.height(gx, gz - 20), gz - 20); camera.updateMatrixWorld(); updateSky(true);
-  const people = Array.from({ length: 24 }, (_, i) => { const x = gx + ((i * 7) % 24) - 12, z = gz - 6 - ((i * 5) % 24); return { id: 'lit' + i, rig: 0, x, y: F.height(x, z), z, yaw: i, scale: 1, color: lin(['#a03028', '#3a5c7a', '#8a8a4a'][i % 3]), gear: 0 }; });
+  const people = Array.from({ length: 24 }, (_, i) => { const x = gx + ((i * 7) % 24) - 12, z = gz - 6 - ((i * 5) % 24); return { id: 'lit' + i, rig: personRig(i), x, y: F.height(x, z), z, yaw: i, scale: 1, color: lin(['#a03028', '#3a5c7a', '#8a8a4a'][i % 3]), gear: 0 }; });
   for (let k = 0; k < 20; k++) O.chars.update(people, { x: gx, y: gy + 3.2, z: gz, fx: 0, fz: -1 }, 1 / 60, {});
   const cases = [...K.LIGHT_LEVELS.map((level, i) => ({ level: i, name: level.name, set: level, n: 72 })), { level: 'none', name: 'no moving lights, the richest level idle', set: K.LIGHT_LEVELS[0], n: 0 }, { level: 'bare', name: 'no moving lights, the cheapest level idle', set: K.LIGHT_LEVELS[3], n: 0 }, { level: 'usual', name: 'the four most important only, no shadows', set: { ...K.LIGHT_LEVELS[3], lights: 4 }, n: 72 }];
   const field = O.lights.field;
@@ -2234,7 +2275,9 @@ async function fxSweep() {
   VQ.unpin('plants', 0);
   fx.aoCheck = await aoCheck();
   fx.weatherSweep = await weatherSweep(raf, rect);
-  fx.crowdSweep = await crowdSweep(raf, rect);
+  // The same crowd twice: of models, then of the procedural rigs they replace.
+  fx.crowdSweep = await crowdSweep(raf, rect, true);
+  fx.crowdSweepRigs = await crowdSweep(raf, rect, false);
   fx.particleSweep = await particleSweep(raf, rect);
   fx.surfaceSweep = await surfaceSweep(raf, rect);
   fx.lightSweep = await lightSweep(raf, rect);

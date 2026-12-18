@@ -29,6 +29,8 @@ export interface Leg {
   /** Where in the cycle this leg lands, walking and running. */
   walk: number;
   run: number;
+  /** Length above and below the knee, when it is not the height between the bones. */
+  length?: [number, number];
 }
 
 /** x, y, z, radius across, radius along, bone, then optionally a second bone and its weight. */
@@ -67,6 +69,22 @@ export interface Rig {
   crouch: [number, number];
   /** Share of a step the foot is on the ground, walking and running. */
   duty: [number, number];
+  /** Seconds one dig or strike takes; 0.55 when left out. */
+  actTime?: number;
+  /** A rig from a model file brings its own mesh and its own animator. */
+  mesh?: (simple: boolean) => RigMesh;
+  animate?: (salt: number) => RigAnimator;
+  /** Poses worked out once, for characters too far away to need their own. */
+  baked?: { rows: number; data: Float32Array; bones: number };
+}
+
+/** What a crowd needs of an animator (packages/animation/src/characters.ts). */
+export interface RigAnimator {
+  readonly rig: Rig;
+  act(): void;
+  pose(c: any, dt: number, ctx: any, out: Float32Array, o: number, face?: number): void;
+  /** Keeps time and returns the baked row that shows this moment, or -1 when it needs a pose of its own. */
+  glance?(c: any, dt: number, face: number): number;
 }
 
 const SKIN = "#c98d68", CLOTH = "#39465c", BOOT = "#2e2620", LEATHER = "#7a5433";
@@ -203,6 +221,7 @@ const linear = (c: string, i: number) => {
 
 /** The skinned mesh of a rig: `sides` points round each ring; simple leaves the fine parts out. */
 export function rigMesh(rig: Rig, sides: number, simple = false): RigMesh {
+  if (rig.mesh) return rig.mesh(simple);
   const pos: number[] = [], nor: number[] = [], col: number[] = [], skin: number[] = [], gear: number[] = [], idx: number[] = [];
   const parts = rig.parts.filter((p) => !(simple && p.fine));
   let bodyIndices = 0;

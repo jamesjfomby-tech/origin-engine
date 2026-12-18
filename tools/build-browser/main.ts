@@ -10,7 +10,7 @@
  *
  *   node --experimental-strip-types tools/build-browser/main.ts
  */
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, resolve, relative } from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
@@ -70,6 +70,8 @@ const entries = [
   "packages/entities/src/world.ts",
   "packages/animation/src/rigs.ts",
   "packages/animation/src/characters.ts",
+  "packages/animation/src/gltf.ts",
+  "packages/animation/src/models.ts",
   "packages/renderer/src/characters.ts",
   "packages/animation/src/particles.ts",
   "packages/renderer/src/particles.ts",
@@ -169,9 +171,13 @@ for (const [name, src] of Object.entries(threeSources)) writeFileSync(resolve(ro
 const tag = '<script src="../../dist/origin-engine.browser.js"></script>';
 const inert = (id: string, src: string) => `<script type="text/plain" id="${id}">${src.replace(/<\/(script)/gi, "<\\/$1")}</script>`;
 const embedded = Object.entries(threeSources).map(([name, src]) => inert(`src-three-${name}`, src)).join("\n");
+// Character models (slice 47), as data a page decodes itself: no request, so a saved copy works offline.
+const modelDir = resolve(root, "packages/animation/models");
+const models = readdirSync(modelDir).filter((f) => f.endsWith(".glb")).sort()
+  .map((f) => `<script type="application/octet-stream" id="model-${f.slice(0, -4)}">${readFileSync(resolve(modelDir, f)).toString("base64")}</script>`).join("\n");
 const pages = [
   { dir: "examples/showcase", app: "showcase.js", out: "dist/showcase.html" },
-  { dir: "examples/voxel", app: "voxel.js", out: "dist/voxel.html" },
+  { dir: "examples/voxel", app: "voxel.js", out: "dist/voxel.html", data: models },
 ];
 const sizes: string[] = [];
 for (const page of pages) {
@@ -180,7 +186,7 @@ for (const page of pages) {
   const appTag = `<script src="./${page.app}"></script>`;
   if (!html.includes(appTag)) throw new Error(`${page.dir}/index.html no longer loads ${page.app}`);
   const app = readFileSync(resolve(root, page.dir, page.app), "utf8");
-  const single = html.replace(tag, () => `<script>\n${out}</script>\n${embedded}`).replace(appTag, () => `<script>\n${app}</script>`);
+  const single = html.replace(tag, () => `<script>\n${out}</script>\n${embedded}${page.data ? `\n${page.data}` : ""}`).replace(appTag, () => `<script>\n${app}</script>`);
   if (/src="https?:/.test(single)) throw new Error(`${page.out} would load a script from the network`);
   writeFileSync(resolve(root, page.out), single);
   sizes.push(`${page.out} ${(single.length / 1024).toFixed(0)} KB`);

@@ -1,0 +1,111 @@
+{
+  "about": "Character models shipped with the engine. tools/models/prepare.ts makes each file from its original; downloaded 2026-12-18.",
+  "models": [
+    {
+      "name": "farmer",
+      "file": "farmer.glb",
+      "author": "Quaternius (https://quaternius.com)",
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original": {
+        "title": "Farmer",
+        "page": "https://poly.pizza/m/7pn3R6hPvE",
+        "download": "https://static.poly.pizza/81f2f0cf-6f53-4b57-92ea-dba0928620f2.glb",
+        "sha256": "f7ae6e2596c6521d296fa5948783f1dac717807456ce5355e48719e81d15e9a6"
+      },
+      "sha256": "730b1bac668523c099687055c919bd163c4121096ebad3637f62eba04e789daa",
+      "bytes": 548176
+    },
+    {
+      "name": "worker",
+      "file": "worker.glb",
+      "author": "Quaternius (https://quaternius.com)",
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original": {
+        "title": "Worker",
+        "page": "https://poly.pizza/m/Yg2bQZO6Hj",
+        "download": "https://static.poly.pizza/3a5f3056-ffe6-42eb-bd52-122afcbd22b2.glb",
+        "sha256": "9c28614f465b7dc105f908c20c22fc045f4b07caf8c5ef0e9f8049eceb6dd38d"
+      },
+      "sha256": "4baaba92f9b397f3a16d9d41475f737429c4af738c9bc870e50ac1460525f622",
+      "bytes": 527356
+    },
+    {
+      "name": "ranger",
+      "file": "ranger.glb",
+      "author": "Quaternius (https://quaternius.com)",
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original": {
+        "title": "Adventurer",
+        "page": "https://poly.pizza/m/ZwF0K7WBmu",
+        "download": "https://static.poly.pizza/69689495-028d-4b81-8678-792338a5693e.glb",
+        "sha256": "38e4e6429d8af5849bb23e9585266f8c17dfe3e987bda89dec58f606aaedcf31"
+      },
+      "sha256": "6c9415f9a51f11abfccffe799dd2d84359fafc14b8aa2f181827c8eb47d9082e",
+      "bytes": 671912
+    },
+    {
+      "name": "sheep",
+      "file": "sheep.glb",
+      "author": "Quaternius (https://quaternius.com)",
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original": {
+        "title": "Sheep (Farm Animals Pack)",
+        "page": "https://opengameart.org/content/lowpoly-animated-farm-animal-pack",
+        "download": "https://opengameart.org/sites/default/files/Farm%20Animals%20by%20%40Quaternius.zip",
+        "path": "Farm Animals by @Quaternius/FBX/Sheep.fbx",
+        "sha256": "4a3fc559cc9f37e3e3f216af1dab30cb411ec9b268eb98676f1d5c18a430d33e"
+      },
+      "sha256": "89e5f23cf270545bc23083c314f30a6bb52cb7af46f45ac8ee0c56747348cf52",
+      "bytes": 85640
+    },
+    {
+      "name": "cow",
+      "file": "cow.glb",
+      "author": "Quaternius (https://quaternius.com)",
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original": {
+        "title": "Cow",
+        "page": "https://poly.pizza/m/26zM1outCr",
+        "download": "https://static.poly.pizza/382b3d4a-a7c9-4c03-9858-3df630d90047.glb",
+        "sha256": "aa0dfbd619bc14838b48f6db02a56c2ee96f055930d957fcc5ef63af567b21ce"
+      },
+      "sha256": "299affa9cf7e90ceb89527e72c3245c991204cc859b39e1495a6fea249cd340a",
+      "bytes": 324624
+    },
+    {
+      "name": "stag",
+      "file": "stag.glb",
+      "author": "Quaternius (https://quaternius.com)",
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original": {
+        "title": "Stag",
+        "page": "https://poly.pizza/m/tQdzbZ1Cmw",
+        "download": "https://static.poly.pizza/a9c69fbc-bf7c-4585-9a49-a82e0be1ac6b.glb",
+        "sha256": "3c2df7c13a3d37c8660684e46aa1e5a2bf7e91a9b279983921d48bd93d0b67ed"
+      },
+      "sha256": "4bddf08847eab60383ae828fbb67aff14f55055b21a344b5987554870fcc6042",
+      "bytes": 452692
+    },
+    {
+      "name": "doe",
+      "file": "doe.glb",
+      "author": "Quaternius (https://quaternius.com)",
+      "licence": "CC0-1.0",
+      "licenceUrl": "https://creativecommons.org/publicdomain/zero/1.0/",
+      "original": {
+        "title": "Deer",
+        "page": "https://poly.pizza/m/T6Cs7tmMHJ",
+        "download": "https://static.poly.pizza/4b6c2a41-43c7-404c-ae37-e8c4645ff93b.glb",
+        "sha256": "fabf360b22eaccccd056ee99d698a9562d15aa245821f96e4fbad6db3751604e"
+      },
+      "sha256": "a9cd9856655e2fb73b95ab0519e559f56f2f817bb84b6a456b07740f42921956",
+      "bytes": 293608
+    }
+  ]
+}

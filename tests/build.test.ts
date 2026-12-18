@@ -37,6 +37,16 @@ test("the single-file showcases embed three.js for both backends and load nothin
   }
 });
 
+test("the voxel showcase carries the character models in the page, byte for byte", () => {
+  const html = readFileSync("dist/voxel.html", "utf8"), list = JSON.parse(readFileSync("packages/animation/models/models.json", "utf8")).models;
+  assert.ok(list.length >= 7);
+  for (const m of list) {
+    const data = new RegExp(`<script type="application/octet-stream" id="model-${m.name}">([A-Za-z0-9+/=]+)</script>`).exec(html);
+    assert.ok(data, m.name);
+    assert.ok(Buffer.from(data![1]!, "base64").equals(readFileSync(`packages/animation/models/${m.file}`)), m.name);
+  }
+});
+
 test("bundled third-party code carries a licence the project allows", () => {
   const allowed = new Set(["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC"]);
   for (const dep of ["three", "esbuild", "3d-tiles-renderer", "ws"]) {

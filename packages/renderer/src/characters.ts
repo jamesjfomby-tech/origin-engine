@@ -65,13 +65,15 @@ export class CharacterView {
   readonly group: any;
   readonly crowd: Crowd;
   level: CharacterLevel | null = null;
-  readonly stats = { instances: 0, draws: 0, triangles: 0, uploads: 0, /** Not drawn: the camera was inside them. */ inside: 0 };
+  readonly stats = { instances: 0, draws: 0, triangles: 0, uploads: 0, /** Sent by the last update that changed a pose. */ bytes: 0, /** Not drawn: the camera was inside them. */ inside: 0 };
   private T: Three;
   private b: ThreeBackend;
   private world: ThreeWorld;
   private texture: any;
   /** Per rig: the detailed model, then the simple one. */
   private models: Model[] = [];
+  /** Rows changed since the last draw. */
+  private waiting: Uint8Array;
   private warming = false;
   private checking = 3;
 
@@ -81,7 +83,8 @@ export class CharacterView {
     this.world = world;
     const capacity = options.capacity ?? 192;
     this.crowd = new Crowd(rigs, capacity);
-    this.texture = new T.DataTexture(this.crowd.palette, this.crowd.bones * 3, capacity, T.RGBAFormat, T.FloatType);
+    this.waiting = new Uint8Array(capacity);
+    this.texture = new T.DataTexture(this.crowd.palette, this.crowd.bones * 3, this.crowd.rows, T.RGBAFormat, T.FloatType);
     this.texture.minFilter = this.texture.magFilter = T.NearestFilter;
     this.texture.needsUpdate = true;
     this.group = new T.Group();
@@ -188,7 +191,7 @@ export class CharacterView {
       a[o + 4] = 0; a[o + 5] = s; a[o + 6] = 0; a[o + 7] = 0;
       a[o + 8] = sin; a[o + 9] = 0; a[o + 10] = cos; a[o + 11] = 0;
       a[o + 12] = c.x; a[o + 13] = c.y; a[o + 14] = c.z; a[o + 15] = 1;
-      model.who.array[i * 2] = m.row;
+      model.who.array[i * 2] = m.show;
       model.who.array[i * 2 + 1] = c.gear ?? 0;
       model.own.array.set(c.color, i * 3);
     }
@@ -211,8 +214,18 @@ export class CharacterView {
       }
     }
     if (this.crowd.dirty.length && this.mode === "skinned") {
+      // Only the rows that changed; the baked poses after them never do. A row waits in the list
+      // until it is drawn: one that was dropped would leave its character without a pose, unseen.
+      const wide = this.crowd.bones * 12, onGpu = !!this.b.renderer?.properties?.get(this.texture)?.__webglTexture;
+      // The first upload (or the one after a lost context) is the whole texture.
+      if (!onGpu) this.texture.clearUpdateRanges();
+      else {
+        if (!this.texture.updateRanges.length) this.waiting.fill(0);
+        for (const row of this.crowd.dirty) if (!this.waiting[row]) { this.waiting[row] = 1; this.texture.addUpdateRange(row * wide, wide); }
+      }
       this.texture.needsUpdate = true;
       st.uploads++;
+      st.bytes = this.crowd.dirty.length * wide * 4;
     }
   }
 
