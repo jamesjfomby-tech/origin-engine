@@ -18,8 +18,8 @@ export class SceneWarmer {
     this.now = now;
   }
 
-  /** Call once a frame until it returns true. At least one kind is prepared per call. */
-  step(scene: any, camera: any, ms = 1): boolean {
+  /** Call once a frame until it returns true. At least one kind is prepared per call. `lights`: the scene that lights it. */
+  step(scene: any, camera: any, ms = 1, lights: any = scene): boolean {
     if (typeof this.renderer?.compile !== "function") return true;
     const t0 = this.now();
     if (!this.todo) {
@@ -30,7 +30,7 @@ export class SceneWarmer {
       do {
         const o = this.todo.pop();
         // Warming is a courtesy: what fails here is compiled when it is drawn, as without it.
-        try { if (o) void this.renderer.compile(o, camera, scene)?.catch?.(() => {}); } catch { /* drawn later */ }
+        try { if (o) void this.renderer.compile(o, camera, lights)?.catch?.(() => {}); } catch { /* drawn later */ }
       } while (this.todo.length && this.now() - t0 < ms);
     }
     this.stats.steps++;

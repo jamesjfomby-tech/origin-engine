@@ -187,6 +187,7 @@ export class PlantField {
   private regrown = 0;
   private skipped = { excluded: 0, edited: 0, steep: 0 };
   private last: PlantStats | null = null;
+  private staged: { x: number; z: number; radius: number } | null = null;
 
   constructor(options: PlantFieldOptions) {
     this.cellSize = options.cellSize ?? 32;
@@ -251,16 +252,39 @@ export class PlantField {
     return list;
   }
 
+  /** Make (and keep) the cells within `radius` of a place the traveler is about to jump to. */
+  stage(x: number, z: number, radius = this.radius): void {
+    this.staged = { x, z, radius };
+  }
+
+  unstage(): void {
+    this.staged = null;
+  }
+
+  /** How much of the staged place is there, 0 to 1. 1 when nothing is staged. */
+  stagedShare(): number {
+    return this.staged ? this.coverage(this.staged.x, this.staged.z, this.staged.radius) : 1;
+  }
+
+  /** Share of the cells within `radius` of (x, z) that are there. */
+  coverage(x: number, z: number, radius = this.radius): number {
+    const w = this.wanted(x, z, radius);
+    return w.length ? w.filter((c) => this.cells.has(c.key)).length / w.length : 1;
+  }
+
   /** Keep plants resident around (x, z): edited cells first, then nearest first, within the budget. */
   update(x: number, z: number, budget: { maxCells?: number; maxMs?: number } = { maxCells: 6 }): PlantStats {
     const start = now();
     const wanted = this.wanted(x, z, this.radius);
-    const keep = (this.radius + this.hysteresis) ** 2, b = this.builder;
+    const b = this.builder, st = this.staged;
+    if (st && Math.hypot(st.x - x, st.z - z) < this.cellSize) this.staged = null; // arrived
+    const also = this.staged ? this.wanted(st!.x, st!.z, st!.radius) : [];
+    const kept = (cx: number, cz: number) => this.d2(cx, cz, x, z) <= (this.radius + this.hysteresis) ** 2 || (!!this.staged && this.d2(cx, cz, st!.x, st!.z) <= (st!.radius + this.hysteresis) ** 2);
     let made = 0;
     if (b) {
       for (const r of b.collect()) {
         // Out of range, or made here meanwhile (an edit, or the builder failed): not needed.
-        if (!this.inflight.delete(PlantField.key(r.cx, r.cz)) || this.d2(r.cx, r.cz, x, z) > keep) continue;
+        if (!this.inflight.delete(PlantField.key(r.cx, r.cz)) || !kept(r.cx, r.cz)) continue;
         this.cells.set(PlantField.key(r.cx, r.cz), this.cell(r.cx, r.cz, this.finish(r)));
         this.madeOffThread++;
         made++;
@@ -274,14 +298,14 @@ export class PlantField {
       }
       if (!b.healthy) this.inflight.clear();
     }
-    for (const c of wanted) {
+    for (const c of also.length ? wanted.concat(also) : wanted) {
       if (!this.cells.has(c.key) && !this.queued.has(c.key) && !this.inflight.has(c.key)) {
         this.queued.add(c.key);
         this.queue.push(c);
       }
     }
     this.queue = this.queue.filter((q) => {
-      const k = this.d2(q.cx, q.cz, x, z) <= keep;
+      const k = kept(q.cx, q.cz);
       if (!k) this.queued.delete(q.key);
       return k;
     });
@@ -293,7 +317,7 @@ export class PlantField {
       const edited = this.urgent.length > 0;
       const next = this.urgent.length ? this.urgent.shift()! : this.queue.pop()!;
       this.queued.delete(next.key);
-      if (this.d2(next.cx, next.cz, x, z) > keep) continue;
+      if (!kept(next.cx, next.cz)) continue;
       started++;
       if (b?.healthy && !edited) {
         this.inflight.set(next.key, { cx: next.cx, cz: next.cz });
@@ -304,7 +328,7 @@ export class PlantField {
       this.cells.set(next.key, this.generateCell(next.cx, next.cz));
       made++;
     }
-    for (const [key, c] of this.cells) if (this.d2(c.cx, c.cz, x, z) > keep) { this.cells.delete(key); this.evictedTotal++; }
+    for (const [key, c] of this.cells) if (!kept(c.cx, c.cz)) { this.cells.delete(key); this.evictedTotal++; }
     this.madeTotal += made;
     let ready = 0;
     for (const c of wanted) if (this.cells.has(c.key)) ready++;

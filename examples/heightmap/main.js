@@ -6,6 +6,7 @@
 //   ?kill=1         stop every worker while the route runs
 //   ?break=water    make one system fail while it draws
 //   ?on=terrain,sky start with only these systems
+//   ?ready=off      jump and change quality without getting ready for it first (slices 56 and 57)
 import * as THREE_CORE from "three";
 import { CSM } from "three/addons/csm/CSM.js";
 import { CSMShader } from "three/addons/csm/CSMShader.js";
@@ -101,7 +102,17 @@ const ROUTE = [
   { name: "Teleport", s: 4, speed: 0, at: [-240, -760] }, { name: "Ride on", s: 6, speed: 16, mounted: true },
 ];
 const route = { i: 0, t: 0 };
-const enter = (p) => { if (p.at) [me.x, me.z] = p.at; me.speed = p.speed; me.mounted = !!p.mounted; };
+// Readiness: every shader is compiled on the loading screen, and the place ahead is built before the jump.
+const READY = Q.get("ready") !== "off", gates = [];
+host.materials.register(right.tower.material, { variants: ["shadows"], geometry: right.tower.geometry });
+const prepare = (name, o) => { if (READY) gates.push({ name, gate: host.prepare(o) }); };
+prepare("loading screen", { levels: "all" });
+const enter = (p) => {
+  const next = ROUTE[route.i + 1];
+  if (next?.at) prepare("jump", { x: next.at[0], z: next.at[1] });
+  if (p.at) [me.x, me.z] = p.at;
+  me.speed = p.speed; me.mounted = !!p.mounted;
+};
 enter(ROUTE[0]);
 const half = (i) => { const w = Math.floor(W / 2); renderer.setViewport(i * w, 0, w, H); renderer.setScissor(i * w, 0, w, H); };
 const cost = { left: 0, right: 0, frame: 0 };
@@ -171,15 +182,16 @@ async function bench() {
   let last = null, killed = false;
   if (Q.has("shot")) { await settle(120); step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
   await settle(120);
+  while (gates.some((g) => !g.gate.ready)) await settle(1);
   for (;;) {
     const p = ROUTE[route.i], now = await new Promise(requestAnimationFrame), gap = last === null ? null : now - last;
     last = now;
     if (Q.has("kill") && route.i === 2 && !killed) { killed = true; pool?.terminate(); }
-    const a = performance.now();
+    const a = performance.now(), at = route.i, programs = renderer.info.programs.length;
     step(1 / 60); drawLeft(); drawRight(1 / 60);
-    const f = { phase: p.name, gap, work: performance.now() - a, left: cost.left, right: cost.right, frame: cost.frame, calls: stats.calls, triangles: stats.triangles };
+    const f = { jumped: route.i !== at && !!ROUTE[route.i].at, programs: renderer.info.programs.length - programs, phase: p.name, gap, work: performance.now() - a, left: cost.left, right: cost.right, frame: cost.frame, calls: stats.calls, triangles: stats.triangles };
     if (Q.has("break") && route.i === 2 && host.on(Q.get("break"))) { const s = host.system(Q.get("break")); s.frame = () => { throw new Error("broken on purpose"); }; }
-    if (frames.length % 20 === 0) {
+    if (frames.length % 20 === 0 || f.jumped) {
       f.groundLeft = await coverage(left, left.own.terrain);
       f.groundRight = await coverage(right, host.group("terrain") ?? right.own.terrain);
       f.grassLeft = 1 - left.grassMissing(me.x, me.z);
@@ -192,6 +204,9 @@ async function bench() {
   rec.frames = frames;
   rec.report = host.report();
   rec.log = host.log;
+  // Quality changes, before the switches below take systems down (what they build again compiles again).
+  rec.levels = host.names.names.map((n) => { const p = renderer.info.programs.length, t = performance.now(); host.setQuality(n); drawRight(0.0001); return { changeMs: +(performance.now() - t).toFixed(1), newPrograms: renderer.info.programs.length - p, name: n, level: host.level, calls: stats.calls, triangles: stats.triangles }; });
+  host.setQuality("high");
   // Every system draws through the host: what its switch changes on screen, at the lake and time frozen.
   [me.x, me.z, me.yaw] = [84, -150, -0.75]; me.speed = 0; clock = 60;
   moveWalkers(clock); for (const w of walkers) { w.x += 84; w.z -= 140; w.y = ground.height(w.x, w.z); }
@@ -207,7 +222,7 @@ async function bench() {
       rec.systems[n] = { pixelsChangedBySwitch: changed(on, off), pixelsChangedByNothing: changed(on, again), onAgain: host.on(n), switchOnMs: +backMs.toFixed(1), off: report.reason };
     }
   }
-  rec.levels = host.names.names.map((n) => { host.setQuality(n); drawRight(0.0001); return { name: n, level: host.level, calls: stats.calls, triangles: stats.triangles }; });
+  rec.gates = gates.map(({ name, gate }) => ({ name, ready: gate.ready, late: gate.late, ms: +gate.ms.toFixed(0), maxStepMs: +gate.maxStepMs.toFixed(1) }));
   host.dispose();
   rec.after = state();
   rec.workersAtEnd = rec.report.workers;

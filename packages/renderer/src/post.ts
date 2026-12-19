@@ -479,6 +479,26 @@ export class PostStack {
     return stats;
   }
 
+  /** What the scene is drawn into, once a frame has been drawn; null when it goes straight to the screen. */
+  sceneTarget(): any {
+    return this.mode === "on" && this.level?.on ? this.scene : null;
+  }
+
+  /** Compile this level's passes before its first frame, for a target of this size. */
+  warm(width: number, height: number): void {
+    const r = this.b.renderer, level = this.level;
+    if (this.mode === "off" || !level?.on || typeof r.compile !== "function") return;
+    this.ensure(width, height, level);
+    const passes: [string, Record<string, number>?][] = [["composite", postDefines(level)]];
+    if (level.ao > 0) passes.push(["ao", { AO_SAMPLES: level.ao }]);
+    if (level.bloom > 0) passes.push(["extract"], ["down"]);
+    if (level.dof) passes.push(["blur"]);
+    for (const [name, defines] of passes) {
+      this.quad.material = this.material(name, defines);
+      r.compile(this.quadScene, this.quadCamera);
+    }
+  }
+
   /** Materials kept for every level used so far (the compiled family). */
   compiled(): number {
     return this.materials.size;

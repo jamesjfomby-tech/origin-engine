@@ -236,6 +236,22 @@ test("cascaded shadows set up every lit material, keep a material's own shader h
   rig.dispose();
 });
 
+test("the near cascade is drawn every frame and the far ones take turns, unless the view moves", () => {
+  const b = { THREE: { ...THREE, CSM, CSMShader }, backend: "webgl2", renderer: { shadowMap: {}, properties: { get: () => ({}) } } } as any;
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000), rig = new SunShadows(b, world() as any, camera);
+  rig.setLevel(SHADOW_LEVELS[0]!);
+  const lights = (rig as any).csm.lights, count = [0, 0, 0, 0];
+  const frame = () => { camera.updateMatrixWorld(); rig.update(); let n = 0; lights.forEach((l: any, i: number) => { assert.equal(l.shadow.autoUpdate, false); if (l.shadow.needsUpdate) { n++; count[i]!++; l.shadow.needsUpdate = false; } }); return n; };
+  assert.equal(frame(), 4, "all of them at first");
+  count.fill(0);
+  let most = 0;
+  for (let i = 0; i < 40; i++) most = Math.max(most, frame());
+  assert.deepEqual([count, most], [[40, 20, 10, 10], 2]);
+  camera.rotation.y += 0.2;
+  assert.equal(frame(), 4, "a turn draws them all again");
+  rig.dispose();
+});
+
 test("without cascades the sun casts one shadow map that follows the camera, and the reason is recorded", () => {
   for (const b of [fakeBackend("webgpu"), fakeBackend("webgl2", false)]) {
     const w = world();

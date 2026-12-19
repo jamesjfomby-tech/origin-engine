@@ -31,6 +31,15 @@ export interface HostSystem {
   /** Draws the whole scene in place of renderer.render(). Only post-processing has this. */
   draw?(rect: [number, number, number, number]): void;
   level?(level: number): void;
+  /** Build for a place the player is about to jump to, beside the one they are in. */
+  stage?(x: number, z: number, radius: number): void;
+  /** How much of a place is built, 0 to 1. */
+  staged?(x: number, z: number, radius: number): number;
+  unstage?(): void;
+  /** Compile what only this system draws (post-processing passes). */
+  warm?(): void;
+  /** The target the scene is drawn into, when it is not the screen. */
+  target?(): any;
   stats?(): Record<string, unknown>;
   dispose(): void;
 }
@@ -52,7 +61,7 @@ export interface SystemConfigs {
   /** A kind of weather, a cycle, or the game's own state for a time in seconds. */
   weather?: { state: WeatherKind | WeatherCycle | ((time: number) => WeatherState); surface?: (x: number, z: number) => number };
   characters?: { rigs: readonly Rig[]; list: () => readonly CharacterInput[]; capacity?: number; ground?: (x: number, z: number) => number };
-  shadows?: { margin?: number; bias?: number; normalBias?: number };
+  shadows?: { margin?: number; bias?: number; normalBias?: number; /** At most this many cascades, for a game whose own scene is dear to draw again. */ cascades?: number; /** Shadows reach no further than this, m. */ far?: number };
   post?: PostOptions;
 }
 
@@ -92,7 +101,10 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
         ladder.update(f.x, f.z, { maxVertices: 4096, maxMs: ms });
         view.sync();
       },
-      stats: () => ({ horizon: ladder.horizon(), verticesBuilt: ladder.verticesBuilt, offThread: ladder.verticesOffThread, uploads: view.uploads }),
+      stage: (x, z) => { if (ladder.detailAt(x, z) !== 0) ladder.stage(x, z); },
+      staged: (x, z) => (ladder.detailAt(x, z) === 0 ? 1 : ladder.hasStaged ? ladder.stagedShare() : 0),
+      unstage: () => ladder.unstage(),
+      stats: () => ({ horizon: ladder.horizon(), surprised: ladder.surprised, verticesBuilt: ladder.verticesBuilt, offThread: ladder.verticesOffThread, uploads: view.uploads }),
       dispose() {
         for (const m of view.meshes) m.geometry.dispose();
         if (!c.material) view.meshes[0]?.material.dispose();
@@ -116,6 +128,9 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
         const plants = host.system<PlantsSystem>("plants");
         view.setHole(f.x, f.z, plants?.view.level?.trees ?? c.from ?? 320);
       },
+      stage: (x, z) => { if (ladder.detailAt(x, z) !== 0) ladder.stage(x, z); },
+      staged: (x, z) => (ladder.detailAt(x, z) === 0 ? 1 : ladder.hasStaged ? ladder.stagedShare() : 0),
+      unstage: () => ladder.unstage(),
       stats: () => ({ horizon: ladder.horizon(), verticesBuilt: ladder.verticesBuilt, offThread: ladder.verticesOffThread }),
       dispose() {
         for (const m of view.view.meshes) m.geometry.dispose();
@@ -140,6 +155,9 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
         field.update(f.x, f.z, { maxCells: 6, maxMs: Math.min(ms, 1.5) }, f.vx, f.vz);
         drawn = view.sync(f.x, f.z, cellSize, at(MEADOW_LEVELS as any, level) as any);
       },
+      stage: (x, z, r) => field.stage(x, z, Math.min(r, field.radius)),
+      staged: (x, z, r) => field.coverage(x, z, Math.min(r, field.radius)),
+      unstage: () => field.unstage(),
       level: (n) => void (level = n),
       stats: () => ({ ...field.stats(), drawn, offThread: field.generatedOffThread }),
       dispose() {
@@ -168,6 +186,9 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
         view.sync(f.x, f.z);
         view.time.value = f.time;
       },
+      stage: (x, z, r) => field.stage(x, z, Math.min(r, field.radius)),
+      staged: (x, z, r) => field.coverage(x, z, Math.min(r, field.radius)),
+      unstage: () => field.unstage(),
       level: (n) => view.setLevel(at(PLANT_LEVELS as PlantLevel[], n)),
       stats: () => ({ ...field.stats(), offThread: field.madeOffThread, uploads: view.stats.uploads }),
       dispose: () => view.dispose(),
@@ -314,7 +335,8 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
         rig.update();
       },
       level(n) {
-        const l = at(SHADOW_LEVELS, n);
+        const c = host.config.shadows!, best = at(SHADOW_LEVELS, n);
+        const l = { ...best, cascades: Math.min(best.cascades, c.cascades ?? 9), far: Math.min(best.far, c.far ?? Infinity) };
         on = l.cascades > 0;
         for (const g of groups()) shade(g, on);
         rig.setLevel(l);
@@ -336,6 +358,8 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
       frame: (f) => { if (f.n % 6 === 1) stack.setSky(host.sky); },
       draw: (rect) => void stack.render(world, host.camera, rect),
       level: (n) => stack.setLevel(at(POST_LEVELS, n)),
+      warm() { const v = host.viewport(), k = host.backend.renderer.getPixelRatio?.() ?? 1; stack.warm(Math.max(1, Math.round(v[2] * k)), Math.max(1, Math.round(v[3] * k))); },
+      target: () => stack.sceneTarget(),
       stats: () => ({ passes: stack.lastPasses.length, programs: stack.compiled() }),
       dispose: () => stack.dispose(),
     };

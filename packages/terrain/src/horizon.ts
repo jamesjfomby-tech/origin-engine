@@ -17,6 +17,9 @@
  *     level is rebuilding, that rebuild finishes first.
  *  4. The coarsest level goes first when it has to move; after that the most out-of-date
  *     level goes first, so detail follows the traveler.
+ *  5. A place the traveler is about to jump to can be staged: its levels are built while the
+ *     old ones still draw, and all swap in together on arrival. After a jump nobody announced,
+ *     the horizon and one nearer level are built at once: a long frame, but never blank ground.
  */
 
 export interface LadderOptions {
@@ -152,6 +155,9 @@ export class HorizonLadder {
   verticesOffThread = 0;
   builder?: LadderBuilder;
   private credit = 0;
+  private staged: { x: number; z: number; levels: Pending[] } | null = null;
+  /** Jumps that nobody announced, so ground had to be built inside one update. */
+  surprised = 0;
 
   constructor(x: number, z: number, options: LadderOptions) {
     this.levels = options.levels ?? 6;
@@ -242,8 +248,88 @@ export class HorizonLadder {
     };
   }
 
+  /** Build every level around a place the traveler is about to jump to. The displayed ground stays. */
+  stage(x: number, z: number): void {
+    if (this.staged && Math.hypot(this.staged.x - x, this.staged.z - z) < this.half(0) / 2) return;
+    const levels: Pending[] = [];
+    for (let l = 0; l < this.levels; l++) levels[l] = this.allocate(...this.target(l, x, z));
+    this.staged = { x, z, levels };
+  }
+
+  unstage(): void {
+    this.staged = null;
+  }
+
+  get hasStaged(): boolean {
+    return !!this.staged;
+  }
+
+  /** How much of the staged place is built, 0 to 1. 1 when nothing is staged. */
+  stagedShare(): number {
+    if (!this.staged) return 1;
+    let done = 0;
+    for (const p of this.staged.levels) if (p.row === this.stride) done++;
+    return done / this.levels;
+  }
+
+  /** Staged levels are extra: workers take them all at once, or this thread builds rows for `maxMs`. */
+  private advanceStage(maxMs: number): void {
+    const s = this.staged!, start = now(), b = this.builder;
+    for (let l = this.levels - 1; l >= 0; l--) {
+      const p = s.levels[l]!;
+      if (p.row === this.stride) continue;
+      if (b?.healthy) {
+        if (!p.requested) b.request(l, p.cx, p.cz, this.spacing(l), this.gridCells, this.levels);
+        p.requested = true;
+        continue;
+      }
+      p.requested = false;
+      while (p.row < this.stride) {
+        this.fillRows(l, p, 1);
+        if (now() - start >= maxMs) return;
+      }
+    }
+  }
+
+  /** After a jump: what was staged here swaps in as one; what is missing is built now or next. */
+  private arrive(x: number, z: number): number[] {
+    const swapped: number[] = [];
+    const show = (l: number, p: Pending) => {
+      this.displayed[l] = this.toLevel(l, p, this.displayed[l]!.version + 1);
+      this.pending[l] = null;
+      this.swaps++;
+      swapped.push(l);
+    };
+    const s = this.staged;
+    if (s && Math.hypot(s.x - x, s.z - z) < this.half(0) / 2) {
+      s.levels.forEach((p, l) => {
+        if (p.row === this.stride) show(l, p);
+        else this.pending[l] = p;
+      });
+      this.staged = null;
+    }
+    if (!this.covers(x, z)) {
+      this.surprised++;
+      for (const l of new Set([this.levels - 1, Math.min(2, this.levels - 1)])) {
+        const p = this.allocate(...this.target(l, x, z));
+        this.fillRows(l, p, this.stride);
+        show(l, p);
+      }
+    }
+    return swapped;
+  }
+
   /** Advance rebuilds inside the budget. Returns the levels swapped in during this call. */
   update(x: number, z: number, budget: LadderBudget = { maxVertices: 4096 }): number[] {
+    const near = this.displayed[0]!;
+    let arrived = NONE;
+    if (Math.abs(x - near.cx) > near.half || Math.abs(z - near.cz) > near.half) arrived = this.arrive(x, z);
+    const swapped = this.advance(x, z, budget);
+    if (this.staged) this.advanceStage(Math.min(1, budget.maxMs ?? 1));
+    return arrived.length ? arrived.concat(swapped) : swapped;
+  }
+
+  private advance(x: number, z: number, budget: LadderBudget): number[] {
     const start = now();
     const maxV = budget.maxVertices ?? Infinity;
     const maxMs = budget.maxMs ?? Infinity;
@@ -257,7 +343,7 @@ export class HorizonLadder {
     }
     let waiting = 0;
     for (let l = 0; l < this.levels; l++) if (this.pending[l]) waiting++;
-    if (!waiting) {
+    if (!waiting && !(this.staged && this.builder?.healthy)) {
       // Nothing to build; the vertex budget still accrues, as it does below.
       const verts = this.stride * this.stride;
       if (this.builder?.healthy) this.credit = Math.min(this.credit + maxV, Math.max(maxV, verts * 2));
@@ -299,12 +385,18 @@ export class HorizonLadder {
     const b = this.builder!;
     const levelVerts = this.stride * this.stride;
     for (const r of b.collect()) {
-      const p = this.pending[r.level];
-      if (!p || !p.requested || p.cx !== r.cx || p.cz !== r.cz) continue;
+      const mine = (p?: Pending | null) => !!p?.requested && p.row < this.stride && p.cx === r.cx && p.cz === r.cz;
+      const s = this.staged?.levels[r.level], here = mine(this.pending[r.level]), p = here ? this.pending[r.level]! : s;
+      if (!p || !mine(p)) continue;
       p.positions = r.positions;
       p.colors = r.colors;
       p.normals = r.normals;
       p.row = this.stride;
+      if (!here) {
+        this.verticesBuilt += levelVerts;
+        this.verticesOffThread += levelVerts;
+        continue;
+      }
       this.displayed[r.level] = this.toLevel(r.level, p, this.displayed[r.level]!.version + 1);
       this.pending[r.level] = null;
       this.swaps++;
@@ -315,6 +407,8 @@ export class HorizonLadder {
     for (const f of b.failed()) {
       const p = this.pending[f.level];
       if (p && p.cx === f.cx && p.cz === f.cz) p.requested = false;
+      const s = this.staged?.levels[f.level];
+      if (s && s.cx === f.cx && s.cz === f.cz) s.requested = false;
     }
     this.credit = Math.min(this.credit + maxV, Math.max(maxV, levelVerts * 2));
     for (const l of order) {

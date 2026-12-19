@@ -334,7 +334,7 @@ export class ThreeBackend {
     };
   }
 
-  grassView(world: ThreeWorld, source: { cells: Map<string, GrassCell> }): GrassView {
+  grassView(world: ThreeWorld, source: { cells: Map<string, GrassCell>; radius?: number }): GrassView {
     return new GrassView(this, world, source, this.bladeGeometry, this.grassMaterial);
   }
 
@@ -403,14 +403,14 @@ export class GrassView {
   readonly meshes = new Map<string, any>();
   private b: ThreeBackend;
   private world: ThreeWorld;
-  private source: { cells: Map<string, GrassCell> };
+  private source: { cells: Map<string, GrassCell>; radius?: number };
   private blade: any;
   private material: any;
   created = 0;
   /** Blades the last sync would draw at full density (the thinning-independent load). */
   lastFull = 0;
 
-  constructor(b: ThreeBackend, world: ThreeWorld, source: { cells: Map<string, GrassCell> }, blade: any, material: any) {
+  constructor(b: ThreeBackend, world: ThreeWorld, source: { cells: Map<string, GrassCell>; radius?: number }, blade: any, material: any) {
     this.b = b;
     this.world = world;
     this.source = source;
@@ -437,6 +437,8 @@ export class GrassView {
     let visible = 0;
     let full = 0;
     const r2 = thin ? thin.radius * thin.radius : Infinity;
+    // Cells made for a place the traveler has not reached yet wait, undrawn.
+    const far2 = this.source.radius ? (this.source.radius + 4 * cellSize) ** 2 : Infinity;
     for (const [key, c] of cells) {
       if (!c.count) continue;
       let m = this.meshes.get(key);
@@ -455,6 +457,8 @@ export class GrassView {
       }
       const dx = (c.cx + 0.5) * cellSize - px;
       const dz = (c.cz + 0.5) * cellSize - pz;
+      m.visible = dx * dx + dz * dz <= far2;
+      if (!m.visible) continue;
       m.count = dx * dx + dz * dz > r2 ? Math.max(1, (m.userData.full * thin!.keep) | 0) : m.userData.full;
       visible += m.count;
       full += m.userData.full;
