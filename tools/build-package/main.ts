@@ -16,7 +16,9 @@ const out = resolve(root, "dist/npm");
 
 /** Public path -> the modules it re-exports (under packages/, without .ts). */
 export const ENTRIES: Record<string, string[]> = {
-  index: ["core/src/index", "platform/src/browser"],
+  // The start-up path stays small: nothing here reaches the orchestrator or an optional library.
+  index: ["core/src/types", "core/src/platform", "platform/src/browser"],
+  engine: ["core/src/index"],
   experience: ["device", "perceptual", "moments", "zones", "governor", "idle", "ambience", "spatial", "input", "ui"].map((f) => `experience/src/${f}`),
   save: ["experience/src/save"],
   terrain: ["terrain/src/height", "terrain/src/horizon", "terrain/src/surface"],
@@ -91,8 +93,8 @@ export function buildPackage(): { name: string; version: string } {
     type: "module",
     sideEffects: ["./worker.js"],
     exports,
-    peerDependencies: { three: ">=0.180.0" },
-    peerDependenciesMeta: { three: { optional: true } },
+    peerDependencies: { "3d-tiles-renderer": repo.dependencies["3d-tiles-renderer"], three: ">=0.180.0" },
+    peerDependenciesMeta: { "3d-tiles-renderer": { optional: true }, three: { optional: true } },
   };
   writeFileSync(join(out, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   for (const f of ["LICENSE", "NOTICE"]) copyFileSync(resolve(root, f), join(out, f));

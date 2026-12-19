@@ -5,6 +5,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { build } from "esbuild";
 import ts from "typescript";
 
 const root = resolve(import.meta.dirname, "..");
@@ -37,7 +38,8 @@ test("every public path loads, and modules are shared between paths", () => {
       const m = await import("origin-engine" + path.slice(1));
       assert.ok(Object.keys(m).length > 0, path);
     }
-    const { configurePlatform, platform, OriginEngine } = await import("origin-engine");
+    const { configurePlatform, platform } = await import("origin-engine");
+    const { OriginEngine } = await import("origin-engine/engine");
     const { readSignals, ZeroSettings } = await import("origin-engine/experience");
     configurePlatform({ navigator: { hardwareConcurrency: 12 } });
     assert.equal((await readSignals()).cores, 12, "experience reads the platform the game installed");
@@ -62,6 +64,24 @@ test("imports inside the package stay inside it, and three.js is never imported"
       assert.ok(target.startsWith(base), `${name} reaches outside: ${m[1]}`);
       readFileSync(name.endsWith(".d.ts") ? target.replace(/\.js$/, ".d.ts") : target);
     }
+  }
+});
+
+test("a bundler can build every path in a game that has no optional libraries", async () => {
+  const pkg = JSON.parse(readFileSync(join(app, "node_modules/origin-engine/package.json"), "utf8"));
+  const optional = Object.keys(pkg.peerDependenciesMeta);
+  for (const path of Object.keys(pkg.exports).filter((p) => !/json$/.test(p))) {
+    // Only the orchestrator may name an optional library; everything else resolves on its own.
+    const external = path === "./engine" ? optional : [];
+    await build({
+      stdin: { contents: `import * as m from "origin-engine${path.slice(1)}"; console.log(m);`, resolveDir: app },
+      bundle: true, write: false, format: "esm", platform: "browser", external, logLevel: "silent",
+      logOverride: { "unsupported-dynamic-import": "error" },
+      plugins: [{ name: "missing-is-an-error", setup(b) {
+        // esbuild forgives a missing import() inside try; other bundlers do not.
+        b.onResolve({ filter: /^[^./]/ }, (a) => a.path.startsWith("origin-engine") || external.includes(a.path) ? undefined : { errors: [{ text: `${path} needs ${a.path}, which the game does not have` }] });
+      } }],
+    });
   }
 });
 

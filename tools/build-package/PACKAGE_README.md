@@ -14,7 +14,8 @@ configurePlatform(browserPlatform()); // once, at start-up, in the browser
 
 | Path | What it holds |
 | --- | --- |
-| `origin-engine` | Platform port, browser platform, `OriginEngine`, shared types |
+| `origin-engine` | Platform port, browser platform, shared types |
+| `origin-engine/engine` | `OriginEngine`, the orchestrator. Uses `3d-tiles-renderer` if the game installs it |
 | `origin-engine/experience` | Automatic quality, device class, calibration, moments, zone memory, input, sound, UI |
 | `origin-engine/save` | Versioned saves |
 | `origin-engine/terrain` | `HorizonLadder`, height and surface functions |
