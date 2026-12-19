@@ -78,3 +78,61 @@ export function surfaceGrassDensity(spec: SurfaceSpec): (x: number, z: number) =
 export function makeSurface(spec: SurfaceSpec) {
   return { spec, height: surfaceHeight(spec), color: surfaceColor(spec), density: surfaceGrassDensity(spec) };
 }
+
+/** One plant a game places itself. `kind` is a plant kind of the engine ("conifer", "broadleaf", "bush", "fern"). */
+export interface PlantSite {
+  kind: string;
+  x: number;
+  z: number;
+  /** Ground height; asked of the surface when left out. */
+  y?: number;
+  /** Height, m. */
+  scale: number;
+  yaw?: number;
+  phase?: number;
+}
+
+/**
+ * A game's own ground, as a plain ES module (slice 54): the game's terrain code, not a spec of
+ * ours. The same module is imported by the page and by the game's worker, and every function
+ * must depend only on its arguments, so both threads make the same bytes.
+ */
+export interface GameSurface {
+  height(x: number, z: number): number;
+  /** Linear RGB of the ground at a point. */
+  color(x: number, y: number, z: number): [number, number, number];
+  /** How densely a species grows, 0 (bare) to 1. Asked for "grass", "bush", "fern" and, for the far forest, "tree". Default: 1 for grass, 0 for the rest. */
+  density?(species: string, x: number, z: number): number;
+  /** The trees of one cell, placed by the game. Cells are the plant field's cells. */
+  trees?(cx: number, cz: number): readonly PlantSite[];
+}
+
+/** Names a game surface in a job: a module cannot be sent to a worker, its name can. */
+export interface GameSurfaceRef {
+  game: string;
+}
+
+/** What a generation job needs to know about the ground. */
+export type WorldSpec = SurfaceSpec | GameSurfaceRef;
+
+export interface ResolvedSurface {
+  height(x: number, z: number): number;
+  color(x: number, y: number, z: number): [number, number, number];
+  /** Grass. */
+  density(x: number, z: number): number;
+  species(name: string, x: number, z: number): number;
+  trees: ((cx: number, cz: number) => readonly PlantSite[]) | null;
+}
+
+/** A game module with its defaults filled in. Throws with the missing name if it is not a surface. */
+export function gameSurface(module: GameSurface): ResolvedSurface {
+  for (const name of ["height", "color"] as const) if (typeof module?.[name] !== "function") throw new Error(`The game surface has no ${name}() function.`);
+  const species = (name: string, x: number, z: number) => (module.density ? module.density(name, x, z) : name === "grass" ? 1 : 0);
+  return {
+    height: (x, z) => module.height(x, z),
+    color: (x, y, z) => module.color(x, y, z),
+    density: (x, z) => species("grass", x, z),
+    species,
+    trees: module.trees ? (cx, cz) => module.trees!(cx, cz) : null,
+  };
+}
