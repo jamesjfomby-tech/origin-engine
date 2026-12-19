@@ -190,6 +190,21 @@ export const CHARACTER_LEVELS: CharacterLevel[] = [
   { name: "detailed to 10 m", near: 10, maxNear: 10, mid: 20, far: 50 },
 ];
 
+/** A game's own characters, drawn from baked poses (slice 63). No level hides anyone. */
+export interface BakedLevel extends EffectLevel {
+  /** Every piece of the model to this distance, for so many at most; its larger pieces beyond. */
+  near: number;
+  maxNear: number;
+  /** Feet follow the slope to this distance. */
+  feet: number;
+}
+export const BAKED_LEVELS: BakedLevel[] = [
+  { name: "whole to 70 m", near: 70, maxNear: 90, feet: 120 },
+  { name: "whole to 45 m", near: 45, maxNear: 60, feet: 80 },
+  { name: "whole to 25 m", near: 25, maxNear: 30, feet: 45 },
+  { name: "whole to 12 m", near: 12, maxNear: 12, feet: 25 },
+];
+
 /**
  * Moving lights, richest first. Never off: a camp fire lights its surroundings on every device.
  * What drops is how many burn at once and how many cast shadows (the shadow-casting light budget).

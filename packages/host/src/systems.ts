@@ -8,7 +8,7 @@ import { GrassField, tuftInstances } from "../../vegetation/src/field.ts";
 import { FloraField, type FloraSpecies } from "../../vegetation/src/flora.ts";
 import { canopyShell, PLANT_KINDS, PlantField, type ForestSpec } from "../../vegetation/src/plants.ts";
 import { WaterMap, type WaterSpec } from "../../water/src/index.ts";
-import { WEATHER_LEVELS, CHARACTER_LEVELS, FLORA_LEVELS, PLANT_LEVELS, POST_LEVELS, SHADOW_LEVELS, WATER_LEVELS, WAVE_LEVELS, SKY_LEVELS, type EffectLevel, type PlantLevel } from "../../renderer/src/visual.ts";
+import { WEATHER_LEVELS, CHARACTER_LEVELS, FLORA_LEVELS, PLANT_LEVELS, POST_LEVELS, SHADOW_LEVELS, WATER_LEVELS, WAVE_LEVELS, SKY_LEVELS, BAKED_LEVELS, type EffectLevel, type PlantLevel } from "../../renderer/src/visual.ts";
 import { CanopyView, PlantView } from "../../renderer/src/plants.ts";
 import type { TreeModel } from "../../renderer/src/trees.ts";
 import { shedding } from "../../workers/src/jobs.ts";
@@ -19,6 +19,7 @@ import { WaterView, type WaterSource, type WaterViewOptions } from "../../render
 import { SkyView } from "../../renderer/src/sky.ts";
 import { WeatherView } from "../../renderer/src/weather.ts";
 import { CharacterView } from "../../renderer/src/characters.ts";
+import { BakedCrowd, type BakedModel, type CrowdInput } from "../../renderer/src/baked.ts";
 import { applySky, SunShadows } from "../../renderer/src/look.ts";
 import { PostStack, type PostOptions } from "../../renderer/src/post.ts";
 import type { ThreeWorld } from "../../renderer/src/three.ts";
@@ -99,7 +100,15 @@ export interface SystemConfigs {
   };
   /** A kind of weather, a cycle, or the game's own state for a time in seconds. */
   weather?: { state: WeatherKind | WeatherCycle | ((time: number) => WeatherState); surface?: (x: number, z: number) => number };
-  characters?: { rigs: readonly Rig[]; list: () => readonly CharacterInput[]; capacity?: number; ground?: (x: number, z: number) => number };
+  characters?: {
+    /** The engine's own people and animals, posed bone by bone. */
+    rigs?: readonly Rig[]; list?: () => readonly CharacterInput[];
+    /** The game's own characters, written down with bakeModel(), and who stands where. */
+    models?: readonly BakedModel[]; crowd?: () => readonly CrowdInput[];
+    /** The game's own material for them; it must show vertex colours. */
+    material?: () => any;
+    capacity?: number; ground?: (x: number, z: number) => number;
+  };
   shadows?: { margin?: number; bias?: number; normalBias?: number; /** At most this many cascades, for a game whose own scene is dear to draw again. */ cascades?: number; /** Shadows reach no further than this, m. */ far?: number };
   post?: PostOptions;
 }
@@ -127,7 +136,7 @@ export interface WaterSystem extends HostSystem {
 }
 export interface SkySystem extends HostSystem { view: SkyView }
 export interface WeatherSystem extends HostSystem { view: WeatherView }
-export interface CharactersSystem extends HostSystem { view: CharacterView }
+export interface CharactersSystem extends HostSystem { view: CharacterView | null; baked: BakedCrowd | null }
 
 const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
@@ -305,19 +314,23 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
   },
 
   characters(host, world): CharactersSystem {
-    const c = host.config.characters!, view = new CharacterView(host.backend, world, c.rigs, { capacity: c.capacity, casts: true });
+    const c = host.config.characters!, view = c.rigs?.length ? new CharacterView(host.backend, world, c.rigs, { capacity: c.capacity, casts: true }) : null;
+    const baked = c.models ? new BakedCrowd(host.backend, world, c.models, { capacity: c.capacity, casts: true, material: c.material }) : null;
+    if (!view && !baked) throw new Error("The characters system needs rigs (the engine's own) or models (the game's, from bakeModel()).");
     const look = new host.THREE.Vector3(), ground = c.ground ?? host.surface.height;
     return {
       view,
-      get reason() { return view.mode === "plain" ? view.reason : undefined; },
+      baked,
+      get reason() { return view?.mode === "plain" ? view.reason : baked?.mode === "plain" ? baked.reason : undefined; },
       frame(f) {
         const p = host.camera.position;
         host.camera.getWorldDirection(look);
-        view.update(c.list(), { x: p.x, y: p.y, z: p.z, fx: look.x, fz: look.z }, f.dtMs / 1000, { ground });
+        view?.update(c.list?.() ?? [], { x: p.x, y: p.y, z: p.z, fx: look.x, fz: look.z }, f.dtMs / 1000, { ground });
+        baked?.update(c.crowd?.() ?? [], p, f.dtMs / 1000, ground);
       },
-      level: (n) => view.setLevel(at(CHARACTER_LEVELS, n)),
-      stats: () => ({ ...view.stats }),
-      dispose: () => view.dispose(),
+      level: (n) => { view?.setLevel(at(CHARACTER_LEVELS, n)); baked?.setLevel(at(BAKED_LEVELS, n)); },
+      stats: () => ({ ...view?.stats, ...(baked && { baked: { ...baked.stats } }) }),
+      dispose: () => { view?.dispose(); baked?.dispose(); },
     };
   },
 
