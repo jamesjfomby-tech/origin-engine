@@ -145,7 +145,8 @@ export function summarize(raw: any) {
 
 // ---------- static server ----------
 const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".css": "text/css" };
-export function serve(): Promise<{ url: string; close: () => void }> {
+/** `isolated` sends the two headers that make a page cross-origin isolated (shared memory). */
+export function serve(isolated = false): Promise<{ url: string; close: () => void }> {
   const server = createServer(async (req, res) => {
     const path = normalize(join(root, decodeURIComponent((req.url ?? "/").split("?")[0]!)));
     if (!path.startsWith(root)) {
@@ -154,6 +155,10 @@ export function serve(): Promise<{ url: string; close: () => void }> {
     }
     try {
       const body = await readFile(path);
+      if (isolated) {
+        res.setHeader("cross-origin-opener-policy", "same-origin");
+        res.setHeader("cross-origin-embedder-policy", "require-corp");
+      }
       res.setHeader("content-type", TYPES[extname(path)] ?? "application/octet-stream");
       res.end(body);
     } catch {

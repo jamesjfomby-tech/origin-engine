@@ -101,7 +101,8 @@ const WORLD = {
 };
 const START = { x: -260, z: 0 };
 const BUDGET_MS = 1.2; // main-thread streaming per frame, both sides
-const POOL = K.GenerationPool.browser(K.source, { size: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2)) });
+// ?shared=on (slice 49) asks for results in shared memory; it needs a cross-origin isolated page.
+const POOL = K.GenerationPool.browser(K.source, { shared: Q.get('shared') === 'on', size: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2)) });
 const ATT = new K.AttentionMap();
 // The profiler (slice 49): what each system costs per frame, always on. The menu shows it.
 const PROF = new K.FrameProfiler(['input and menus', 'movement', 'multiplayer', 'entities', 'sound', 'ground', 'trees', 'textures and cache', 'characters', 'particles', 'lights', 'sky and weather', 'drawing', 'governor', 'baseline half', 'coverage probe'], { frames: BENCH ? 6000 : 240 });

@@ -33,6 +33,7 @@ export interface VoxelBenchOptions {
   /** "off" leaves the world cache out, so every visit builds everything (slice 49). */
   cache: "on" | "off";
   idle: "on" | "off";
+  shared: "on" | "off";
   viewport: [number, number];
   timeoutMs: number;
 }
@@ -52,6 +53,7 @@ export function parseVoxelArgs(argv: string[]): VoxelBenchOptions {
     backend: get("backend", "webgl2"),
     cache: get("cache", "on") === "off" ? "off" : "on",
     idle: get("idle", "on") === "off" ? "off" : "on",
+    shared: get("shared", "off") === "on" ? "on" : "off",
     visits: Math.max(1, Number(get("visits", "2"))),
     label: get("label", `voxel-${exec}${warm ? "-warm" : ""}`),
     viewport: [1280, 720],
@@ -364,7 +366,7 @@ function charactersByPhase(rows: [string, number, number, number, number][]) {
 export async function runVoxel(o: VoxelBenchOptions) {
   if (!existsSync(join(root, "dist/voxel.html"))) throw new Error("dist/voxel.html is missing. Run npm run build:browser first.");
   const { chromium } = require("playwright");
-  const { url, close } = await serve();
+  const { url, close } = await serve(o.shared === "on");
   const profile = join(os.tmpdir(), `origin-voxel-bench-${process.pid}`);
   await rm(profile, { recursive: true, force: true });
   const context = await chromium.launchPersistentContext(profile, {
@@ -392,6 +394,7 @@ export async function runVoxel(o: VoxelBenchOptions) {
       if (o.warm) q.set("warm", "1");
       if (o.cache === "off") q.set("cache", "off");
       if (o.idle === "off") q.set("idle", "off");
+      if (o.shared === "on") q.set("shared", "on");
       if (o.net === "bad") q.set("net", "bad");
       if (o.weather === "cold") q.set("weather", "cold");
       await page.goto(`${url}/dist/voxel.html?${q}`);
@@ -417,7 +420,7 @@ export async function runVoxel(o: VoxelBenchOptions) {
     label: o.label,
     date: new Date().toISOString(),
     engine: first.version,
-    params: { backend: first.backend, backendReason: first.backendReason, exec: first.exec, warm: o.warm, net: o.net, cache: o.cache, idle: o.idle, visits: o.visits, viewport: first.viewport },
+    params: { backend: first.backend, backendReason: first.backendReason, exec: first.exec, warm: o.warm, net: o.net, cache: o.cache, idle: o.idle, shared: o.shared, visits: o.visits, viewport: first.viewport },
     env: {
       browser: `Chromium ${browserVersion} (Playwright), headless`,
       gpu: first.renderer,

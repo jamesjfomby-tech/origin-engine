@@ -13,7 +13,9 @@
  *  - Time spent in the pool's message handler is counted (`handlerMs`), because it is
  *    main-thread streaming time too.
  *
- * SharedArrayBuffer is not used, so the pool needs no cross-origin isolation.
+ * Where the page is cross-origin isolated the pool can ask for results in shared memory
+ * (`shared: true`), which both threads see, instead of buffers handed over. It falls back to
+ * transfers by itself: the results are the same either way.
  */
 import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderResult, MaskJob, SurfaceJob, VoxelJob, VoxelResult } from "./jobs.ts";
 import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
@@ -36,6 +38,8 @@ export interface PoolOptions {
   maxInFlight?: number;
   timeoutMs?: number;
   maxRespawns?: number;
+  /** Ask for results in shared memory. Ignored where the page is not cross-origin isolated. */
+  shared?: boolean;
 }
 
 interface Slot {
@@ -46,11 +50,20 @@ interface Slot {
 
 const clock = () => (globalThis.performance ? performance.now() : Date.now());
 
+/** Browsers give shared memory only to cross-origin isolated pages; Node always does. */
+const canShare = (): boolean => typeof (globalThis as any).SharedArrayBuffer === "function" && (globalThis as any).crossOriginIsolated !== false;
+const inShared = (r: object): boolean => {
+  for (const k in r) { const v = (r as any)[k]; if (ArrayBuffer.isView(v)) return !(v.buffer instanceof ArrayBuffer); }
+  return false;
+};
+
 export class GenerationPool {
   readonly size: number;
   readonly maxInFlight: number;
   readonly timeoutMs: number;
   readonly maxRespawns: number;
+  /** Results are asked for in shared memory. */
+  readonly shared: boolean;
   private spawn?: () => WorkerLike;
   private slots: Slot[] = [];
   private queue: { job: GenerationJob; priority: number; tries: number }[] = [];
@@ -59,7 +72,7 @@ export class GenerationPool {
   private lost: GenerationJob[] = [];
   private nextId = 1;
   private waiters = new Map<number, (mask: Uint8Array) => void>();
-  readonly stats = { submitted: 0, completed: 0, retried: 0, failed: 0, crashes: 0, respawned: 0, workerMs: 0, handlerMs: 0 };
+  readonly stats = { submitted: 0, completed: 0, retried: 0, failed: 0, crashes: 0, respawned: 0, workerMs: 0, handlerMs: 0, /** Results that came in shared memory. */ shared: 0 };
   readonly events: { kind: "crash" | "timeout" | "error" | "spawn-failed" | "unavailable"; detail: string }[] = [];
 
   constructor(options: PoolOptions = {}) {
@@ -68,6 +81,7 @@ export class GenerationPool {
     this.timeoutMs = options.timeoutMs ?? 4000;
     this.maxRespawns = options.maxRespawns ?? 2;
     this.spawn = options.spawn;
+    this.shared = !!options.shared && canShare();
     for (let i = 0; i < this.size; i++) {
       const slot: Slot = { worker: null, inflight: new Map(), respawns: 0 };
       this.slots.push(slot);
@@ -124,6 +138,7 @@ export class GenerationPool {
       if (entry) this.retryOrLose(entry.job);
     } else {
       this.stats.completed++;
+      if (entry?.job.shared && inShared(data)) this.stats.shared++;
       this.stats.workerMs += data.ms;
       this.tries.delete(data.id);
       const waiter = data.kind === "mask" ? this.waiters.get(data.id) : undefined;
@@ -184,7 +199,7 @@ export class GenerationPool {
 
   /** Queue a job. Lower priority runs first. Returns the job id. */
   submit(job: Omit<LadderJobInput, "id"> | Omit<GrassJob, "id"> | Omit<VoxelJob, "id"> | Omit<MaskJob, "id"> | Omit<SurfaceJob, "id">, priority = 0): number {
-    const full = { ...job, id: this.nextId++ } as GenerationJob;
+    const full = { ...job, id: this.nextId++, ...(this.shared ? { shared: true } : {}) } as GenerationJob;
     this.stats.submitted++;
     if (!this.healthy) {
       this.lose(full);

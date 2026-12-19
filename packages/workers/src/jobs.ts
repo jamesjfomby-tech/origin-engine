@@ -85,7 +85,8 @@ export interface SurfaceResult extends BakedSurface {
   ms: number;
 }
 
-export type GenerationJob = LadderJob | GrassJob | VoxelJob | MaskJob | SurfaceJob;
+/** `shared`: answer in shared memory if possible. */
+export type GenerationJob = (LadderJob | GrassJob | VoxelJob | MaskJob | SurfaceJob) & { shared?: boolean };
 
 export interface LadderResult {
   kind: "ladder";
@@ -193,6 +194,29 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
 }
 
 /**
+ * The same result with its arrays in one block of shared memory, which both threads see, so
+ * nothing is handed over. Null where shared memory cannot be had: the result is transferred.
+ */
+export function shareResult(result: GenerationResult): GenerationResult | null {
+  const Shared = (globalThis as any).SharedArrayBuffer as typeof SharedArrayBuffer | undefined;
+  if (!Shared) return null;
+  const arrays = Object.entries(result).filter(([, v]) => ArrayBuffer.isView(v)) as [string, Float32Array | Uint32Array | Uint8Array][];
+  try {
+    const block = new Shared(arrays.reduce((n, [, a]) => n + ((a.byteLength + 7) & ~7), 0)), out: any = { ...result };
+    let at = 0;
+    for (const [name, a] of arrays) {
+      const view = new (a.constructor as Float32ArrayConstructor)(block as any, at, a.length);
+      view.set(a);
+      out[name] = view;
+      at += (a.byteLength + 7) & ~7;
+    }
+    return out;
+  } catch {
+    return null; // no room for another block
+  }
+}
+
+/**
  * Installs the job handler in a worker scope. The browser kit calls this when it is loaded
  * inside a Web Worker; Node tests call it on a worker_threads port.
  */
@@ -200,7 +224,9 @@ export function installWorker(scope: { onmessage: unknown; postMessage: (m: unkn
   scope.onmessage = (event: { data: GenerationJob }) => {
     try {
       const { result, transfer } = runJob(event.data);
-      scope.postMessage(result, transfer);
+      const shared = event.data.shared ? shareResult(result) : null;
+      if (shared) scope.postMessage(shared, []);
+      else scope.postMessage(result, transfer);
     } catch (error) {
       scope.postMessage({ kind: "error", id: event.data?.id, message: (error as Error).message }, []);
     }
