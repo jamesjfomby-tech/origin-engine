@@ -375,3 +375,38 @@ test("ZeroSettings treats a game's own frame cap as on time, and still reacts wh
   assert.ok(play(60, 1000 / 30).level > 0, "missing the cap lowers detail");
   assert.equal(play(8.3, 1000 / 120).target.targetMs, 16.7, "a faster cap does not tighten the target");
 });
+
+test("ZeroSettings keeps reacting after a change found no moment to hide in", () => {
+  const still = (g: ZeroSettings, from: number, seconds: number, frameMs: number, workMs: number, angularSpeed = 0) => {
+    let t = from;
+    for (const end = from + seconds * 1000; t < end; t += frameMs) g.frame({ t, frameMs, workMs, angularSpeed, zone: "a" });
+    return t;
+  };
+  // Just over budget with the camera still: the step is proposed, waits, and expires.
+  const g = new ZeroSettings({ length: 5, start: 0 });
+  let t = still(g, 0, 60, 16.7, 15);
+  assert.equal(g.level, 0, "a small overrun never changes detail in plain view");
+  t = still(g, t, 10, 45, 15);
+  assert.ok(g.level > 0, "real slowness still lowers detail after the proposal expired");
+
+  // Real slowness while a gentle proposal is still waiting makes it urgent.
+  const w = new ZeroSettings({ length: 5, start: 0 });
+  t = still(w, 0, 3, 16.7, 15);
+  assert.equal(w.level, 0);
+  still(w, t, 4, 45, 15);
+  assert.ok(w.level > 0, "a waiting proposal becomes urgent");
+
+  // Slowness while a richer step is waiting drops that step and goes lighter.
+  const r = new ZeroSettings({ length: 5, start: 2 });
+  t = still(r, 0, 3, 16.7, 4);
+  assert.equal(r.level, 2);
+  still(r, t, 8, 45, 15);
+  assert.ok(r.level > 2, "a waiting richer step does not block a lighter one");
+
+  // And an expired richer step is tried again once the player turns.
+  const u = new ZeroSettings({ length: 5, start: 2 });
+  t = still(u, 0, 60, 16.7, 4);
+  assert.equal(u.level, 2);
+  still(u, t, 60, 16.7, 4, 2);
+  assert.ok(u.level < 2, "richer detail is still reached later");
+});

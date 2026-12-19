@@ -131,6 +131,20 @@ export class ZeroSettings {
       const c = sorted[Math.floor(sorted.length / 2)]!;
       this.costs.length = 0;
       const budget = this.target.targetMs * this.target.headroom;
+      // The masker dropped a proposal that found no moment to hide in: follow it, or the rule
+      // would wait for that change forever and stop reacting.
+      if (this.ruled !== this.level && this.masker.pending === null) {
+        this.ruled = this.level;
+        this.justStepped = false;
+      }
+      if (c > budget && this.ruled < this.level) {
+        // Over budget while a richer step waits: give that step up.
+        this.ruled = this.level;
+        this.justStepped = false;
+      } else if (c > this.target.targetMs && this.ruled > this.level) {
+        // A lighter step was waiting politely, and frames now miss the target: it is urgent.
+        this.masker.propose(this.ruled, f.t, `Frames cost ${c.toFixed(1)} ms, over the ${this.target.targetMs.toFixed(1)} ms target.`, true);
+      }
       if (c > budget && this.level === this.ruled) {
         if (this.justStepped) {
           this.wait = Math.min(128, this.wait * 2);
