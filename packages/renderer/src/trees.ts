@@ -53,13 +53,23 @@ export class ForestLook implements ForestSeason {
  * a number of the tree's own (its autumn colour), `one`: of the leaf's own, `up`: facing the sky.
  */
 export const SEASON_GLSL = /* glsl */ `
+/** A number for the leaf here on a crown without leaves: round tufts, never blocks, and one even number from afar. */
+float leafOf(vec3 q) {
+  float blur = max(max(length(dFdx(q)), length(dFdy(q))), 1e-4), n = 0.;
+  for (int k = 0; k < 2; k++) {
+    vec3 p = q * (k == 0 ? 1. : .61) + float(k) * 7.3, cell = floor(p);
+    float h = fract(sin(dot(cell, vec3(12.99, 78.23, 37.72))) * 43758.5453);
+    n = max(n, h * smoothstep(.52, .22, length(p - cell - .5 - (vec3(h, fract(h * 17.), fract(h * 91.)) - .5) * .3)));
+  }
+  return mix(n, .5, smoothstep(.35, 1.1, blur));
+}
 uniform vec4 fSeason; // blossom, autumn, bare, snow
 vec3 forestSeason(vec3 c, float falls, float leaf, float tree, float one, float up) {
   float light = clamp(dot(c, vec3(.3, .6, .1)) / .11, .45, 1.7);
   // Each tree turns in its own time: a wood in early autumn is green with patches of colour.
   vec3 fall = tree < .2 ? vec3(.42, .27, .02) : tree < .42 ? vec3(.46, .17, .012) : tree < .62 ? vec3(.36, .07, .012) : tree < .8 ? vec3(.22, .025, .018) : vec3(.24, .2, .035);
   c = mix(c, fall * light, falls * clamp(fSeason.y * 2. - one * .25 - fract(tree * 3.7) * .75, 0., 1.));
-  c = mix(c, vec3(.62, .36, .4) * (.7 + .3 * light), falls * fSeason.x * step(.45, one) * step(.35, fract(tree * 7.3)));
+  c = mix(c, vec3(.62, .36, .4) * (.7 + .3 * light), falls * fSeason.x * smoothstep(.35, .65, one) * step(.35, fract(tree * 7.3)));
   return mix(c, vec3(.74, .79, .84), fSeason.w * smoothstep(.2, .95, up) * mix(.55, .92, leaf));
 }
 `;
@@ -288,7 +298,7 @@ export function treeMaterial(T: Three, look: ForestLook, time: { value: number }
       .replace("#include <common>", `#include <common>\n${SEASON_GLSL}\nvarying vec4 vTree;\nvarying vec3 vAt;`)
       // Both sides of a leaf are lit as the crown is.
       .replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\nnormal = mix(normal, normalize(vNormal), vTree.y);")
-      .replace("#include <color_fragment>", `#include <color_fragment>\ndiffuseColor.rgb = forestSeason(diffuseColor.rgb, vTree.x, vTree.y, vTree.z, ${simple ? "fract(sin(dot(floor(vAt * 22.), vec3(12.99, 78.23, 37.72))) * 43758.5453)" : "vTree.w"}, normalize((vec4(vNormal, 0.) * viewMatrix).xyz).y);`);
+      .replace("#include <color_fragment>", `#include <color_fragment>\ndiffuseColor.rgb = forestSeason(diffuseColor.rgb, vTree.x, vTree.y, vTree.z, ${simple ? "leafOf(vAt * 90.)" : "vTree.w"}, normalize((vec4(vNormal, 0.) * viewMatrix).xyz).y);`);
   };
   m.customProgramCacheKey = () => `tree ${amp} ${simple}`;
   return m;

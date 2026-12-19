@@ -71,10 +71,12 @@ export function seasonLook(m: SeasonMix, snowy = 0.6, climate?: Climate): Season
   const up = Math.min(1, Math.max(0, climate?.height ?? 0));
   const cover = climate?.winter === "passing" || climate?.winter === "none" ? 0
     : climate ? Math.min(1, 0.75 + 0.25 * up) * smooth(0.12 - 0.1 * up, 0.8 - 0.25 * up, m.winter) : snowy * smooth(0.45, 1, m.winter);
+  const dry = climate?.winter === "none";
   return {
-    forest: { blossom: 0.5 * m.spring, autumn: Math.min(1, m.autumn + m.winter), bare: smooth(0.15, 0.85, m.winter), snow: cover },
+    // What grows in a desert keeps its leaves: it only fades a little in autumn.
+    forest: dry ? { blossom: 0.15 * m.spring, autumn: 0.15 * m.autumn, bare: 0, snow: 0 } : { blossom: 0.5 * m.spring, autumn: Math.min(1, m.autumn + m.winter), bare: smooth(0.15, 0.85, m.winter), snow: cover },
     meadow, cover, growth: 1 - smooth(0.2, 0.8, m.winter) - 0.45 * m.autumn * (1 - m.winter), cold: Math.min(1, m.winter + (0.25 + 0.3 * up) * (m.autumn + m.spring)),
-    falling: smooth(0.3, 0.9, m.autumn), ...(climate?.winter === "none" ? { dry: true } : {}),
+    falling: dry ? 0 : smooth(0.3, 0.9, m.autumn), ...(dry ? { dry: true } : {}),
   };
 }
 
