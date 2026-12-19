@@ -89,7 +89,7 @@ try {
       water: { source: { cell: 8, extent: [-900, -1400, 900, 900], bodies: ground.LAKES.map(({ name, level, at }) => ({ name, level, at })) },
         bodies: [{ kind: "sea", level: ground.SEA }, { kind: "river", name: "Stream", level: 0, width: 7, flow: 1.6, path: ground.STREAM }] },
       characters: { rigs: [PERSON, GRAZER], list: () => walkers, models: [HORSE], crowd: () => horses, capacity: 64 },
-      sky: {}, weather: { state: () => steadyWeather(fall, clock) }, look: { zones: right.village.look }, shadows: {}, post: {},
+      sky: { moonlight: true }, weather: { state: () => steadyWeather(fall, clock) }, look: { zones: right.village.look }, shadows: {}, post: {},
     },
     on: Object.fromEntries(HOST_SYSTEMS.map((n) => [n, only ? only.includes(n) : n !== "weather"])),
     // The game hides its own version of whatever the engine draws, and shows it again after a failure.
@@ -111,6 +111,8 @@ const drawPanel = () => {
 $("systems").onclick = (e) => { const b = e.target.closest("button"); if (b) { host.set(b.dataset.s, !host.on(b.dataset.s)); drawPanel(); } };
 $("quality").onclick = (e) => { const b = e.target.closest("button"); if (b) { host.setQuality(b.dataset.q); drawPanel(); } };
 $("hour").oninput = (e) => { hour = +e.target.value; };
+$("year").oninput = (e) => host.setSeason(+e.target.value, { climate: { winter: "lasting" } });
+$("moon").oninput = (e) => { host.moon = +e.target.value; };
 
 // ---------- frame ----------
 let W = 0, H = 0;
@@ -170,13 +172,13 @@ function drawLeft() {
   cost.left = performance.now() - a;
 }
 let stats = null;
-function drawRight(dt) {
+function drawRight(dt, timer) {
   const a = performance.now();
   right.update(me.x, me.z);
   host.frame(dt * 1000, { position: { x: me.x, z: me.z }, heading: me.yaw, speed: me.speed, mounted: me.mounted, hour });
   cost.frame = performance.now() - a;
   half(1);
-  stats = host.render();
+  timer?.begin("all"); stats = host.render(); timer?.end();
   cost.right = performance.now() - a;
 }
 
@@ -304,6 +306,49 @@ async function beach() {
   target.dispose(); read.dispose();
   const low = sea.state.state, gpu = await gpuLevels(sea.sea, WAVE_LEVELS, (l) => sea.setLevel(l));
   return { seaState: +low.toFixed(2), frames, gpuMs: gpu, stats: { ...sea.stats } };
+}
+/** The whole picture's time on the graphics processor, ms. */
+async function gpuOf() {
+  const timer = new GpuTimer(gl);
+  if (!timer.available) return null;
+  for (let i = 0; i < 16; i++) { drawRight(0.0001, timer); await new Promise(requestAnimationFrame); timer.poll(); }
+  for (let i = 0; i < 30 && timer.results.length < 16; i++) { await new Promise(requestAnimationFrame); timer.poll(); }
+  const ms = timer.results.map((r) => r.ms).sort((a, b) => a - b);
+  return ms.length ? +ms[ms.length >> 1].toFixed(2) : null;
+}
+/** Midnight through the moon's cycle, and a whole year in front of a still camera: how bright, and how far the picture moves between two frames. */
+async function almanac() {
+  if (!host.on("sky")) return null;
+  [me.x, me.z, me.yaw] = [-60, 60, 0.5]; me.speed = 0; step(0);
+  const had = host.on("weather"), w = Math.floor(gl.drawingBufferWidth / 2), h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
+  host.set("weather", true); fall = "clear";
+  const look = () => {
+    gl.readPixels(w, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const small = new Float32Array(48 * 27 * 3); let ground = 0, g = 0;
+    for (let j = 0; j < 27; j++) for (let i = 0; i < 48; i++) for (let k = 0; k < 3; k++) { let s = 0; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) s += px[(Math.floor((j + (a + 0.5) / 3) * h / 27) * w + Math.floor((i + (b + 0.5) / 3) * w / 48)) * 4 + k]; small[(j * 48 + i) * 3 + k] = s / 9; if (j < 12) { ground += s / 9 * [0.2126, 0.7152, 0.0722][k]; g++; } }
+    return { small, ground: ground / (g / 3) };
+  };
+  const nights = [];
+  for (const phase of [0, 0.125, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875]) {
+    // Midnight, and for the half moons the hour at which they stand highest in the dark.
+    host.moon = phase; hour = 0; await settle(2); for (let i = 0; i < 90; i++) { clock += 1 / 60; drawRight(1 / 60); }
+    nights.push({ phase, groundBrightness: +look().ground.toFixed(1), light: +host.sky.light.toFixed(2), moonElevation: +host.sky.moon.elevation.toFixed(0), lit: +host.sky.moon.lit.toFixed(2) });
+  }
+  hour = 12; host.moon = 0.5;
+  const F = 1600, steps = [], seasons = {}; let last = null, leaves = 0;
+  host.setSeason(0, { climate: { winter: "lasting" }, now: true });
+  for (let i = 0; i < 120; i++) { clock += 1 / 60; drawRight(1 / 60); }
+  for (let n = 0; n <= F; n++) {
+    host.setSeason(n / F % 1); clock += 1 / 60; drawRight(1 / 60);
+    const v = look();
+    if (last) { let s = 0; for (let i = 0; i < v.small.length; i++) s += Math.abs(v.small[i] - last.small[i]); steps.push({ n, d: s / v.small.length }); }
+    last = v; leaves = Math.max(leaves, host.system("look")?.view.particles.field.alive ?? 0);
+    const q = n / F * 4; if (Math.abs(q % 1 - 0.4) < 0.5 / F * 4) seasons[["spring", "summer", "autumn", "winter"][Math.floor(q) % 4]] = { snow: +host.season.look.cover.toFixed(2), bare: +host.season.look.forest.bare.toFixed(2), autumn: +host.season.look.forest.autumn.toFixed(2), gpuMs: await gpuOf() };
+    if (n % 10 === 0) await new Promise(requestAnimationFrame);
+  }
+  host.setSeason("summer", { climate: null, now: true }); hour = 9.5; host.set("weather", had); await settle(30);
+  steps.sort((a, b) => b.d - a.d);
+  return { nights, year: { frames: F, largestStep: steps.slice(0, 3).map((x) => ({ frame: x.n, levelsOf255: +x.d.toFixed(2) })), medianStep: +steps[steps.length >> 1].d.toFixed(3), mostParticles: leaves, seasons } };
 }
 /**
  * A day, a year and a change of weather, region and roof every few seconds, all set by the game
@@ -474,6 +519,7 @@ async function bench() {
   rec.forest = forestSeasons();
   rec.beach = await beach();
   rec.sky = await skies();
+  rec.almanac = await almanac();
   rec.towns = await towns();
   rec.crowd = await crowds();
   rec.crossing = await crossing();

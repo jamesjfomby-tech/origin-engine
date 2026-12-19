@@ -68,7 +68,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const result = {
         label, date: new Date().toISOString(), page: pagePath, query: arg("query"), three: raw.three, viewport: raw.viewport,
         env: { browser: `Chromium ${browser.version()}`, headless: true, gpu: raw.gpu, cpu: os.cpus()[0]?.model, cores: os.cpus().length, platform: `${os.platform()} ${os.release()}`, node: process.version },
-        adoptMs: raw.adoptMs, summary: summarizeHeightmap(raw), systems: raw.systems, forest: raw.forest, beach: raw.beach, sky: raw.sky, towns: raw.towns, crowd: raw.crowd, crossing: raw.crossing, sounds: raw.sounds, levels: raw.levels, gates: raw.gates, host: raw.report, log: raw.log,
+        adoptMs: raw.adoptMs, summary: summarizeHeightmap(raw), systems: raw.systems, forest: raw.forest, beach: raw.beach, sky: raw.sky, almanac: raw.almanac, towns: raw.towns, crowd: raw.crowd, crossing: raw.crossing, sounds: raw.sounds, levels: raw.levels, gates: raw.gates, host: raw.report, log: raw.log,
         leftBehindAfterDispose: leftBehind(raw.before, raw.after), networkRequests: requests,
         consoleMessages: [...new Set(errors.filter((e) => !/ReadPixels/.test(e)))],
       };
@@ -82,6 +82,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         console.log(`  beach: a wave on its way in ${f.filter((x: any) => x.crest > 0.1).length} of ${f.length} frames, runs up to ${Math.max(...f.map((x: any) => x.runUp))} m; height told against drawn: mean ${(f.reduce((a: number, x: any) => a + x.heightError.mean, 0) / f.length).toFixed(4)} m, worst ${Math.max(...f.map((x: any) => x.heightError.worst))} m; GPU ms ${JSON.stringify(raw.beach.gpuMs)}`);
       }
       if (raw.sky) console.log(`  sky: largest step between frames ${raw.sky.largestStep[0].levelsOf255} of 255 (median ${raw.sky.medianStep}), readability at least ${raw.sky.leastReadability}, rainbow ${raw.sky.brightestRainbow}; GPU ms ${JSON.stringify(raw.sky.gpuMs)}`);
+      if (raw.almanac) console.log(`  moon: ground ${raw.almanac.nights.map((n: any) => `${n.phase}: ${n.groundBrightness}`).join(", ")}; year: largest step ${raw.almanac.year.largestStep[0].levelsOf255} of 255 (median ${raw.almanac.year.medianStep}); ${JSON.stringify(raw.almanac.year.seasons)}`);
       for (const [n, t] of Object.entries(raw.towns ?? {}) as any) console.log(`  look zone, ${n}: largest step ${t.largestStep.withLook} of 255 (${t.largestStep.without} without); inside ${JSON.stringify(t.inside.withLook)}, without ${JSON.stringify(t.inside.without)}`);
       if (raw.crowd) console.log(`  crowd: ${raw.crowd.animals} animals, ${Object.entries(raw.crowd.levels).map(([n, l]: any) => `${n} ${l.p50Ms}/${l.p95Ms} ms, ${l.draws} draws, GPU ${l.gpuMs} ms`).join("; ")}`);
       for (const [n, c] of Object.entries(raw.crossing ?? {}) as any) console.log(`  herd from left to right (${n}, ${c.panning}, ${c.hooves} hooves), left/right each half second: ${c.halfSeconds.map((h: any) => `${h.left}/${h.right}`).join(" ")}`);

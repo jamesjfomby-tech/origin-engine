@@ -99,6 +99,8 @@ export interface SystemConfigs {
     cave?: { near: number; far: number };
     /** Fireflies at most; 0 for none. */
     flies?: number;
+    /** Nights follow the moon: `host.moon` is its phase, and it rises, sets and gives light by it. */
+    moonlight?: boolean;
   };
   /** A kind of weather, a cycle, or the game's own state for a time in seconds. */
   weather?: { state: WeatherKind | WeatherCycle | ((time: number) => WeatherState); surface?: (x: number, z: number) => number };
@@ -115,7 +117,7 @@ export interface SystemConfigs {
    * Places with a look of their own (slice 66), the textures of what the game builds, and its own
    * point lights drawn in one clustered list. The light and haze of a zone need the sky system.
    */
-  look?: { zones: readonly LookZone[] } & Omit<LookViewOptions, "builder">;
+  look?: { zones: readonly LookZone[]; /** How thickly trees that shed stand here, 0 to 1: leaves fall there in autumn. */ leaves?: (x: number, z: number) => number } & Omit<LookViewOptions, "builder">;
   shadows?: { margin?: number; bias?: number; normalBias?: number; /** At most this many cascades, for a game whose own scene is dear to draw again. */ cascades?: number; /** Shadows reach no further than this, m. */ far?: number };
   post?: PostOptions;
 }
@@ -457,7 +459,17 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
       wear: (material, surface, amount) => view.wear(material, surface, amount),
       get reason() { return view.lights.reason || view.particles.reason || view.surfaces.reason || undefined; },
       frame(f) {
-        view.update(f, host.camera, host.sky, host.weather?.state.wind, Math.max(host.air.cave, view.zones.air.cave), host.viewport()[3] * (host.backend.renderer.getPixelRatio?.() ?? 1));
+        const m = host.season?.look, wind = host.weather?.state.wind;
+        // Leaves come down where trees stand: a few at a time, from overhead, more of them in wind.
+        if (m && m.falling > 0.02) {
+          const p = host.camera.position, breeze = wind ? Math.min(1.5, Math.hypot(wind[0], wind[1]) / 5) : 0.3, calm = host.comfort.reducedMotion ? 0.35 : 1;
+          for (let i = 0; i < 4; i++) {
+            const a = (f.n * 0.618 + i * 0.25) * Math.PI * 2, r = 4 + 18 * ((f.n * 0.381 + i * 0.27) % 1), x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+            const here = c.leaves ? c.leaves(x, z) : 1;
+            if (here > 0.05) view.particles.field.stream(`falling ${i}`, "leaf", x, host.surface.height(x, z) + 3 + 4 * ((f.n * 0.23 + i * 0.4) % 1), z, 5 * m.falling * here * (0.5 + breeze) * calm, Math.min(0.1, f.dtMs / 1000), { wind });
+          }
+        }
+        view.update(f, host.camera, host.sky, wind, Math.max(host.air.cave, view.zones.air.cave), host.viewport()[3] * (host.backend.renderer.getPixelRatio?.() ?? 1));
       },
       level: (n) => view.setLevel(n),
       stats: () => ({ zone: view.zones.zone?.name ?? null, ...view.stats, particles: view.particles.field.alive, textures: view.surfaces.current?.size ?? 0 }),

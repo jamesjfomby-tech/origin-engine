@@ -23,10 +23,11 @@
  */
 import { ForestLook } from "../../renderer/src/trees.ts";
 import type { WorldSpec } from "../../terrain/src/surface.ts";
-import { seasonLook, seasonMix, seasonalWeather, SEASONS, type Season, type SeasonLook, type SeasonMix } from "../../lighting/src/season.ts";
+import { seasonLook, seasonMix, seasonalWeather, SEASONS, type Climate, type Season, type SeasonLook, type SeasonMix } from "../../lighting/src/season.ts";
 import { makeWet, wetAll, wetUniforms } from "../../renderer/src/weather.ts";
 import { Air, blendSky } from "../../lighting/src/air.ts";
 import type { LookZones } from "../../lighting/src/zones.ts";
+import { CALM, COMFORT, FlashLimit, type Comfort } from "../../lighting/src/comfort.ts";
 import { RimLight } from "../../renderer/src/rim.ts";
 import { overcast, steadyWeather, weatherLook, type WeatherCycle, type WeatherKind, type WeatherLook, type WeatherState } from "../../lighting/src/weather.ts";
 import { skyAt, type SkyState } from "../../lighting/src/index.ts";
@@ -364,18 +365,25 @@ export class OriginHost {
   /**
    * The season of everything that shows one: leaves, grass, lying snow and which weather falls.
    * A name, the point in the year from 0 to 1, or a mix. It drifts there over a few seconds;
-   * `now` is for a loading screen. `snowy` is how much snow lies in this place's deep winter.
+   * `now` is for a loading screen. `snowy` is how much snow lies in this place's deep winter;
+   * `climate` says instead what its winter is like.
    */
-  setSeason(season: Season | number | Partial<SeasonMix>, options: { snowy?: number; now?: boolean } = {}): void {
+  setSeason(season: Season | number | Partial<SeasonMix>, options: { snowy?: number; climate?: Climate | null; now?: boolean } = {}): void {
     this.seasonTo = seasonMix(season);
+    if (options.climate !== undefined) this.climate = options.climate ?? undefined;
     if (options.snowy !== undefined) this.snowy = Math.min(1, Math.max(0, options.snowy));
     if (options.now || !this.season) this.turn(1);
   }
 
+  private climate: Climate | undefined;
+  /** For everyone's eyes: calmer motion, a limit on flashes, a floor under the night. Change it at any time. */
+  readonly comfort: Comfort = { ...COMFORT };
+  private flashes = new FlashLimit();
+
   private turn(k: number): void {
     const to = this.seasonTo!, from = this.season?.mix ?? to, mix = { ...to };
     for (const s of SEASONS) mix[s] = from[s] + (to[s] - from[s]) * k;
-    const look = seasonLook(mix, this.snowy);
+    const look = seasonLook(mix, this.snowy, this.climate);
     this.season = { mix, look };
     const lying = Math.max(look.cover, (this.weather?.state.cover ?? 0) * 0.9);
     this.forest.set({ ...look.forest, snow: lying });
@@ -399,7 +407,7 @@ export class OriginHost {
     const haze = this.air.haze(s?.fog?.near ?? 260, Math.min(s?.fog?.far ?? 2400, Math.max(600, built)), s?.cave ?? { near: 6, far: 110 });
     if (zones) { haze.near *= zones.now.sight; haze.far *= zones.now.sight; }
     const clear = { fogNear: haze.near, fogFar: haze.far };
-    let sky = this.air.apply(skyAt(f.hour, { peak: s?.peak, azimuth: s?.azimuth }));
+    let sky = this.air.apply(skyAt(f.hour, { peak: s?.peak, azimuth: s?.azimuth, moon: s?.moonlight ? this.moon : undefined }));
     if (zones) sky = zones.sky(sky);
     this.weather = null;
     if (w && this.on("weather")) {
@@ -407,11 +415,14 @@ export class OriginHost {
       if (typeof w.state === "function") state = this.calm(state, dt);
       if (this.season) state = seasonalWeather(state, this.season.look);
       if (zones) state = zones.weather(state);
+      state = { ...state, flash: this.flashes.at(f.time, state.flash, this.comfort.reducedMotion ? Math.min(0.15, this.comfort.flash) : this.comfort.flash) };
+      if (this.comfort.reducedMotion) state = { ...state, gust: CALM.gust, wind: [state.wind[0] * CALM.wind, state.wind[1] * CALM.wind] };
       const look = weatherLook(state, clear);
       this.weather = { state, look };
       sky = overcast(sky, state, look);
     }
     // A game's clock may jump (the server's time, a spell, a new place): the light follows within a second.
+    if (sky.light < this.comfort.nightFloor) { const k = this.comfort.nightFloor / Math.max(0.05, sky.light), all = sky.key.intensity + sky.hemi.intensity; sky = { ...sky, light: this.comfort.nightFloor, hemi: { ...sky.hemi, intensity: sky.hemi.intensity + all * (k - 1) } }; }
     this.sky = this.skySet && dt > 0 && dt < 1 ? blendSky(this.sky, sky, 1 - Math.exp(-dt / 0.3)) : sky;
     this.skySet = true;
     this.rim.frame(this.sky, Math.max(this.air.cave, zones?.air.cave ?? 0));

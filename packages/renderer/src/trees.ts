@@ -56,8 +56,9 @@ export const SEASON_GLSL = /* glsl */ `
 uniform vec4 fSeason; // blossom, autumn, bare, snow
 vec3 forestSeason(vec3 c, float falls, float leaf, float tree, float one, float up) {
   float light = clamp(dot(c, vec3(.3, .6, .1)) / .11, .45, 1.7);
+  // Each tree turns in its own time: a wood in early autumn is green with patches of colour.
   vec3 fall = tree < .2 ? vec3(.42, .27, .02) : tree < .42 ? vec3(.46, .17, .012) : tree < .62 ? vec3(.36, .07, .012) : tree < .8 ? vec3(.22, .025, .018) : vec3(.24, .2, .035);
-  c = mix(c, fall * light, falls * clamp(fSeason.y * 1.5 - one * .5, 0., 1.));
+  c = mix(c, fall * light, falls * clamp(fSeason.y * 2. - one * .25 - fract(tree * 3.7) * .75, 0., 1.));
   c = mix(c, vec3(.62, .36, .4) * (.7 + .3 * light), falls * fSeason.x * step(.45, one) * step(.35, fract(tree * 7.3)));
   return mix(c, vec3(.74, .79, .84), fSeason.w * smoothstep(.2, .95, up) * mix(.55, .92, leaf));
 }
