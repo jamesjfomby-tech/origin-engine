@@ -355,7 +355,8 @@ async function towns() {
   for (const [name, at] of [["village", ground.VILLAGE], ["hollow", ground.HOLLOW]]) for (const [time, hr] of [["day", 13], ["night", 23]]) {
     hour = hr;
     const steps = {}, inside = {};
-    for (const on of [false, true]) {
+    // The first walk only loads the land; the second counts.
+    for (const on of [false, false, true]) {
       host.set("look", on);
       [me.x, me.z, me.yaw] = [at.x - 130, at.z + 3, -Math.PI / 2]; me.speed = 0; step(0); me.yaw = -Math.PI / 2;
       await settle(60);
@@ -490,6 +491,7 @@ async function bench() {
     for (const n of HOST_SYSTEMS) host.set(n, true);
     await settle(150);
     for (const n of HOST_SYSTEMS) {
+      if (n === "look") { [me.x, me.z] = [64, -6]; camera.position.set(me.x, ground.height(me.x, me.z) + 1.75, me.z); camera.rotation.set(-0.06, 0.3, 0, "YXZ"); camera.updateMatrixWorld(); await settle(60); }
       const on = shot(), again = shot();
       host.set(n, false); await settle(2);
       const off = shot(), report = host.report().systems[n];

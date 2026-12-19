@@ -279,6 +279,8 @@ export class SurfaceView {
     };
     material.customProgramCacheKey = () => `${ownKey ? ownKey.call(material) : own ? String(own) : ""}|worn-${this.gone ? "gone" : this.mode}${pick}`;
     this.worn.set(material, { value: uWorn.value, hook: own, key: ownKey, mine: material.onBeforeCompile });
+    const held = this.b.renderer?.properties?.get?.(material)?.uniforms;
+    if (held) Object.assign(held, this.uniforms, { uWorn });
     material.needsUpdate = true;
   }
 

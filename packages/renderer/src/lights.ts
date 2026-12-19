@@ -143,6 +143,9 @@ export class LightView {
     };
     material.customProgramCacheKey = () => `${ownKey ? ownKey.call(material) : own ? String(own) : ""}|lights-${view.gone ? "gone" : view.mode}`;
     this.hooks.set(material, { hook: own, key: ownKey, mine: material.onBeforeCompile });
+    // A program three already has is used again without running the hook, with the uniforms of the last compile.
+    const held = this.b.renderer?.properties?.get?.(material)?.uniforms;
+    if (held) Object.assign(held, this.uniforms);
     material.needsUpdate = true;
     this.own.add(material);
   }
