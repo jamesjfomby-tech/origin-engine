@@ -135,6 +135,19 @@ test("the ground covers the player from the first frame and keeps up without wor
   h.dispose();
 });
 
+test("the game's rays pass through the engine's ground and hit the game's own", async () => {
+  const g = game(), h = await adopt(g, { on: { terrain: true } });
+  const box = new THREE.Mesh(new THREE.BoxGeometry(4, 1, 4));
+  box.position.set(0, -900, 0);
+  g.scene.add(box);
+  g.scene.updateMatrixWorld(true);
+  const ray = new THREE.Raycaster(new THREE.Vector3(0, 500, 0), new THREE.Vector3(0, -1, 0));
+  assert.ok(h.group("terrain").children.length > 0);
+  const hit = new Set(ray.intersectObject(g.scene, true).map((i: any) => i.object));
+  assert.deepEqual([...hit], [g.hut, box], "the hut above the ground and the box below it, and nothing of the engine's");
+  h.dispose();
+});
+
 test("a game's quality names stand for the governor's levels", async () => {
   const q = qualityNames(["high", "medium", "low", "essential"]);
   assert.deepEqual([0, 1, 2, 3, 4].map(q.nameOf), ["high", "medium", "low", "low", "essential"]);

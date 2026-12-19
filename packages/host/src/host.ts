@@ -15,6 +15,8 @@
  *    state a draw touches is put back after the draw.
  *  - A system that throws is switched off, its group is removed, the reason is recorded and the
  *    game is told (onSwitch), so the game can show its own again. The rest keep running.
+ *  - The game's rays do not hit the engine's meshes. A game that gathers meshes into a list of its
+ *    own must leave these groups out (userData.host marks them).
  *  - Work before the draw shares one budget (budgetMs). Systems run in a fixed order, the ground
  *    first; each is told what is left, and each always gets to do its smallest step, so a busy
  *    frame delays detail and never starves the ground.
@@ -203,6 +205,9 @@ export class OriginHost {
     const group = (slot.group = new T.Group());
     group.name = `origin ${name}`;
     group.userData.host = true;
+    // The game's rays pass through: the ground alone is tens of thousands of triangles to the horizon,
+    // and the game knows its heights without hitting them. (false stops three.js going into the group.)
+    group.raycast = () => false;
     this.scene.add(group);
     try {
       slot.system = BUILDERS[name](this, this.worldFor(name, group));
