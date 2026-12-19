@@ -169,3 +169,94 @@ test("a game's quality names stand for the governor's levels", async () => {
   assert.equal(h.quality, "high");
   h.dispose();
 });
+
+/** Readiness and shader warm-up (slices 56 and 57). */
+const GROUND: Partial<Record<HostSystemName, boolean>> = { terrain: true, canopy: true, meadow: true, plants: true };
+const hold = (h: OriginHost, x = 0, z = 0) => h.frame(16, { position: { x, z } });
+
+test("a place is built while the player is still elsewhere, and is whole in the first frame after the jump", async () => {
+  for (const announced of [true, false]) {
+    const g = game(), h = await adopt(g, { on: GROUND }), far = { x: 6200, z: -4100 };
+    const { ladder } = h.system("terrain") as any, field = (h.system("meadow") as any).field, plants = (h.system("plants") as any).field;
+    for (let i = 0; i < 30; i++) hold(h);
+    if (announced) {
+      const gate = h.prepare({ ...far, meadowRadius: 24, plantRadius: 64 });
+      for (let i = 0; i < 4000 && !gate.ready; i++) {
+        hold(h);
+        assert.equal(ladder.detailAt(0, 0), 0, "the old place keeps its finest ground");
+        assert.equal(field.coverage(0, 0, 24), 1);
+      }
+      assert.deepEqual([gate.ready, gate.late], [true, []], gate.waiting().join());
+      assert.equal(await gate.opened, gate);
+    }
+    hold(h, far.x, far.z);
+    assert.equal(ladder.covers(far.x, far.z), true, "ground in the first frame, announced or not");
+    assert.equal(ladder.surprised, announced ? 0 : 1);
+    if (announced) {
+      assert.equal(ladder.detailAt(far.x, far.z), 0);
+      assert.equal(field.coverage(far.x, far.z, 24), 1);
+      assert.equal(plants.coverage(far.x, far.z, 64), 1);
+    }
+    h.dispose();
+  }
+});
+
+test("a jump called off, or never made, leaves the field as it was", async () => {
+  const g = game(), h = await adopt(g, { on: GROUND });
+  for (let i = 0; i < 60; i++) hold(h);
+  const field = (h.system("meadow") as any).field, n = field.cells.size, gate = h.prepare({ x: 3000, z: 3000 });
+  hold(h);
+  assert.ok(field.cells.size > n);
+  gate.cancel();
+  assert.deepEqual((await gate.opened).late, ["called off"]);
+  for (let i = 0; i < 5; i++) hold(h);
+  assert.equal(field.cells.size, n);
+  h.dispose();
+});
+
+test("a gate waits for textures to decode, uploads each once, and opens without one that never comes", async () => {
+  const g = game(), sent: any[] = [];
+  g.renderer.initTexture = (t: any) => void sent.push(t);
+  const h = await adopt(g, { on: { terrain: true } });
+  const image: any = { complete: false, naturalWidth: 0, width: 0 }, slow: any = new THREE.Texture(image), canvas: any = new THREE.CanvasTexture({ width: 8, height: 8 } as any);
+  const sign = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshLambertMaterial({ map: slow }));
+  const gate = h.prepare({ objects: [sign], textures: [canvas] });
+  for (let i = 0; i < 20; i++) hold(h);
+  assert.equal(gate.ready, false);
+  assert.match(gate.waiting().join(), /1 texture/);
+  assert.deepEqual(sent, [canvas]);
+  Object.assign(image, { complete: true, naturalWidth: 64, width: 64 });
+  for (let i = 0; i < 20 && !gate.ready; i++) hold(h);
+  assert.deepEqual([gate.ready, gate.late, sent], [true, [], [canvas, slow]]);
+  const never: any = new THREE.Texture({ complete: true, naturalWidth: 0, width: 0 } as any), late = h.prepare({ textures: [never], limitMs: 30 });
+  while (!late.ready) { hold(h); await new Promise((r) => setTimeout(r, 5)); }
+  assert.match(late.late.join(), /1 texture/, "it opened, and says what was missing");
+  h.dispose();
+});
+
+test("every registered material is compiled in each way it is drawn, at every level, and linked before the gate opens", async () => {
+  const g = game(), compiled: { o: any; level: number; target: any }[] = [];
+  let asked = 0, linked = false;
+  let h: OriginHost;
+  g.renderer.compile = (o: any) => { if (o.material) compiled.push({ o, level: h.level, target: g.renderer.getRenderTarget() }); };
+  g.renderer.info.programs = [{ isReady: () => linked, getUniforms: () => void asked++ }];
+  h = await adopt(g, { on: { terrain: true, post: true } });
+  step(h, 1);
+  const paint = new THREE.MeshStandardMaterial();
+  h.materials.register(paint, { variants: ["plain", "instanced", "instanced-color", "shadows"] });
+  assert.equal(h.materials.proxies().length, 6);
+  const before = JSON.parse(g.state()).r, gate = h.prepare({ levels: "all" });
+  for (let i = 0; i < 2000 && !/shaders/.test(gate.waiting().join()); i++) hold(h);
+  for (let i = 0; i < 400; i++) hold(h);
+  assert.equal(gate.ready, false, "the driver is still linking");
+  assert.equal(asked, 0, "asking for uniforms earlier would stall the frame");
+  linked = true;
+  for (let i = 0; i < 20 && !gate.ready; i++) hold(h);
+  assert.deepEqual([gate.ready, gate.late, asked, h.level], [true, [], 1, 0]);
+  const mine = compiled.filter((c) => c.o.material === paint);
+  assert.deepEqual([...new Set(mine.map((c) => c.level))].sort(), [0, 1, 2, 3, 4]);
+  for (const level of [0, 1, 2, 3, 4]) assert.equal(new Set(mine.filter((c) => c.level === level).map((c) => `${c.o.isInstancedMesh}|${!!c.o.instanceColor}|${c.o.receiveShadow}`)).size, 6);
+  assert.ok(mine.some((c) => c.target) && mine.some((c) => !c.target), "for the post-processing target and for the screen");
+  assert.deepEqual(JSON.parse(g.state()).r[10], before[10], "the render target is put back");
+  h.dispose();
+});

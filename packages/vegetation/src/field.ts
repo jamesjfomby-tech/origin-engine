@@ -166,6 +166,8 @@ export class GrassField {
   private generatedTotal = 0;
   private evictedTotal = 0;
   private born = 0;
+  /** A place the traveler is about to jump to: its cells are made and kept as well. */
+  private staged: { x: number; z: number; radius: number } | null = null;
   private lastStats: FieldStats = {
     resident: 0, wanted: 0, queued: 0, inflight: 0, generatedThisUpdate: 0, generatedTotal: 0, evictedTotal: 0, coverage: 0,
   };
@@ -210,6 +212,20 @@ export class GrassField {
     return list;
   }
 
+  /** Make (and keep) the cells within `radius` of another place too, behind the ones around the traveler. */
+  stage(x: number, z: number, radius = this.radius): void {
+    this.staged = { x, z, radius };
+  }
+
+  unstage(): void {
+    this.staged = null;
+  }
+
+  /** How much of the staged place is there, 0 to 1. 1 when nothing is staged. */
+  stagedShare(): number {
+    return this.staged ? this.coverage(this.staged.x, this.staged.z, this.staged.radius) : 1;
+  }
+
   /**
    * Keep the field filled around (x, z). Returns stats for this update.
    * vx/vz (optional) bias the order toward where the traveler is heading.
@@ -221,7 +237,9 @@ export class GrassField {
     const lead = Math.min(1.5, Math.hypot(vx, vz) * 0.08);
     const ax = x + vx * lead;
     const az = z + vz * lead;
-    const wanted = this.wantedAround(x, z, this.radius);
+    const wanted = this.wantedAround(x, z, this.radius), st = this.staged;
+    if (st && Math.hypot(st.x - x, st.z - z) < this.cellSize) this.staged = null; // arrived
+    const also = this.staged ? this.wantedAround(st!.x, st!.z, st!.radius) : [];
     const offThread = !!this.builder?.healthy;
     let made = 0;
     if (this.builder) made += this.integrate(x, z);
@@ -230,7 +248,7 @@ export class GrassField {
       for (const [key, c] of this.inflight) this.enqueue(key, c.cx, c.cz);
       this.inflight.clear();
     }
-    for (const cell of wanted) {
+    for (const cell of also.length ? wanted.concat(also) : wanted) {
       if (!this.cells.has(cell.key) && !this.queued.has(cell.key) && !this.inflight.has(cell.key)) {
         this.queued.add(cell.key);
         this.queue.push({ key: cell.key, cx: cell.cx, cz: cell.cz });
@@ -238,10 +256,11 @@ export class GrassField {
     }
     // Drop queued work only when it has truly left range; never restart the queue.
     const keepR2 = (this.radius + this.hysteresis) ** 2;
+    const kept = (cx: number, cz: number) => dist2(cx, cz, x, z) <= keepR2 || (!!this.staged && dist2(cx, cz, st!.x, st!.z) <= (st!.radius + this.hysteresis) ** 2);
     const dist2 = (cx: number, cz: number, px: number, pz: number) =>
       ((cx + 0.5) * s - px) ** 2 + ((cz + 0.5) * s - pz) ** 2;
     this.queue = this.queue.filter((q) => {
-      const keep = dist2(q.cx, q.cz, x, z) <= keepR2;
+      const keep = kept(q.cx, q.cz);
       if (!keep) this.queued.delete(q.key);
       return keep;
     });
@@ -263,7 +282,7 @@ export class GrassField {
       started++;
     }
     for (const [key, cell] of this.cells) {
-      if (dist2(cell.cx, cell.cz, x, z) > keepR2) {
+      if (!kept(cell.cx, cell.cz)) {
         this.cells.delete(key);
         this.evictedTotal++;
       }
@@ -300,7 +319,8 @@ export class GrassField {
     for (const r of b.collect()) {
       const key = GrassField.key(r.cx, r.cz);
       if (!this.inflight.delete(key)) continue; // abandoned when the builder failed
-      if (((r.cx + 0.5) * s - x) ** 2 + ((r.cz + 0.5) * s - z) ** 2 > keepR2) continue;
+      const far = (px: number, pz: number, r2: number) => ((r.cx + 0.5) * s - px) ** 2 + ((r.cz + 0.5) * s - pz) ** 2 > r2, st = this.staged;
+      if (far(x, z, keepR2) && !(st && !far(st.x, st.z, (st.radius + this.hysteresis) ** 2))) continue;
       if (r.bladesPerCell !== this.bladesPerCell) {
         requeue(r.cx, r.cz);
         continue;

@@ -32,7 +32,10 @@ export function summarizeHeightmap(raw: any) {
     };
   };
   const phases = [...new Set(raw.frames.map((f: any) => f.phase))] as string[];
-  return { all: of(raw.frames), phases: Object.fromEntries(phases.map((p) => [p, of(raw.frames.filter((f: any) => f.phase === p))])) };
+  // Readiness: the first frame after a jump, and frames long enough to feel that made a shader program.
+  const jumps = raw.frames.filter((f: any) => f.jumped).map((f: any) => ({ ground: f.groundRight, nearGrass: f.grassRight, withOriginMs: +f.right.toFixed(1), newPrograms: f.programs }));
+  const compiles = { framesWithNewPrograms: raw.frames.filter((f: any) => f.programs > 0).length, over8ms: raw.frames.filter((f: any) => f.programs > 0 && f.work > 8).length };
+  return { all: of(raw.frames), jumps, compiles, phases: Object.fromEntries(phases.map((p) => [p, of(raw.frames.filter((f: any) => f.phase === p))])) };
 }
 
 /** Null when the game has everything back as it was, otherwise what differs. */
@@ -61,7 +64,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const result = {
         label, date: new Date().toISOString(), page: pagePath, query: arg("query"), three: raw.three, viewport: raw.viewport,
         env: { browser: `Chromium ${browser.version()}`, headless: true, gpu: raw.gpu, cpu: os.cpus()[0]?.model, cores: os.cpus().length, platform: `${os.platform()} ${os.release()}`, node: process.version },
-        adoptMs: raw.adoptMs, summary: summarizeHeightmap(raw), systems: raw.systems, levels: raw.levels, host: raw.report, log: raw.log,
+        adoptMs: raw.adoptMs, summary: summarizeHeightmap(raw), systems: raw.systems, levels: raw.levels, gates: raw.gates, host: raw.report, log: raw.log,
         leftBehindAfterDispose: leftBehind(raw.before, raw.after), networkRequests: requests,
         consoleMessages: [...new Set(errors.filter((e) => !/ReadPixels/.test(e)))],
       };
@@ -71,6 +74,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       console.log(`${label}: ${s.fps} fps, frame P95 ${s.frameMs.p95} ms, over 50 ms ${s.framesOver50ms}; game alone P95 ${s.gameAloneMs.p95}/${s.gameAloneMs.max} ms, with Origin P95 ${s.withOriginMs.p95}/${s.withOriginMs.max} ms`);
       console.log(`  ground coverage min: alone ${s.groundCoverage.gameAlone.min}, with Origin ${s.groundCoverage.withOrigin.min}; near grass min ${s.nearGrass.gameAlone.min} / ${s.nearGrass.withOrigin.min}`);
       for (const [n, v] of Object.entries(raw.systems) as any) console.log(`  ${n}: ${(v.pixelsChangedBySwitch * 100).toFixed(1)}% of pixels (noise ${(v.pixelsChangedByNothing * 100).toFixed(1)}%), on again ${v.onAgain}`);
+      console.log(`  jumps ${JSON.stringify(result.summary.jumps)}; compiles ${JSON.stringify(result.summary.compiles)}; gates ${JSON.stringify(raw.gates)}; levels ${raw.levels.map((l: any) => `${l.name} ${l.changeMs} ms +${l.newPrograms}`).join(", ")}`);
       console.log(`  left behind: ${result.leftBehindAfterDispose ?? "nothing"}; network ${requests.length}; messages ${result.consoleMessages.join(" | ").slice(0, 1500) || "none"}`);
       for (const l of raw.log) if (!l.on) console.log("  off:", l.system, l.reason);
     }

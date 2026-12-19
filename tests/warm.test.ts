@@ -28,3 +28,18 @@ test("no compiler, a throwing one and a rejecting one never hold an event up", a
   const empty = new SceneWarmer({ compile() {} }, () => 0);
   assert.equal(empty.step(scene([]), {}), true);
 });
+
+test("in a large scene the lights are found once, children are not walked, and a kind already done is skipped", () => {
+  let walks = 0, inner = 0;
+  const light = { isLight: true }, objects = Array.from({ length: 40 }, (_, i) => mesh(`m${i}`, { traverse() { inner++; } }));
+  const s = { fog: "f", traverse: (f: (o: object) => void) => objects.forEach(f), traverseVisible: (f: (o: object) => void) => { walks++; [light, ...objects].forEach(f); } };
+  const got: [any, any][] = [], done = new Set<string>();
+  const renderer = { isWebGLRenderer: true, compile: (o: any, _c: any, l: any) => { const seen: any[] = [], lights: any[] = []; o.traverse((x: any) => seen.push(x)); l.traverseVisible((x: any) => lights.push(x)); assert.deepEqual([lights, l.fog], [[light], "f"]); got.push([seen[0], l]); } };
+  const run = (state: string) => { const w = new SceneWarmer(renderer, () => 0, done, state); while (!w.step(s, {})); };
+  run("0|");
+  assert.deepEqual([got.length, walks, inner], [40, 1, 0]);
+  run("0|");
+  assert.equal(got.length, 40, "nothing new");
+  run("1|");
+  assert.equal(got.length, 80, "another level is another set of programs");
+});

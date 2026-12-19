@@ -91,6 +91,11 @@ export class SunShadows {
   private csm: any = null;
   private options: Required<ShadowOptions>;
   private adopted = new Map<any, { hook: any; key: any }>();
+  private turn = 0;
+  /** Where each cascade last looked from: view direction and position. */
+  private seen: number[][] = [];
+  /** Cascade maps drawn since the start. */
+  drawn = 0;
   /** Programs rebuilt by the last level change (materials set up again). */
   lastRebuilt = 0;
 
@@ -174,6 +179,7 @@ export class SunShadows {
       lightMargin: this.options.margin,
       lightDirection: new T.Vector3(),
     });
+    this.seen = [];
     for (const l of this.csm.lights) {
       l.shadow.normalBias = this.options.normalBias;
       l.shadow.radius = radius;
@@ -315,6 +321,27 @@ export class SunShadows {
       l.color.copy(sun.color);
     }
     this.csm.update();
+    this.takeTurns();
+  }
+
+  /**
+   * The nearest cascade is drawn every frame, the next every second, the others every fourth, never
+   * two of those in one frame. What is far away moves little on screen between turns, and a scene of
+   * thousands of objects is otherwise drawn once more for each cascade. A cascade is also drawn when
+   * the view turned or moved far enough that its old map would no longer reach what is seen.
+   */
+  private takeTurns(): void {
+    const e = this.camera.matrixWorld.elements, n = this.turn++;
+    this.csm.lights.forEach((l: any, i: number) => {
+      const s = l.shadow, last = this.seen[i], every = i === 0 ? 1 : i === 1 ? 2 : 4;
+      const reach = (this.level!.far * (i + 1)) / this.csm.lights.length;
+      const moved = !last || last[0]! * e[8] + last[1]! * e[9] + last[2]! * e[10] < 0.9986 || Math.hypot(last[3]! - e[12], last[4]! - e[13], last[5]! - e[14]) > reach * 0.04;
+      s.autoUpdate = false;
+      if (n % every !== (every === 4 ? (i === 2 ? 1 : 3) : 0) && !moved) return;
+      s.needsUpdate = true;
+      this.seen[i] = [e[8], e[9], e[10], e[12], e[13], e[14]];
+      this.drawn++;
+    });
   }
 
   /** The camera's projection changed (resize, field of view). */

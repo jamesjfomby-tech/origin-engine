@@ -10,27 +10,37 @@ export class SceneWarmer {
   /** Kinds prepared in the last finished pass, and what the dearest step cost, ms. */
   readonly stats = { kinds: 0, steps: 0, maxStepMs: 0 };
   private todo: any[] | null = null;
+  private lit: any = null;
+  /** Kinds that need no second look, if the caller keeps them, and the state (level, target) they hold for. */
+  private done?: Set<string>;
+  private state: string;
   private renderer: any;
   private now: () => number;
 
-  constructor(renderer: any, now: () => number = () => performance.now()) {
+  constructor(renderer: any, now: () => number = () => performance.now(), done?: Set<string>, state = "") {
+    this.done = done;
+    this.state = state;
     this.renderer = renderer;
     this.now = now;
   }
 
-  /** Call once a frame until it returns true. At least one kind is prepared per call. */
-  step(scene: any, camera: any, ms = 1): boolean {
+  /** Call once a frame until it returns true. At least one kind is prepared per call. `lights`: the scene that lights it. */
+  step(scene: any, camera: any, ms = 1, lights: any = scene): boolean {
+    // three walks the whole scene for its lights, and the object's children, at every compile. In a
+    // game of thousands of objects that is most of the work, so both are found once.
+    const quick = this.renderer?.isWebGLRenderer === true;
     if (typeof this.renderer?.compile !== "function") return true;
     const t0 = this.now();
     if (!this.todo) {
-      this.todo = kinds(scene);
+      this.todo = kinds(scene, this.done, this.state);
+      this.lit = quick ? lightsOf(lights) : lights;
       this.stats.kinds = this.todo.length;
       this.stats.steps = this.stats.maxStepMs = 0;
     } else {
       do {
         const o = this.todo.pop();
         // Warming is a courtesy: what fails here is compiled when it is drawn, as without it.
-        try { if (o) void this.renderer.compile(o, camera, scene)?.catch?.(() => {}); } catch { /* drawn later */ }
+        try { if (o) void this.renderer.compile(quick ? alone(o) : o, camera, this.lit)?.catch?.(() => {}); } catch { /* drawn later */ }
       } while (this.todo.length && this.now() - t0 < ms);
     }
     this.stats.steps++;
@@ -41,16 +51,26 @@ export class SceneWarmer {
   }
 }
 
+/** The scene as compile() needs it: its fog, environment and lights, without the walk. */
+function lightsOf(scene: any): any {
+  const lights: any[] = [];
+  scene.traverseVisible((o: any) => { if (o.isLight) lights.push(o); });
+  const s = Object.create(scene);
+  s.traverseVisible = (f: (o: any) => void) => lights.forEach(f);
+  return s;
+}
+const alone = (o: any) => ({ traverse: (f: (o: any) => void) => f(o), traverseVisible() {} });
+
 /** One object for each combination that can need a program of its own. */
-function kinds(scene: any): any[] {
-  const seen = new Set<string>(), out: any[] = [], names = new Map<any, string>();
+function kinds(scene: any, done?: Set<string>, state = ""): any[] {
+  const seen = done ?? new Set<string>(), out: any[] = [], names = new Map<any, string>();
   scene.traverse((o: any) => {
     if (!o.material || !o.geometry) return;
     const attributes = o.geometry.attributes ?? {};
     let shape = names.get(attributes);
     if (shape === undefined) names.set(attributes, (shape = Object.keys(attributes).join()));
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
-      const kind = `${m.uuid}|${o.type}|${shape}|${!!o.receiveShadow}|${!!o.isInstancedMesh}|${!!o.instanceColor}|${!!o.isSkinnedMesh}`;
+      const kind = `${state}${done ? `${m.version}|` : ""}${m.uuid}|${o.type}|${shape}|${!!o.receiveShadow}|${!!o.isInstancedMesh}|${!!o.instanceColor}|${!!o.isSkinnedMesh}`;
       if (seen.has(kind)) continue;
       seen.add(kind);
       out.push(o);

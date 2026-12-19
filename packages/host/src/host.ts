@@ -28,6 +28,7 @@ import { qualityNames, type QualityNames } from "../../experience/src/quality-na
 import { surfaceFor } from "../../workers/src/jobs.ts";
 import type { GenerationPool } from "../../workers/src/pool.ts";
 import { ThreeBackend, type RenderStats, type ThreeWorld } from "../../renderer/src/three.ts";
+import { HostMaterials, Readiness, type PrepareOptions } from "./ready.ts";
 import { BUILDERS, type HostSystem, type SystemConfigs } from "./systems.ts";
 
 type Three = any;
@@ -134,6 +135,9 @@ export class OriginHost {
   readonly stats = { frames: 0, /** Frames whose work before the draw went over the budget. */ over: 0, lastMs: 0, maxMs: 0 };
   readonly log: { time: number; system: HostSystemName; on: boolean; reason: string }[] = [];
   last: HostFrame;
+  /** The game's own materials, for prepare() to compile ahead of use. */
+  readonly materials: HostMaterials = new HostMaterials(this);
+  private gates = new Set<Readiness>();
   private slots = new Map<HostSystemName, Slot>();
   private onSwitch?: HostOptions["onSwitch"];
   private disposed = false;
@@ -298,10 +302,25 @@ export class OriginHost {
       r.ms += (ms - r.ms) * (r.ms ? 0.05 : 1);
       r.maxMs = Math.max(r.maxMs, ms);
     }
+    for (const gate of this.gates) {
+      if (gate.step(Math.max(0.5, this.budgetMs - (clock() - t0)))) this.gates.delete(gate);
+      break; // one at a time, in the order they were asked for
+    }
     const ms = (this.stats.lastMs = clock() - t0);
     this.stats.frames++;
     this.stats.maxMs = Math.max(this.stats.maxMs, ms);
     if (ms > this.budgetMs) this.stats.over++;
+  }
+
+  /**
+   * Get a place ready before the player sees it: its ground, grass and plants, its textures and
+   * every shader. frame() does the work while the game goes on. See ready.ts.
+   */
+  prepare(options: PrepareOptions = {}): Readiness {
+    const gate = new Readiness(this, options);
+    if (this.disposed) gate.cancel();
+    else this.gates.add(gate);
+    return gate;
   }
 
   /** The hour's light, under the weather when weather is on. Everything that shows the sky reads it. */
@@ -370,6 +389,8 @@ export class OriginHost {
   /** Take everything down and leave the game's renderer, scene and lights as they were. */
   dispose(): void {
     if (this.disposed) return;
+    for (const gate of this.gates) gate.cancel();
+    this.gates.clear();
     for (const name of [...HOST_SYSTEMS].reverse()) this.set(name, false, "The host was closed.");
     this.disposed = true;
     this.backend.dispose();
