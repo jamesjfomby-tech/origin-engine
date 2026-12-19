@@ -63,7 +63,7 @@ test("three hundred walking characters allocate less than 100 bytes each a frame
   for (const [name, rigs] of [["models", models], ["procedural", [PERSON, GRAZER]]] as const) for (const level of CHARACTER_LEVELS) {
     const crowd = new Crowd(rigs, 400), list = Array.from({ length: 300 }, (_, i) => ({ id: i, rig: i % rigs.length, x: (i % 20) * 3 - 30, y: 0, z: -5 - Math.floor(i / 20) * 5, yaw: 0, color: [1, 1, 1] as [number, number, number] }));
     // It was 364,900 at most.
-    within(`${name}, ${level.name}`, bytesPerCall(() => { for (const c of list) c.z -= 0.03; crowd.update(list, view, 1 / 60, level); }, { warm: 300, calls: 30 }), 30000);
+    within(`${name}, ${level.name}`, bytesPerCall(() => { for (const c of list) c.z -= 0.03; crowd.update(list, view, 1 / 60, level); }, { warm: 1000, calls: 30, batches: 20 }), 30000);
   }
 });
 

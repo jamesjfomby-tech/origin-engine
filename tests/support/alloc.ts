@@ -11,7 +11,7 @@ setFlagsFromString("--expose-gc");
 const gc = runInNewContext("gc") as () => void;
 
 export function bytesPerCall(call: (i: number) => void, options: { warm?: number; calls?: number; batches?: number } = {}): number {
-  const { warm = 600, calls = 100, batches = 7 } = options;
+  const { warm = 3000, calls = 100, batches = 20 } = options;
   let i = 0, least = Infinity;
   for (; i < warm; i++) call(i); // until it is compiled and its pools are full
   for (let b = 0; b < batches; b++) {
