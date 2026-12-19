@@ -360,8 +360,16 @@ export interface WetUniforms {
   uWetHorizon: { value: any };
 }
 
+/** The scene's one set of wet uniforms: weather that stops and starts again speaks to the same materials. */
+export function wetUniforms(T: Three, scene: any): WetUniforms {
+  return (scene.userData.originWet ??= { uWet: { value: 0 }, uSheen: { value: 0 }, uCover: { value: 0 }, uWetSky: { value: new T.Color() }, uWetHorizon: { value: new T.Color() } });
+}
+
 /** Add the wet look to a lit material, keeping its own hook (it runs first). */
 export function makeWet(material: any, u: WetUniforms, kind: WetKind): void {
+  // Once is enough: a hook cannot be taken out from under others, so it stays and follows the scene's one set of uniforms.
+  if (material.userData.originWet === u) return;
+  material.userData.originWet = u;
   const own = Object.prototype.hasOwnProperty.call(material, "onBeforeCompile") ? material.onBeforeCompile : null;
   const ownKey = Object.prototype.hasOwnProperty.call(material, "customProgramCacheKey") ? material.customProgramCacheKey : null;
   material.onBeforeCompile = function (shader: any, renderer: any) {
@@ -386,6 +394,19 @@ export function makeWet(material: any, u: WetUniforms, kind: WetKind): void {
   };
   material.customProgramCacheKey = () => `${ownKey ? ownKey.call(material) : own ? String(own) : ""}|wet-${kind}`;
   material.needsUpdate = true;
+}
+
+/** Make every lit material under `root` that `kind` names able to get wet. Returns them. */
+export function wetAll(root: any, u: WetUniforms, kind: (object: any) => WetKind | null): Set<any> {
+  const seen = new Set<any>();
+  root.traverse((o: any) => {
+    if (!o.isMesh || seen.has(o.material)) return;
+    const k = kind(o);
+    if (!k || !(o.material?.isMeshLambertMaterial || o.material?.isMeshStandardMaterial)) return;
+    seen.add(o.material);
+    makeWet(o.material, u, k);
+  });
+  return seen;
 }
 
 export interface WeatherViewOptions {
@@ -430,7 +451,7 @@ export class WeatherView {
     this.texture = new T.DataTexture(this.shelter.data, this.shelter.size, this.shelter.size, T.RedFormat, T.FloatType);
     this.texture.minFilter = this.texture.magFilter = T.NearestFilter;
     this.texture.needsUpdate = true;
-    this.wet = { uWet: { value: 0 }, uSheen: { value: 0 }, uCover: { value: 0 }, uWetSky: { value: new T.Color() }, uWetHorizon: { value: new T.Color() } };
+    this.wet = wetUniforms(T, world.scene);
     this.u = {
       time: { value: 0 }, wind: { value: new T.Vector2() }, pixel: { value: 0.001 }, color: { value: new T.Color("#c8d4e0") }, opacity: { value: 0 }, white: { value: new T.Color() }, solid: { value: 0 },
       tShelter: { value: this.texture }, shelterSize: { value: this.shelter.size },
@@ -457,16 +478,17 @@ export class WeatherView {
     rootOf(world).add(this.group);
     if (b.backend === "webgpu") this.fail("Rain and wet surfaces use GLSL shaders, which the WebGPU renderer does not run; rain is drawn as plain lines.");
     else if (options.wet) {
-      const seen = new Set<any>();
-      world.scene.traverse((o: any) => {
-        if (!o.isMesh) return;
-        const kind = options.wet!(o);
-        if (!kind || !(o.material?.isMeshLambertMaterial || o.material?.isMeshStandardMaterial) || seen.has(o.material)) return;
-        seen.add(o.material);
-        makeWet(o.material, this.wet, kind);
-      });
-      this.stats.wetMaterials = seen.size;
+      this.kind = options.wet;
+      this.adopt(world.scene);
     }
+  }
+  private kind: WeatherViewOptions["wet"];
+  private seen = new Set<any>();
+
+  /** Let what stands in `root` get wet too: ground that was built after the weather began. */
+  adopt(root: any): void {
+    if (this.mode === "shaded" && this.kind) for (const m of wetAll(root, this.wet, this.kind)) this.seen.add(m);
+    this.stats.wetMaterials = this.seen.size;
   }
 
   /** `max` instanced quads with four random numbers each, the same every time. */
@@ -622,6 +644,7 @@ export class WeatherView {
   }
 
   dispose(): void {
+    this.wet.uWet.value = this.wet.uCover.value = 0;
     this.group.parent?.remove(this.group);
     for (const o of this.group.children) {
       o.geometry.dispose();

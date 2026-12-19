@@ -32,6 +32,8 @@ export interface FloraModel {
   casts?: boolean;
   /** Turns its face to the sun, as a sunflower does. */
   faceSun?: boolean;
+  /** Dies back in winter. Default: the built-in flowers do, bushes and ferns stay. */
+  annual?: boolean;
 }
 
 export interface ClearPlace {
@@ -50,6 +52,10 @@ export class MeadowLook {
   wet = 0;
   /** 0 day to 1 night: the plants that shine. Set from the sky when the host draws it. */
   night = 0;
+  /** Lying snow, 0 to 1: it whitens what it covers, and low plants sink into it. */
+  snow = 0;
+  /** How much of what flowers and sprouts is there, 0 in deep winter to 1. Bushes and grass stay. */
+  growth = 1;
   /** Sway and bending, 0 for reduced motion. */
   motion = 1;
   readonly uniforms: Record<string, { value: any }>;
@@ -57,7 +63,7 @@ export class MeadowLook {
 
   constructor(T: Three) {
     this.uniforms = {
-      mTime: { value: 0 }, mWind: { value: 1 }, mWet: { value: 0 }, mNight: { value: 0 }, mMotion: { value: 1 }, mSun: { value: 0 },
+      mTime: { value: 0 }, mWind: { value: 1 }, mWet: { value: 0 }, mNight: { value: 0 }, mMotion: { value: 1 }, mSnow: { value: new T.Vector2(0, 1) }, mSun: { value: 0 },
       mTint: { value: new T.Vector3(1, 1, 1) }, mPlayer: { value: new T.Vector4(0, 0, 0, 1.2) }, mReach: { value: 1 }, mBlades: { value: 96 },
       mClear: { value: Array.from({ length: MAX_CLEAR }, () => new T.Vector4()) },
     };
@@ -84,6 +90,7 @@ export class MeadowLook {
     u.mWet!.value += (this.wet - u.mWet!.value) * 0.025;
     u.mNight!.value = this.night;
     u.mMotion!.value = this.motion;
+    u.mSnow!.value.set(this.snow, this.growth);
     u.mPlayer!.value.set(f.x, 0, f.z, f.mounted ? 3.8 : 1.1 + Math.min(1.4, speed * 0.2));
     u.mClear!.value.forEach((v: any, i: number) => {
       const c = this.clears[i];
@@ -95,6 +102,8 @@ export class MeadowLook {
 const HEAD = (blades: boolean) => /* glsl */ `
 ${blades ? "uniform float mBlades;" : "attribute vec4 mPlant;\nattribute vec2 mSlope;"}
 uniform float mTime, mWind, mWet, mNight, mMotion, mReach, mSun;
+uniform vec2 mSnow;
+varying float vTip;
 uniform vec4 mPlayer, mClear[${MAX_CLEAR}];
 varying float vGlow;
 // Waves in world space: neighbours move together, each with a small flutter of its own.
@@ -127,6 +136,9 @@ const BODY = (faceSun: boolean, blades: boolean) => /* glsl */ `
   vec3 p = transformed;
   ${faceSun ? "float turn = mSun + (mPlant.x - .5) * .7, ca = cos(turn), sa = sin(turn); p.xz = vec2(ca * p.x + sa * p.z, -sa * p.x + ca * p.z);" : ""}
   p *= here;
+  // They die back one by one, and what is left stands lower in the snow.
+  if (mod(floor(flags / 4.), 2.) > .5) p *= smoothstep(-.12, .12, mSnow.y * 1.24 - .12 - mPlant.x);
+  p.y *= 1. - ${blades ? ".62" : ".3"} * mSnow.x;
   p.y *= low;
   vec3 w = mat3(instanceMatrix) * p;
   w.y += dot(w.xz, mSlope);
@@ -136,7 +148,8 @@ const BODY = (faceSun: boolean, blades: boolean) => /* glsl */ `
   // Back into the plant's own space, so three's own instancing, shadows and fog carry on from here.
   vec3 sq = vec3(dot(instanceMatrix[0].xyz, instanceMatrix[0].xyz), dot(instanceMatrix[1].xyz, instanceMatrix[1].xyz), dot(instanceMatrix[2].xyz, instanceMatrix[2].xyz));
   transformed = vec3(dot(w, instanceMatrix[0].xyz), dot(w, instanceMatrix[1].xyz), dot(w, instanceMatrix[2].xyz)) / max(sq, vec3(1e-6));
-  vGlow = step(1.5, flags) * mNight;
+  vGlow = step(1.5, mod(flags, 4.)) * mNight;
+  vTip = position.y;
 }
 #endif
 `;
@@ -149,12 +162,12 @@ export function meadowMaterial(m: any, look: MeadowLook, faceSun = false, option
   m.onBeforeCompile = function (shader: any, renderer: any) {
     own?.call(this, shader, renderer);
     Object.assign(shader.uniforms, look.uniforms);
-    shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>\n${HEAD(blades)}`).replace("#include <begin_vertex>", `#include <begin_vertex>\nvGlow = 0.;\n${BODY(faceSun, blades)}`);
+    shader.vertexShader = shader.vertexShader.replace("#include <common>", `#include <common>\n${HEAD(blades)}`).replace("#include <begin_vertex>", `#include <begin_vertex>\nvGlow = 0.; vTip = 1.;\n${BODY(faceSun, blades)}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace("#include <common>", "#include <common>\nuniform float mWet;\nuniform vec3 mTint;\nvarying float vGlow;")
+      .replace("#include <common>", "#include <common>\nuniform float mWet;\nuniform vec3 mTint;\nuniform vec2 mSnow;\nvarying float vGlow, vTip;")
       // Thin leaves let the light through: both sides are lit, mostly from above, as the ground is.
       .replace("#include <normal_fragment_begin>", `#include <normal_fragment_begin>${soft || blades ? `\nnormal = normalize(mix(normal, (viewMatrix * vec4(0., 1., 0., 0.)).xyz, ${blades ? ".85" : ".55"}));` : ""}`)
-      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= mTint * (1. - mWet * .15);")
+      .replace("#include <color_fragment>", "#include <color_fragment>\ndiffuseColor.rgb *= mTint * (1. - mWet * .15);\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(.72, .77, .83), mSnow.x * smoothstep(.1, .9, vTip) * .8);")
       .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vGlow * .42;");
   };
   m.customProgramCacheKey = () => `${ownKey}|meadow${faceSun ? " sun" : ""}${blades ? " blades" : soft ? " soft" : ""}`;
@@ -272,6 +285,7 @@ export class FloraView {
   readonly stats = { writes: 0, uploads: 0 };
   private source: PlantSource;
   private beds: Bed[];
+  private annual: boolean[];
   private materials: any[] = [];
   private placed = new Map<string, { born: number; band: number; keep: number; slots: [number, number][] }>();
 
@@ -285,6 +299,7 @@ export class FloraView {
     this.group = new T.Group();
     this.group.name = "flora";
     const built = floraGeometries(T);
+    this.annual = this.names.map((n) => models[n]?.annual ?? ["sunflower", "lupine", "poppy", "yarrow"].includes(n));
     this.beds = this.names.map((name) => {
       const d = models[name] ?? {}, geometry = d.geometry ?? built[name];
       if (!geometry) throw new Error(`The meadow has no model for "${name}". Give it a geometry, or use one of: ${Object.keys(built).join(", ")}.`);
@@ -342,7 +357,7 @@ export class FloraView {
         a.m[m + 8] = n * dp; a.m[m + 9] = 0; a.m[m + 10] = c * dp; a.m[m + 11] = 0;
         a.m[m + 12] = p[o + 1]!; a.m[m + 13] = p[o + 2]!; a.m[m + 14] = p[o + 3]!; a.m[m + 15] = 1;
         a.c[i * 3] = p[o + 9]!; a.c[i * 3 + 1] = p[o + 10]!; a.c[i * 3 + 2] = p[o + 11]!;
-        a.p[i * 4] = p[o + 8]!; a.p[i * 4 + 1] = p[o + 14]!; a.p[i * 4 + 2] = p[o + 12]!; a.p[i * 4 + 3] = p[o + 13]!;
+        a.p[i * 4] = p[o + 8]!; a.p[i * 4 + 1] = p[o + 14]!; a.p[i * 4 + 2] = p[o + 12]!; a.p[i * 4 + 3] = p[o + 13]! + (this.annual[p[o]!] ? 4 : 0);
         a.s[i * 2] = p[o + 15]!; a.s[i * 2 + 1] = p[o + 16]!;
         slots.push([k, i]);
         writes++;

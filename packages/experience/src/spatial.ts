@@ -388,6 +388,12 @@ export class SpatialAudio {
     if (e) { e.x = x; e.y = y; e.z = z; }
   }
 
+  /** How loud an emitter is at its own distance; a loop can swell and sink. */
+  setVolume(id: number, volume: number): void {
+    const e = this.emitters.get(id);
+    if (e) e.volume = Math.max(0, volume);
+  }
+
   remove(id: number): void {
     const e = this.emitters.get(id);
     if (!e) return;

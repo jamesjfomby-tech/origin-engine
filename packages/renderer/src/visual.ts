@@ -93,6 +93,45 @@ export const WATER_LEVELS: WaterLevel[] = [
   { name: "sky reflection, calm", reflect: "sky", scale: 0, refract: false, waves: 0 },
 ];
 
+export interface WaveLevel extends EffectLevel {
+  /** The sea's mesh: points around each ring, and rings from the player to the haze. */
+  segments: number;
+  rings: number;
+  /** Open waves added up; 0 is flat water. */
+  waves: number;
+  /** Surf, crests and lace on the sand. */
+  foam: boolean;
+  /** Ripples and the sun's glitter. */
+  fine: boolean;
+}
+
+/** Waves, richest first. Every level has the same water in the same places. */
+export const WAVE_LEVELS: WaveLevel[] = [
+  { name: "five waves, foam, glints", segments: 160, rings: 120, waves: 5, foam: true, fine: true },
+  { name: "four waves, foam, glints", segments: 128, rings: 96, waves: 4, foam: true, fine: true },
+  { name: "three waves, foam", segments: 96, rings: 72, waves: 3, foam: true, fine: false },
+  { name: "two waves", segments: 64, rings: 48, waves: 2, foam: false, fine: false },
+  { name: "flat", segments: 48, rings: 24, waves: 0, foam: false, fine: false },
+];
+
+export interface SkyLevel extends EffectLevel {
+  /** Octaves of noise in the clouds; 0 is a clear gradient. */
+  octaves: number;
+  /** Clouds bright on the side of the sun. */
+  lit: boolean;
+  stars: boolean;
+  flies: boolean;
+}
+
+/** The sky, richest first. There is no "off": the last level is the gradient of the hour with the sun and moon. */
+export const SKY_LEVELS: SkyLevel[] = [
+  { name: "lit clouds, fine", octaves: 5, lit: true, stars: true, flies: true },
+  { name: "lit clouds", octaves: 4, lit: true, stars: true, flies: true },
+  { name: "soft clouds", octaves: 3, lit: false, stars: true, flies: true },
+  { name: "soft clouds, no stars", octaves: 2, lit: false, stars: false, flies: false },
+  { name: "gradient", octaves: 0, lit: false, stars: false, flies: false },
+];
+
 export interface PlantLevel extends EffectLevel {
   /** How far each kind is drawn as a model, m. Beyond the trees' radius the canopy shell takes over. */
   trees: number;

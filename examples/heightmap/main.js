@@ -14,7 +14,8 @@ import { browserPlatform, configurePlatform } from "@origin-engine/browser";
 import { HOST_SYSTEMS, OriginHost } from "@origin-engine/browser/host";
 import { GenerationPool, registerSurface } from "@origin-engine/browser/workers";
 import { GRAZER, PERSON } from "@origin-engine/browser/characters";
-import { CoverageProbe } from "@origin-engine/browser/renderer";
+import { CoverageProbe, GpuTimer, SKY_LEVELS, WAVE_LEVELS } from "@origin-engine/browser/renderer";
+import { steadyWeather } from "@origin-engine/browser/weather";
 import { MEADOW_FLORA, VegetationProbe } from "@origin-engine/browser/vegetation";
 import * as ground from "./surface.js";
 import { createGame } from "./game.js";
@@ -34,7 +35,7 @@ renderer.setScissorTest(true);
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 4000);
 const walkers = Array.from({ length: 36 }, (_, i) => ({ id: i, rig: i % 3 ? 0 : 1, x: 0, y: 0, z: 0, yaw: 0, color: [[0.35, 0.12, 0.1], [0.12, 0.2, 0.35], [0.3, 0.24, 0.12]][i % 3], graze: i % 3 === 0 }));
 const me = { x: 4, z: 40, yaw: 0, speed: 0, mounted: false, eye: 1.75 };
-let clock = 0, hour = 9.5;
+let clock = 0, hour = 9.5, fall = Q.get("weather") ?? "rain";
 function moveWalkers(t) {
   for (const w of walkers) {
     const a = w.id * 0.7 + t * (w.rig ? 0.03 : 0.11) * (w.id % 2 ? 1 : -1), r = 7 + w.id * 1.6, cx = 6, cz = -30;
@@ -70,9 +71,10 @@ try {
         // The film's flowers, each where it likes to grow. The sunflowers turn with the sun.
         species: Object.fromEntries(MEADOW_FLORA.map(({ name, ...grows }) => [name, { ...grows, faceSun: name === "sunflower", casts: name === "sunflower" || name === "bush" }])),
       }, plants: { cellSize: ground.TREE_CELL },
-      water: { source: { cell: 8, extent: [-900, -1400, 900, 900], bodies: ground.LAKES.map(({ name, level, at }) => ({ name, level, at })) } },
+      water: { source: { cell: 8, extent: [-900, -1400, 900, 900], bodies: ground.LAKES.map(({ name, level, at }) => ({ name, level, at })) },
+        bodies: [{ kind: "sea", level: ground.SEA }, { kind: "river", name: "Stream", level: 0, width: 7, flow: 1.6, path: ground.STREAM }] },
       characters: { rigs: [PERSON, GRAZER], list: () => walkers, capacity: 64 },
-      sky: {}, weather: { state: "rain" }, shadows: {}, post: {},
+      sky: {}, weather: { state: () => steadyWeather(fall, clock) }, shadows: {}, post: {},
     },
     on: Object.fromEntries(HOST_SYSTEMS.map((n) => [n, only ? only.includes(n) : n !== "weather"])),
     // The game hides its own version of whatever the engine draws, and shows it again after a failure.
@@ -220,6 +222,102 @@ function forestSeasons() {
   return { forestShare: { to320m: bands[0].share, from320To2000m: bands[1].share }, seasons: out };
 }
 const gl = renderer.getContext();
+/** GPU time of one object alone at each of its levels, ms (median of 24 draws). */
+async function gpuLevels(object, levels, set) {
+  const timer = new GpuTimer(gl), hidden = [], out = {};
+  if (!timer.available) return null;
+  for (const c of right.scene.children) if (c.visible && !c.isLight && c !== object) { let inside = false; object.traverseAncestors((p) => { inside ||= p === c; }); if (!inside) { c.visible = false; hidden.push(c); } }
+  const beside = object.parent.children.filter((c) => c !== object && c.visible);
+  for (const c of beside) c.visible = false;
+  for (const l of levels) {
+    set(l); half(1);
+    for (let i = 0; i < 4; i++) { renderer.render(right.scene, camera); await new Promise(requestAnimationFrame); }
+    const from = timer.results.length;
+    for (let i = 0; i < 24; i++) { timer.begin(l.name); renderer.render(right.scene, camera); timer.end(); await new Promise(requestAnimationFrame); timer.poll(); }
+    for (let i = 0; i < 30 && timer.results.length < from + 24; i++) { await new Promise(requestAnimationFrame); timer.poll(); }
+    const ms = timer.results.slice(from).map((r) => r.ms).sort((a, b) => a - b);
+    out[l.name] = ms.length ? +ms[ms.length >> 1].toFixed(3) : null;
+  }
+  for (const c of [...hidden, ...beside]) c.visible = true;
+  set(levels[host.level]);
+  return out;
+}
+/**
+ * The beach: in every frame sampled a wave must be on its way in, and the height the game is told
+ * must be the height drawn, read back from the sea's own shader.
+ */
+async function beach() {
+  const water = host.system("water"), sea = water?.waves;
+  if (!sea?.sea) return null;
+  [me.x, me.z, me.yaw] = [690, -40, -1.57]; me.speed = 0; step(0);
+  while (ground.height(me.x, me.z) > ground.SEA + 0.9) me.x += 1;
+  step(0); await settle(90);
+  for (let i = 0; i < 300 && !sea.field; i++) await settle(1);
+  const N = 96, target = new THREE.WebGLRenderTarget(N, N, { type: THREE.FloatType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }), px = new Float32Array(N * N * 4);
+  const above = new THREE.OrthographicCamera(-40, 40, 40, -40, 1, 200), m = sea.sea.material, read = new THREE.ShaderMaterial({ vertexShader: m.vertexShader, fragmentShader: m.fragmentShader, uniforms: m.uniforms, defines: { ...m.defines, PROBE: 1 } });
+  const scene = new THREE.Scene(), twin = new THREE.Mesh(sea.sea.geometry, read); twin.frustumCulled = false; scene.add(twin);
+  const frames = [], vp = renderer.getViewport(new THREE.Vector4()), sc = renderer.getScissor(new THREE.Vector4());
+  for (let n = 0; n < 48; n++) {
+    step(0.25); drawRight(0.25); await new Promise(requestAnimationFrame);
+    twin.position.copy(sea.sea.position); twin.updateMatrixWorld();
+    above.position.set(me.x + 30, 60, me.z); above.up.set(0, 0, -1); above.lookAt(me.x + 30, 0, me.z); above.updateMatrixWorld();
+    const tone = renderer.toneMapping; renderer.toneMapping = THREE.NoToneMapping; renderer.setScissorTest(false);
+    renderer.setRenderTarget(target); renderer.setClearColor(0, 0); renderer.clear(); renderer.render(scene, above); renderer.readRenderTargetPixels(target, 0, 0, N, N, px);
+    renderer.setRenderTarget(null); renderer.toneMapping = tone; renderer.setViewport(vp); renderer.setScissor(sc); renderer.setScissorTest(true);
+    let worst = 0, sum = 0, count = 0, top = -1e9, at = 0, reach = -1e9;
+    for (let i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 0.5) continue;
+      const told = sea.heightAt(px[i], px[i + 2]);
+      if (told !== null) { const e = Math.abs(told - px[i + 1]); worst = Math.max(worst, e); sum += e; count++; }
+      const y = px[i + 1] - ground.SEA, g = ground.height(px[i], px[i + 2]) - ground.SEA, d = sea.surfDistance(px[i], px[i + 2]);
+      if (d > 3 && d < 34 && y > top) { top = y; at = d; }
+      if (y > g && d < 3) reach = Math.max(reach, g);
+    }
+    frames.push({ crest: +top.toFixed(3), crestDistance: +at.toFixed(1), runUp: +reach.toFixed(3), heightError: { mean: +(sum / Math.max(1, count)).toFixed(4), worst: +worst.toFixed(3) }, points: count });
+  }
+  target.dispose(); read.dispose();
+  const low = sea.state.state, gpu = await gpuLevels(sea.sea, WAVE_LEVELS, (l) => sea.setLevel(l));
+  return { seaState: +low.toFixed(2), frames, gpuMs: gpu, stats: { ...sea.stats } };
+}
+/**
+ * A day, a year and a change of weather, region and roof every few seconds, all set by the game
+ * from one frame to the next, with the camera still: how far the picture moves between two frames.
+ */
+async function skies() {
+  if (!host.on("sky")) return null;
+  [me.x, me.z, me.yaw] = [-60, 60, 0.5]; me.speed = 0; step(0);
+  const had = host.on("weather"), kinds = ["clear", "rain", "clear", "snow", "fog", "hail", "clear", "drizzle", "storm", "clear"], places = [{ palette: null }, { palette: { top: "#39567a", mid: "#9aa7b0", horizon: "#d8cfc0", fog: "#b9b3a4", sun: "#ffd9a8" }, strength: 0.8 }, { palette: { top: "#2a1f4a", mid: "#5b4a86", horizon: "#a78fc4", fog: "#7a6a9a" }, strength: 1 }];
+  host.set("weather", true); fall = "clear"; hour = 6; host.setSeason("spring", { now: true }); host.air.set(places[0]);
+  await settle(60);
+  const F = 1500, deltas = []; let last = null, readable = 1, rainbow = 0, flashes = 0;
+  const w = Math.floor(gl.drawingBufferWidth / 2), h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
+  for (let n = 0; n < F; n++) {
+    const u = n / F;
+    hour = (6 + u * 48) % 24;
+    if (n % 150 === 75) fall = kinds[Math.floor(n / 150) % kinds.length];
+    if (n % 375 === 0) host.setSeason(["spring", "summer", "autumn", "winter"][Math.floor(n / 375)]);
+    if (n % 500 === 250) host.air.set(places[(Math.floor(n / 500) + 1) % places.length]);
+    if (n === 1100) host.air.set({ cave: 1 }); if (n === 1250) host.air.set({ cave: 0 });
+    clock += 1 / 60;
+    drawRight(1 / 60);
+    gl.readPixels(w, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const small = new Float32Array(48 * 27 * 3);
+    for (let j = 0; j < 27; j++) for (let i = 0; i < 48; i++) for (let k = 0; k < 3; k++) { let s = 0; for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) s += px[(Math.floor((j + (a + 0.5) / 3) * h / 27) * w + Math.floor((i + (b + 0.5) / 3) * w / 48)) * 4 + k]; small[(j * 48 + i) * 3 + k] = s / 9; }
+    const flash = (host.weather?.state.flash ?? 0) > 0.01;
+    if (flash) flashes++;
+    if (last && !flash && !last.flash) { let s = 0; for (let i = 0; i < small.length; i++) s += Math.abs(small[i] - last.small[i]); deltas.push({ n, d: s / small.length }); }
+    last = { small, flash };
+    readable = Math.min(readable, host.weather.look.readability);
+    rainbow = Math.max(rainbow, host.system("sky").stats().rainbow);
+    if (n % 10 === 0) await new Promise(requestAnimationFrame);
+  }
+  fall = "clear"; host.air.set({ palette: null, cave: 0 }); host.setSeason("summer", { now: true }); hour = 9.5;
+  await settle(30);
+  const view = host.system("sky").view, gpu = await gpuLevels(view.dome, SKY_LEVELS, (l) => view.setLevel(l));
+  host.set("weather", had);
+  deltas.sort((a, b) => b.d - a.d);
+  return { frames: F, largestStep: deltas.slice(0, 5).map((x) => ({ frame: x.n, levelsOf255: +x.d.toFixed(2) })), medianStep: +deltas[deltas.length >> 1].d.toFixed(3), leastReadability: +readable.toFixed(3), brightestRainbow: rainbow, lightningFrames: flashes, gpuMs: gpu };
+}
 /** The right half's pixels, frozen in time. */
 function shot() {
   half(1); host.render();
@@ -234,7 +332,7 @@ async function bench() {
   const rec = { adoptMs, phases: {}, systems: {}, before };
   const frames = [];
   let last = null, killed = false;
-  if (Q.has("shot")) { if (Q.has("season")) { const [blossom, autumn, bare, snow] = Q.get("season").split(",").map(Number); host.forest.set({ blossom, autumn, bare, snow }); } if (Q.has("at")) { [me.x, me.z, me.yaw] = Q.get("at").split(",").map(Number); } await settle(200); step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
+  if (Q.has("shot")) { if (Q.has("season")) { const [blossom, autumn, bare, snow] = Q.get("season").split(",").map(Number); host.forest.set({ blossom, autumn, bare, snow }); } if (Q.has("hour")) hour = +Q.get("hour"); if (Q.has("year")) host.setSeason(Q.get("year"), { now: true }); if (Q.has("weather")) host.set("weather", true); if (Q.has("at")) { [me.x, me.z, me.yaw] = Q.get("at").split(",").map(Number); } await settle(200); step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
   await settle(120);
   while (gates.some((g) => !g.gate.ready)) await settle(1);
   for (;;) {
@@ -261,6 +359,8 @@ async function bench() {
   [me.x, me.z, me.yaw] = [-240, -20, 0]; me.speed = 0; step(0);
   await settle(150); // a wood of both kinds
   rec.forest = forestSeasons();
+  rec.beach = await beach();
+  rec.sky = await skies();
   rec.report = host.report();
   rec.log = host.log;
   // Quality changes, before the switches below take systems down (what they build again compiles again).

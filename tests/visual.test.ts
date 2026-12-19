@@ -276,6 +276,33 @@ test("without cascades the sun casts one shadow map that follows the camera, and
   assert.equal(none.setLevel(SHADOW_LEVELS[0]!), 0);
 });
 
+test("a hook put on a material after the shadows outlives every change of their level", () => {
+  const b = { THREE: { ...THREE, CSM, CSMShader }, backend: "webgl2", renderer: { shadowMap: {}, properties: { get: () => ({}) } } } as any, w = world(), camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000);
+  const m = new THREE.MeshLambertMaterial(), mesh = new THREE.Mesh(new THREE.BoxGeometry(), m);
+  w.scene.add(mesh);
+  let first = 0, later = 0;
+  m.onBeforeCompile = () => { first++; };
+  const s = new SunShadows(b, w as any, camera);
+  s.setLevel(SHADOW_LEVELS[0]!);
+  s.adopt();
+  const under = m.onBeforeCompile;
+  m.onBeforeCompile = function (this: any, a: any, r: any) { under.call(this, a, r); later++; };
+  const compile = () => m.onBeforeCompile({ uniforms: {}, vertexShader: "", fragmentShader: "" } as any, null as any);
+  let n = 0;
+  for (const level of [...SHADOW_LEVELS, ...SHADOW_LEVELS]) {
+    s.setLevel(level);
+    s.adopt();
+    compile();
+    n++;
+    assert.deepEqual([first, later], [n, n], `${level.name}: each hook runs once`);
+    assert.equal(s.unadopted(), 0);
+    assert.equal(!!m.defines?.USE_CSM, level.cascades > 0);
+  }
+  s.dispose();
+  compile();
+  assert.deepEqual([first, later], [n + 1, n + 1]);
+});
+
 test("applySky puts the time of day on the lights, fog, background and sky", () => {
   const b = fakeBackend("webgl2");
   const w = world();

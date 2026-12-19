@@ -17,7 +17,7 @@
  * (`shared: true`), which both threads see, instead of buffers handed over. It falls back to
  * transfers by itself: the results are the same either way.
  */
-import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderJob, LadderKind, LadderResult, MaskJob, PlantsJob, FloraJob, PlantsResult, SurfaceJob, VoxelJob, VoxelResult } from "./jobs.ts";
+import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderJob, LadderKind, LadderResult, MaskJob, PlantsJob, FloraJob, ShoreJob, ShoreResult, PlantsResult, SurfaceJob, VoxelJob, VoxelResult } from "./jobs.ts";
 import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
 import { fieldFor } from "../../voxel/src/mesh.ts";
 import type { VoxelChunkJob } from "../../voxel/src/world.ts";
@@ -199,7 +199,7 @@ export class GenerationPool {
   }
 
   /** Queue a job. Lower priority runs first. Returns the job id. */
-  submit(job: Omit<LadderJobInput, "id"> | Omit<GrassJob, "id"> | Omit<PlantsJob, "id"> | Omit<FloraJob, "id"> | Omit<VoxelJob, "id"> | Omit<MaskJob, "id"> | Omit<SurfaceJob, "id">, priority = 0): number {
+  submit(job: Omit<LadderJobInput, "id"> | Omit<GrassJob, "id"> | Omit<PlantsJob, "id"> | Omit<FloraJob, "id"> | Omit<ShoreJob, "id"> | Omit<VoxelJob, "id"> | Omit<MaskJob, "id"> | Omit<SurfaceJob, "id">, priority = 0): number {
     const full = { ...job, id: this.nextId++, ...(this.shared ? { shared: true } : {}) } as GenerationJob;
     this.stats.submitted++;
     if (!this.healthy) {
@@ -284,6 +284,11 @@ export class GenerationPool {
   /** Builder for PlantField({ builder }). Give the field the same forest, cell size and counts. */
   plantBuilder(surface: WorldSpec, recipe: Pick<PlantsJob, "cellSize" | "perCell" | "kinds"> & { forest: ForestSpec }): PlantBuilderAdapter {
     return new PlantBuilderAdapter(this, surface, recipe);
+  }
+
+  /** Builder for WavesView({ build }): the sea's shore, ahead of grass and plants. */
+  shoreBuilder(surface: WorldSpec): ShoreBuilderAdapter {
+    return new ShoreBuilderAdapter(this, surface);
   }
 
   /** Builder for FloraField({ builder }). */
@@ -396,6 +401,27 @@ export class PlantBuilderAdapter {
   }
   failed(): { cx: number; cz: number }[] {
     return this.pool.takeLost("plants");
+  }
+}
+
+export class ShoreBuilderAdapter {
+  private pool: GenerationPool;
+  private surface: WorldSpec;
+  constructor(pool: GenerationPool, surface: WorldSpec) {
+    this.pool = pool;
+    this.surface = surface;
+  }
+  get healthy(): boolean {
+    return this.pool.healthy;
+  }
+  request(at: Pick<ShoreJob, "x0" | "z0" | "cell" | "size" | "level">): void {
+    this.pool.submit({ kind: "shore", surface: this.surface, ...at }, -60);
+  }
+  collect(): ShoreResult[] {
+    return this.pool.take("shore");
+  }
+  failed(): unknown[] {
+    return this.pool.takeLost("shore");
   }
 }
 

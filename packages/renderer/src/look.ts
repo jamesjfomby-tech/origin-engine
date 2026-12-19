@@ -81,6 +81,8 @@ export interface ShadowOptions {
   keepFlags?: boolean;
 }
 
+interface Hooked { hook: any; key: any; mine: any; csm: any; cascades: number }
+
 export class SunShadows {
   readonly mode: "cascades" | "single" | "none";
   readonly reason: string;
@@ -90,7 +92,9 @@ export class SunShadows {
   private camera: any;
   private csm: any = null;
   private options: Required<ShadowOptions>;
-  private adopted = new Map<any, { hook: any; key: any }>();
+  private adopted = new Map<any, Hooked>();
+  /** Materials whose hook of ours lies under somebody else's, waiting for the next level. */
+  private idle = new Map<any, Hooked>();
   private turn = 0;
   /** Where each cascade last looked from: view direction and position. */
   private seen: number[][] = [];
@@ -218,10 +222,15 @@ export class SunShadows {
         delete m.defines.CSM_CASCADES;
         delete m.defines.CSM_FADE;
       }
-      if (saved.hook) m.onBeforeCompile = saved.hook;
-      else delete m.onBeforeCompile;
-      if (saved.key) m.customProgramCacheKey = saved.key;
-      else delete m.customProgramCacheKey;
+      saved.csm = null;
+      // Something hooked the material after us (wet ground, snow, sand): our hook stays in the chain, doing nothing.
+      if (m.onBeforeCompile === saved.mine) {
+        if (saved.hook) m.onBeforeCompile = saved.hook;
+        else delete m.onBeforeCompile;
+        if (saved.key) m.customProgramCacheKey = saved.key;
+        else delete m.customProgramCacheKey;
+        this.idle.delete(m);
+      } else this.idle.set(m, saved);
       // Compiled programs are kept (no dispose): returning to a level reuses them without a
       // compile. adopt() points the next rig's uniforms at the ones three holds.
       m.needsUpdate = true;
@@ -252,20 +261,34 @@ export class SunShadows {
       if (!this.csm) return;
       for (const m of mats) {
         if (!LIT(m) || this.adopted.has(m)) continue;
+        const outer = m.onBeforeCompile, waiting = this.idle.get(m);
+        if (waiting) {
+          this.csm.setupMaterial(m);
+          waiting.csm = m.onBeforeCompile;
+          waiting.cascades = this.level!.cascades;
+          m.onBeforeCompile = outer;
+          const held = this.b.renderer?.properties?.get?.(m)?.uniforms;
+          if (held) waiting.csm.call(m, { uniforms: held }, this.b.renderer);
+          m.needsUpdate = true;
+          this.idle.delete(m);
+          this.adopted.set(m, waiting);
+          n++;
+          continue;
+        }
         const own = Object.prototype.hasOwnProperty.call(m, "onBeforeCompile") ? m.onBeforeCompile : null;
         const ownKey = Object.prototype.hasOwnProperty.call(m, "customProgramCacheKey") ? m.customProgramCacheKey : null;
         this.csm.setupMaterial(m);
         const csmHook = m.onBeforeCompile;
-        const cascades = this.level!.cascades;
-        m.onBeforeCompile = function (shader: any, renderer: any) {
+        const entry: Hooked = { hook: own, key: ownKey, csm: csmHook, cascades: this.level!.cascades, mine: null };
+        entry.mine = m.onBeforeCompile = function (this: any, shader: any, renderer: any) {
           if (own) own.call(this, shader, renderer);
-          csmHook.call(this, shader, renderer);
+          entry.csm?.call(this, shader, renderer);
         };
         // Programs are cached by this key: keep a material's own hook in it, so the grass
         // (wind) and the ground (no wind) never share a program.
         const base = own ? String(own) : "";
         const baseKey = ownKey ? ownKey.call(m) : "";
-        m.customProgramCacheKey = () => `${baseKey}|${base}|csm${cascades}`;
+        m.customProgramCacheKey = () => `${baseKey}|${base}|${entry.csm ? `csm${entry.cascades}` : ""}`;
         // three caches each material's programs by key and, on a hit, reuses them without
         // running onBeforeCompile, keeping the uniforms object of the material's last compile.
         // Give that object this rig's cascade uniforms now, or a program compiled at an earlier
@@ -273,7 +296,7 @@ export class SunShadows {
         const held = this.b.renderer?.properties?.get?.(m)?.uniforms;
         if (held) csmHook.call(m, { uniforms: held }, this.b.renderer);
         m.needsUpdate = true;
-        this.adopted.set(m, { hook: own, key: ownKey });
+        this.adopted.set(m, entry);
         n++;
       }
     });
