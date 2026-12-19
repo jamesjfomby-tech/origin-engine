@@ -8,7 +8,7 @@ import { registerSurface, runJob, surfaceFor, type GenerationJob } from "../pack
 import { GenerationPool, type WorkerLike } from "../packages/workers/src/pool.ts";
 import { HorizonLadder } from "../packages/terrain/src/horizon.ts";
 import { GrassField } from "../packages/vegetation/src/field.ts";
-import { generatePlants, PlantField, PLANT_STRIDE } from "../packages/vegetation/src/plants.ts";
+import { canopyShell, generatePlants, PlantField, PLANT_STRIDE } from "../packages/vegetation/src/plants.ts";
 import * as ground from "../examples/heightmap/surface.js";
 
 const surface = registerSurface("ground", ground), S = surfaceFor(surface);
@@ -40,7 +40,7 @@ test("a thousand random cells are the same bytes from a worker and from the page
   let seed = 20250719;
   const random = () => ((seed = Math.imul(seed ^ (seed >>> 15), 2246822519) + 0x9e3779b9) >>> 0) / 4294967296, cell = (n: number) => Math.floor((random() - 0.5) * 2 * n);
   const jobs = Array.from({ length: 1000 }, (_, id): GenerationJob => {
-    if (id % 3 === 0) return { kind: "ladder", id, surface, level: 0, cx: cell(2000), cz: cell(2000), gridCells: 8, spacing: 2 ** (1 + (id % 5)) };
+    if (id % 3 === 0) return { kind: id % 2 ? "canopy" : "ladder", id, surface, level: 0, cx: cell(2000), cz: cell(2000), gridCells: 8, spacing: 2 ** (1 + (id % 5)) };
     if (id % 3 === 1) return { kind: "grass", id, surface, cx: cell(150), cz: cell(150), cellSize: 16, bladesPerCell: 60, seed: 4, tints: [[1, 1, 1], [0.8, 0.9, 0.5]] };
     return { kind: "plants", id, surface, cx: cell(75), cz: cell(75), cellSize: ground.TREE_CELL, forest, perCell };
   });
@@ -82,25 +82,28 @@ test("the jobs call the game's functions: its heights, colours, bare places and 
   assert.equal((runJob({ kind: "grass", id: 1, surface: bare, cx: 0, cz: 0, cellSize: 16, bladesPerCell: 60, seed: 4, tints: [[1, 1, 1]] }).result as any).count, 0);
 });
 
-test("killing every worker in mid-stream keeps ground, grass and plants coming from the page", async () => {
+test("killing every worker in mid-stream keeps ground, far forest, grass and plants coming from the page", async () => {
   const threads: Worker[] = [], pool = new GenerationPool({ size: 2, spawn: spawner(threads) });
   const ladder = new HorizonLadder(0, 0, { height: S.height, color: S.color, levels: 4, gridCells: 16, baseSpacing: 2, builder: pool.ladderBuilder(surface) });
+  const shell = canopyShell((x, z) => S.species("tree", x, z), S.height);
+  const canopy = new HorizonLadder(0, 0, { height: shell.height, color: shell.color, levels: 3, gridCells: 16, baseSpacing: 8, builder: pool.canopyBuilder(surface) });
   const grass = new GrassField({ height: S.height, density: S.density, cellSize: 16, bladesPerCell: 40, radius: 48, seed: 4, builder: pool.grassBuilder(surface, 16, 4, [[1, 1, 1]]) });
   const plants = new PlantField({ forest, height: S.height, cellSize: ground.TREE_CELL, radius: 96, perCell, sites: S.trees!, species: S.species, builder: pool.plantBuilder(surface, { forest, cellSize: ground.TREE_CELL, perCell }) });
   const walk = async (from: number, to: number) => {
     for (let x = from; x < to; x += 2) {
       pool.tick();
       ladder.update(x, 0, { maxVertices: 2000 });
+      canopy.update(x, 0, { maxVertices: 2000 });
       grass.update(x, 0, { maxCells: 6 });
       plants.update(x, 0, { maxCells: 6 });
-      assert.equal(ladder.covers(x, 0) && ladder.covers(x + 100, 40), true, `ground at ${x}`);
+      assert.equal(ladder.covers(x, 0) && ladder.covers(x + 100, 40) && canopy.covers(x, 0) && canopy.covers(x + 100, 40), true, `ground and far forest at ${x}`);
       await new Promise((r) => setTimeout(r, 4));
     }
   };
   await Promise.all(threads.map((t) => once(t, "online")));
   await walk(0, 200);
-  for (let i = 0; i < 500 && !(plants.madeOffThread && grass.generatedOffThread); i++) { await walk(198, 200); }
-  assert.ok(plants.madeOffThread > 0 && grass.generatedOffThread > 0, "the workers did the work while they lived");
+  for (let i = 0; i < 500 && !(canopy.verticesOffThread && plants.madeOffThread && grass.generatedOffThread); i++) { await walk(198, 200); }
+  assert.ok(canopy.verticesOffThread > 0 && plants.madeOffThread > 0 && grass.generatedOffThread > 0, "the workers did the work while they lived");
   assert.equal(pool.workersAlive, 2);
   ladder.update(260, 0, { maxVertices: 10 }); grass.update(260, 0, { maxCells: 6 }); plants.update(260, 0, { maxCells: 6 });
   pool.terminate();

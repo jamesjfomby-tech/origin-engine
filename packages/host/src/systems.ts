@@ -103,7 +103,10 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
   canopy(host, world): CanopySystem {
     const c = host.config.canopy!, r = host.backend.renderer, clipping = r.localClippingEnabled;
     const shell = canopyShell(c.forest ?? ((x, z) => host.surface.species("tree", x, z)), host.surface.height, c.exclude), p = host.last;
-    const ladder = new HorizonLadder(p.x, p.z, { height: shell.height, color: shell.color, levels: c.levels ?? 4, gridCells: 64, baseSpacing: c.baseSpacing ?? 16 });
+    const ladder = new HorizonLadder(p.x, p.z, { height: shell.height, color: shell.color, levels: c.levels ?? 4, gridCells: 64, baseSpacing: c.baseSpacing ?? 16,
+      // A worker does not know the game's excluded places, so with those the shell is built here.
+      builder: c.exclude ? undefined : host.pool?.canopyBuilder(host.surfaceRef, c.forest),
+    });
     const view = new CanopyView(host.backend, world, ladder);
     return {
       ladder, view,
@@ -113,7 +116,7 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
         const plants = host.system<PlantsSystem>("plants");
         view.setHole(f.x, f.z, plants?.view.level?.trees ?? c.from ?? 320);
       },
-      stats: () => ({ horizon: ladder.horizon(), verticesBuilt: ladder.verticesBuilt }),
+      stats: () => ({ horizon: ladder.horizon(), verticesBuilt: ladder.verticesBuilt, offThread: ladder.verticesOffThread }),
       dispose() {
         for (const m of view.view.meshes) m.geometry.dispose();
         view.view.meshes[0]?.material.dispose();

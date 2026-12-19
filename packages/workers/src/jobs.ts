@@ -13,14 +13,19 @@
 import { fillLadderRows, gridNormals } from "../../terrain/src/horizon.ts";
 import { gameSurface, makeSurface, type GameSurface, type ResolvedSurface, type WorldSpec } from "../../terrain/src/surface.ts";
 import { bladeMatrices, bladeTints, generateGrassBlades } from "../../vegetation/src/field.ts";
-import { generatePlants, type ForestSpec, type PlantSkips } from "../../vegetation/src/plants.ts";
+import { canopyShell, generatePlants, type ForestSpec, type PlantSkips } from "../../vegetation/src/plants.ts";
 import { fieldFor, meshChunk } from "../../voxel/src/mesh.ts";
 import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
 import { bakeSurface, type BakedSurface, type SurfaceMaterial } from "../../materials/src/surfaces.ts";
 import type { VoxelChunkJob, VoxelChunkResult } from "../../voxel/src/world.ts";
 
-export interface LadderJob {
-  kind: "ladder";
+/** "canopy" is the far forest's shell over the same ground, kept apart so each goes back to its own ladder. */
+export type LadderKind = "ladder" | "canopy";
+
+export interface LadderJob<K extends LadderKind = "ladder"> {
+  kind: K;
+  /** For a canopy: the engine's forest. Without it the game's density("tree", x, z) decides. */
+  forest?: ForestSpec;
   id: number;
   surface: WorldSpec;
   level: number;
@@ -111,10 +116,10 @@ export interface SurfaceResult extends BakedSurface {
 }
 
 /** `shared`: answer in shared memory if possible. */
-export type GenerationJob = (LadderJob | GrassJob | PlantsJob | VoxelJob | MaskJob | SurfaceJob) & { shared?: boolean };
+export type GenerationJob = (LadderJob | LadderJob<"canopy"> | GrassJob | PlantsJob | VoxelJob | MaskJob | SurfaceJob) & { shared?: boolean };
 
-export interface LadderResult {
-  kind: "ladder";
+export interface LadderResult<K extends LadderKind = LadderKind> {
+  kind: K;
   id: number;
   level: number;
   cx: number;
@@ -138,7 +143,7 @@ export interface GrassResult {
   ms: number;
 }
 
-export type GenerationResult = LadderResult | GrassResult | PlantsResult | VoxelResult | MaskResult | SurfaceResult;
+export type GenerationResult = LadderResult<"ladder"> | LadderResult<"canopy"> | GrassResult | PlantsResult | VoxelResult | MaskResult | SurfaceResult;
 
 const surfaces = new Map<string, ResolvedSurface>();
 const games = new Map<string, ResolvedSurface>();
@@ -205,14 +210,15 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
     return { result, transfer };
   }
   const surface = surfaceFor(job.surface);
-  if (job.kind === "ladder") {
+  if (job.kind === "ladder" || job.kind === "canopy") {
+    const drawn = job.kind === "ladder" ? surface : canopyShell(job.forest ?? ((x, z) => surface.species("tree", x, z)), surface.height);
     const stride = job.gridCells + 1;
     const count = stride * stride * 3;
     const grid = { cx: job.cx, cz: job.cz, positions: new Float32Array(count), colors: new Float32Array(count) };
-    fillLadderRows(grid, job.level, job.gridCells, job.spacing, 0, stride, surface.height, surface.color);
+    fillLadderRows(grid, job.level, job.gridCells, job.spacing, 0, stride, drawn.height, drawn.color);
     const normals = gridNormals(grid.positions, stride, job.spacing, new Float32Array(count));
-    const result: LadderResult = {
-      kind: "ladder",
+    const result = {
+      kind: job.kind,
       id: job.id,
       level: job.level,
       cx: job.cx,
@@ -221,7 +227,7 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
       colors: grid.colors,
       normals,
       ms: clock() - t0,
-    };
+    } as LadderResult<"ladder"> | LadderResult<"canopy">;
     return { result, transfer: [grid.positions.buffer as ArrayBuffer, grid.colors.buffer as ArrayBuffer, normals.buffer as ArrayBuffer] };
   }
   if (job.kind === "plants") {

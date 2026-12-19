@@ -40,6 +40,9 @@ origin.render(); // in place of renderer.render(scene, camera)
 origin.set("meadow", false); // each system has its own switch
 ```
 
+A ray cast into the scene passes through the engine's groups. If the game gathers meshes into a list
+and casts at that (for its camera, say), leave out groups marked `userData.host`: they reach the horizon.
+
 ```js
 // my-worker.js
 import { startWorker } from "@origin-engine/browser/workers";

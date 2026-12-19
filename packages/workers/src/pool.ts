@@ -17,7 +17,7 @@
  * (`shared: true`), which both threads see, instead of buffers handed over. It falls back to
  * transfers by itself: the results are the same either way.
  */
-import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderResult, MaskJob, PlantsJob, PlantsResult, SurfaceJob, VoxelJob, VoxelResult } from "./jobs.ts";
+import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderJob, LadderKind, LadderResult, MaskJob, PlantsJob, PlantsResult, SurfaceJob, VoxelJob, VoxelResult } from "./jobs.ts";
 import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
 import { fieldFor } from "../../voxel/src/mesh.ts";
 import type { VoxelChunkJob } from "../../voxel/src/world.ts";
@@ -271,6 +271,11 @@ export class GenerationPool {
     return new LadderBuilderAdapter(this, surface);
   }
 
+  /** Builder for the far forest's ladder: the same shell canopyShell() makes here. A pool serves one canopy. */
+  canopyBuilder(surface: WorldSpec, forest?: ForestSpec): LadderBuilderAdapter {
+    return new LadderBuilderAdapter(this, surface, { kind: "canopy", forest });
+  }
+
   /** Builder for GrassField({ builder }). Pass a tint palette to get instance data too. */
   grassBuilder(surface: WorldSpec, cellSize: number, seed: number, tints?: number[][]): GrassBuilderAdapter {
     return new GrassBuilderAdapter(this, surface, cellSize, seed, tints);
@@ -311,27 +316,29 @@ export class GenerationPool {
   }
 }
 
-type LadderJobInput = Extract<GenerationJob, { kind: "ladder" }>;
+type LadderJobInput = (LadderJob | LadderJob<"canopy">) & { shared?: boolean };
 
 export class LadderBuilderAdapter {
   private pool: GenerationPool;
   private surface: WorldSpec;
-  constructor(pool: GenerationPool, surface: WorldSpec) {
+  private of: { kind: LadderKind; forest?: ForestSpec };
+  constructor(pool: GenerationPool, surface: WorldSpec, of: { kind: LadderKind; forest?: ForestSpec } = { kind: "ladder" }) {
     this.pool = pool;
     this.surface = surface;
+    this.of = of;
   }
   get healthy(): boolean {
     return this.pool.healthy;
   }
   /** Coarser levels get a lower (earlier) priority than finer ones and than grass. */
   request(level: number, cx: number, cz: number, spacing: number, gridCells: number, levels: number): void {
-    this.pool.submit({ kind: "ladder", surface: this.surface, level, cx, cz, gridCells, spacing }, -100 - (levels - level));
+    this.pool.submit({ ...this.of, surface: this.surface, level, cx, cz, gridCells, spacing }, (this.of.kind === "ladder" ? -100 : -50) - (levels - level));
   }
   collect(): LadderResult[] {
-    return this.pool.take("ladder");
+    return this.pool.take(this.of.kind);
   }
   failed(): { level: number; cx: number; cz: number }[] {
-    return this.pool.takeLost("ladder");
+    return this.pool.takeLost(this.of.kind);
   }
 }
 
