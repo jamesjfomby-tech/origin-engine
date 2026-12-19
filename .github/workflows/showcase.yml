@@ -44,6 +44,7 @@ jobs:
           cp dist/showcase.html _site/index.html
           cp dist/showcase.html _site/showcase.html
           cp dist/voxel.html _site/voxel.html
+          cp dist/heightmap.html _site/heightmap.html
           cp dist/origin-engine.browser.js _site/
           # Performance dashboard (slice 50): reference results from benchmarks/ and the gate's history on main.
           git fetch -q origin perf-data:perf-data 2>/dev/null && git show perf-data:history.json > /tmp/history.json || echo "[]" > /tmp/history.json

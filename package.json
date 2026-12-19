@@ -19,6 +19,7 @@
     "bench:browser": "node --experimental-strip-types --no-warnings tools/browser-bench/main.ts",
     "bench:section14": "node --experimental-strip-types --no-warnings tools/browser-bench/section14.ts",
     "bench:voxel": "node --experimental-strip-types --no-warnings tools/browser-bench/voxel.ts",
+    "bench:heightmap": "node --experimental-strip-types --no-warnings tools/browser-bench/heightmap.ts",
     "bench:touch": "node --experimental-strip-types --no-warnings tools/browser-bench/touch.ts",
     "perf:gate": "node --experimental-strip-types --no-warnings tools/perf-gate/gate.ts",
     "perf:canary": "node --experimental-strip-types --no-warnings tools/perf-gate/canary.ts",
@@ -37,6 +38,7 @@
   "devDependencies": {
     "@types/ws": "^8.18.2",
     "esbuild": "^0.25.12",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "vite": "^7.3.8"
   }
 }

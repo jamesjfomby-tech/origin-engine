@@ -1,5 +1,5 @@
 /**
- * Builds dist/npm: the installable `origin-engine` package. TypeScript compiles the modules
+ * Builds dist/npm: the installable `@origin-engine/browser` package. TypeScript compiles the modules
  * one to one (no bundle), then one small file per public path re-exports them.
  *
  *   node --experimental-strip-types tools/build-package/main.ts [--pack]
@@ -19,13 +19,21 @@ export const ENTRIES: Record<string, string[]> = {
   // The start-up path stays small: nothing here reaches the orchestrator or an optional library.
   index: ["core/src/types", "core/src/platform", "platform/src/browser"],
   engine: ["core/src/index"],
-  experience: ["device", "perceptual", "moments", "zones", "governor", "idle", "ambience", "spatial", "input", "ui"].map((f) => `experience/src/${f}`),
+  host: ["host/src/host", "host/src/systems"],
+  experience: ["device", "perceptual", "moments", "zones", "governor", "quality-names", "idle", "ambience", "spatial", "input", "ui"].map((f) => `experience/src/${f}`),
   save: ["experience/src/save"],
   terrain: ["terrain/src/height", "terrain/src/horizon", "terrain/src/surface"],
-  vegetation: ["vegetation/src/field"],
+  vegetation: ["vegetation/src/field", "vegetation/src/plants", "renderer/src/plants"],
+  water: ["water/src/index", "water/src/flood", "renderer/src/water"],
+  sky: ["lighting/src/index", "lighting/src/lights", "renderer/src/look", "renderer/src/lights"],
+  weather: ["lighting/src/weather", "renderer/src/weather"],
+  characters: ["animation/src/rigs", "animation/src/characters", "animation/src/gltf", "animation/src/models", "renderer/src/characters"],
+  particles: ["animation/src/particles", "renderer/src/particles"],
+  surfaces: ["materials/src/surfaces", "renderer/src/surfaces"],
+  post: ["renderer/src/post"],
   voxel: ["voxel/src/field", "voxel/src/mesh", "voxel/src/world"],
   workers: ["workers/src/jobs", "workers/src/pool"],
-  renderer: ["renderer/src/three", "webgpu/src/index"],
+  renderer: ["renderer/src/three", "renderer/src/visual", "renderer/src/warm", "webgpu/src/index"],
   intelligence: ["adaptive", "controller", "quality", "memory", "signing", "profile"].map((f) => `intelligence/src/${f}`),
   observability: ["observability/src/index", "observability/src/profiler"],
 };
@@ -84,17 +92,17 @@ export function buildPackage(): { name: string; version: string } {
   const repo = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
   const { version } = JSON.parse(readFileSync(join(here, "version.json"), "utf8"));
   const manifest = {
-    name: "origin-engine",
+    name: "@origin-engine/browser",
     version,
-    description: "Automatic quality, continuous terrain, resident grass and worker generation for three.js games.",
+    description: "Terrain, plants, water, sky, weather, characters and post-processing inside an existing three.js game, with automatic quality.",
     license: repo.license,
     author: "Dr. James Fomby / AIPOSTLE",
     repository: { type: "git", url: "git+https://github.com/jamesjfomby-tech/origin-engine.git" },
     type: "module",
     sideEffects: ["./worker.js"],
     exports,
-    peerDependencies: { "3d-tiles-renderer": repo.dependencies["3d-tiles-renderer"], three: ">=0.180.0" },
-    peerDependenciesMeta: { "3d-tiles-renderer": { optional: true }, three: { optional: true } },
+    peerDependencies: { "3d-tiles-renderer": repo.dependencies["3d-tiles-renderer"], three: repo.dependencies.three },
+    peerDependenciesMeta: { "3d-tiles-renderer": { optional: true } },
   };
   writeFileSync(join(out, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   for (const f of ["LICENSE", "NOTICE"]) copyFileSync(resolve(root, f), join(out, f));

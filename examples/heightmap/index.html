@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<link rel="icon" href="data:,">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Origin Engine · inside an existing game</title>
+<style>
+:root{color-scheme:dark;--ink:#f3f0e8;--dim:#b7b9b4;--o:#8fe3b0;--panel:rgba(14,20,18,.78);--line:rgba(255,255,255,.14)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#111a17;color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.tag{position:fixed;top:10px;padding:7px 11px;background:var(--panel);border:1px solid var(--line);border-radius:8px;pointer-events:none}
+.tag b{display:block}.tag span{font-size:12px;color:var(--dim)}
+#line{position:fixed;left:50%;top:0;bottom:0;width:2px;margin-left:-1px;background:rgba(255,255,255,.6);pointer-events:none}
+#dock{position:fixed;left:50%;bottom:max(10px,env(safe-area-inset-bottom));transform:translateX(-50%);width:min(900px,calc(100% - 20px));padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;display:grid;gap:8px}
+.row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.row label{font-size:12px;color:var(--dim);margin-right:4px}
+button{font:inherit;color:inherit;cursor:pointer;min-height:34px;padding:5px 10px;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:7px}
+button.on{border-color:var(--o);color:var(--o)}
+button i{font-style:normal;font-size:11px;color:var(--dim)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--o);outline-offset:2px}
+#note{font-size:12px;color:var(--dim)}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="The same game twice: on its own, and with Origin Engine attached"></canvas>
+<div id="line"></div>
+<div class="tag" style="left:10px"><b>The game on its own</b><span>its ground, grass, trees, lake and people</span></div>
+<div class="tag" style="left:calc(50% + 12px)"><b>The same game with Origin attached</b><span>its renderer, scene and camera</span></div>
+<div id="dock">
+  <div class="row" id="systems" role="group" aria-label="Systems, with main-thread milliseconds a frame"></div>
+  <div class="row"><label>Quality</label><span class="row" id="quality" role="group" aria-label="Quality"></span><label for="hour">Hour</label><input id="hour" type="range" min="0" max="24" step="0.25" value="9.5"></div>
+  <div id="note" role="status"></div>
+</div>
+<script type="module" src="./main.js"></script>
+</body>
+</html>
