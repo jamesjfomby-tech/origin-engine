@@ -212,3 +212,16 @@ test("a character can be there for its shadow only, and a crowd with nobody in i
   crowd.update([], { x: 0, y: 1, z: 0 }, 1 / 60);
   assert.ok(meshes.every((m) => !m.visible));
 });
+
+test("what shines by itself in the game shines in the crowd, in its own colour", () => {
+  const root = new THREE.Group(), add = (m: any, x: number) => { const b = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), m); b.position.x = x; root.add(b); };
+  add(new THREE.MeshStandardMaterial({ color: 0x336699 }), 0);
+  add(new THREE.MeshBasicMaterial({ color: 0xff0000 }), 3);
+  add(new THREE.MeshStandardMaterial({ color: 0x000000, emissive: 0x00ff00, emissiveIntensity: 2 }), 6);
+  const m = bakeModel(THREE, root, { name: "lamp", clips: [{ name: "still", seconds: 1, frames: 1, pose() {} }] });
+  const seen = new Map<number, [number, number[]]>();
+  for (let i = 0; i < m.position.length / 3; i++) seen.set(Math.round(m.position[i * 3]! / 3), [m.skin[i * 4 + 3]!, [...m.color.subarray(i * 3, i * 3 + 3)]]);
+  assert.equal(seen.get(0)![0], 0);
+  assert.deepEqual(seen.get(1), [-1, [1, 0, 0]]);
+  assert.deepEqual(seen.get(2), [-1, [0, 2, 0]]);
+});

@@ -60,7 +60,7 @@ export interface BakedModel {
   position: Float32Array;
   normal: Float32Array;
   color: Float32Array;
-  /** Part, second part, weight of the second, 1 where the character's own colour shows. */
+  /** Part, second part, weight of the second, and 1 where the character's own colour shows or -1 where the piece glows. */
   skin: Float32Array;
   index: Uint32Array;
   /** Indices of the simple model, from the start. */
@@ -168,7 +168,7 @@ function* baking(T: Three, root: any, o: BakeOptions): Generator<void, BakedMode
   // ---- one geometry, largest pieces first
   pieces.sort((a, b) => b.size - a.size);
   const pos: number[] = [], nor: number[] = [], col: number[] = [], skin: number[] = [], idx: number[] = [], areas: number[] = [];
-  const v = new T.Vector3(), q = new T.Vector3(), normalAt = new T.Matrix3(), c = new T.Color(), tint = new T.Color();
+  const v = new T.Vector3(), q = new T.Vector3(), normalAt = new T.Matrix3(), c = new T.Color(), tint = new T.Color(), grey = new T.Color(0.8, 0.8, 0.8);
   for (const [k, p] of pieces.entries()) {
     if (k % 24 === 23) yield;
     const g = p.mesh.geometry, P = g.attributes.position, C = g.attributes.color, N = g.attributes.normal, first = pos.length / 3, list = Array.isArray(p.mesh.material) ? p.mesh.material : [p.mesh.material];
@@ -201,9 +201,12 @@ function* baking(T: Three, root: any, o: BakeOptions): Generator<void, BakedMode
       q.normalize();
       pos.push(v.x, v.y, v.z);
       nor.push(q.x, q.y, q.z);
-      c.copy(list[of[i]!]?.color ?? tint.setRGB(0.8, 0.8, 0.8)).multiply(tint);
+      // Unlit materials and strong emission shine by themselves, in the dark too: lantern glass, eyes, gems.
+      const made = list[of[i]!], shines = made?.emissive ? (made.emissiveIntensity ?? 1) * Math.max(made.emissive.r, made.emissive.g, made.emissive.b) > 0.35 : !!made?.isMeshBasicMaterial;
+      if (shines && made.emissive) c.copy(made.emissive).multiplyScalar(made.emissiveIntensity ?? 1);
+      else c.copy(made?.color ?? grey).multiply(tint);
       if (C) col.push(c.r * C.getX(i), c.g * C.getY(i), c.b * C.getZ(i)); else col.push(c.r, c.g, c.b);
-      skin.push(a, b, w, p.own ? 1 : 0);
+      skin.push(a, b, w, shines ? -1 : p.own ? 1 : 0);
     }
     const turned = !p.bones && matrix.determinant() < 0, count = g.index?.count ?? P.count;
     let area = 0;
@@ -391,7 +394,11 @@ export class BakedCrowd {
     m.onBeforeCompile = (s: any) => {
       s.uniforms.tBaked = { value: texture };
       s.vertexShader = PARS + s.vertexShader.replace("#include <beginnormal_vertex>", "vec3 objectNormal = vec4(normal, 0.) * baked();").replace("#include <begin_vertex>", POSITION)
-        .replace("#include <color_vertex>", "#include <color_vertex>\nvColor.rgb *= mix(vec3(1.), bOwn, bSkin.w);");
+        .replace("#include <color_vertex>", "#include <color_vertex>\nvColor.rgb *= mix(vec3(1.), bOwn, max(bSkin.w, 0.));" + (lit ? "\nvShine = max(-bSkin.w, 0.);" : ""));
+      if (lit) {
+        s.vertexShader = "varying float vShine;\n" + s.vertexShader;
+        s.fragmentShader = "varying float vShine;\n" + s.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vShine;\ndiffuseColor.rgb *= 1. - vShine;");
+      }
       // Nobody's own colour is negative: that marks one who is here for the shadow only.
       if (lit) s.vertexShader = s.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\nif (bOwn.x < 0.) gl_Position = vec4(0., 0., 2., 1.);");
     };
