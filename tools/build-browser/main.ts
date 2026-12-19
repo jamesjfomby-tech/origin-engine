@@ -28,6 +28,7 @@ const entries = [
   "packages/renderer/src/three.ts",
   "packages/renderer/src/visual.ts",
   "packages/renderer/src/warm.ts",
+  "packages/experience/src/idle.ts",
   "packages/renderer/src/look.ts",
   "packages/renderer/src/post.ts",
   "packages/renderer/src/water.ts",

@@ -32,6 +32,7 @@ export interface VoxelBenchOptions {
   visits: number;
   /** "off" leaves the world cache out, so every visit builds everything (slice 49). */
   cache: "on" | "off";
+  idle: "on" | "off";
   viewport: [number, number];
   timeoutMs: number;
 }
@@ -50,6 +51,7 @@ export function parseVoxelArgs(argv: string[]): VoxelBenchOptions {
     weather: get("weather", "warm") === "cold" ? "cold" : "warm",
     backend: get("backend", "webgl2"),
     cache: get("cache", "on") === "off" ? "off" : "on",
+    idle: get("idle", "on") === "off" ? "off" : "on",
     visits: Math.max(1, Number(get("visits", "2"))),
     label: get("label", `voxel-${exec}${warm ? "-warm" : ""}`),
     viewport: [1280, 720],
@@ -270,10 +272,23 @@ export function summarizeVisit(raw: any) {
     },
     slice20: raw.net ? summarizeNet(raw, PHASES) : null,
     profile: raw.profile ?? null,
+    idle: raw.idle ? { ...raw.idle, groundReady: readyByPhase(raw.rec.near ?? []) } : null,
     slice49: raw.cache ? { ...raw.cache, groundReadyMs: raw.calibration.residentMs, loadMs: raw.calibration.loadMs, surfaceWaitMs: raw.fx?.materials?.waitMs ?? null } : null,
     pool: raw.pool,
     streamingSpikesOver4ms: rec.spikes,
   };
+}
+
+/** Share of the ground wanted around the camera that was built, per phase, sampled every 6th frame. */
+function readyByPhase(near: [string, number][]) {
+  const by: Record<string, { samples: number; unfinished: number; mean: number; min: number }> = {};
+  for (const [phase, r] of near) {
+    const b = (by[phase] ??= { samples: 0, unfinished: 0, mean: 0, min: 1 });
+    b.samples++; b.mean += r; b.min = Math.min(b.min, r);
+    if (r < 1) b.unfinished++;
+  }
+  for (const b of Object.values(by)) b.mean = +(b.mean / b.samples).toFixed(4);
+  return by;
 }
 
 /** Slice 20 in the showcase: the Together phase, per visit to it, and its frame cost next to Land. */
@@ -376,6 +391,7 @@ export async function runVoxel(o: VoxelBenchOptions) {
       const q = new URLSearchParams({ bench: "1", memory: "1", exec: o.exec, backend: o.backend });
       if (o.warm) q.set("warm", "1");
       if (o.cache === "off") q.set("cache", "off");
+      if (o.idle === "off") q.set("idle", "off");
       if (o.net === "bad") q.set("net", "bad");
       if (o.weather === "cold") q.set("weather", "cold");
       await page.goto(`${url}/dist/voxel.html?${q}`);
@@ -401,7 +417,7 @@ export async function runVoxel(o: VoxelBenchOptions) {
     label: o.label,
     date: new Date().toISOString(),
     engine: first.version,
-    params: { backend: first.backend, backendReason: first.backendReason, exec: first.exec, warm: o.warm, net: o.net, cache: o.cache, visits: o.visits, viewport: first.viewport },
+    params: { backend: first.backend, backendReason: first.backendReason, exec: first.exec, warm: o.warm, net: o.net, cache: o.cache, idle: o.idle, visits: o.visits, viewport: first.viewport },
     env: {
       browser: `Chromium ${browserVersion} (Playwright), headless`,
       gpu: first.renderer,
@@ -493,6 +509,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     console.log(`  start ${s.slice41.start.source} L${s.slice41.start.level}, calibrated L${s.slice41.calibration.level}, settled L${s.slice41.settledLevel}, changes ${s.slice42.changes} ${JSON.stringify(s.slice42.maskedBy)}`);
   }
   for (const [i, s] of r.visits.entries()) {
+    if (s.idle) console.log(`  idle preparation ${s.idle.enabled ? "on" : "off"}: started ${s.idle.started}, finished ${s.idle.finished}, stopped ${s.idle.stopped}; samples with unfinished ground / all, least built: ${Object.entries(s.idle.groundReady).map(([k, b]: any) => `${k} ${b.unfinished}/${b.samples} ${b.min}`).join(", ")}`);
     const pr = s.profile;
     if (pr) console.log(`  profile over ${pr.frames} frames, ${r3(pr.total.mean)} ms a frame (profiling itself ${pr.overheadMs.toFixed(4)} ms): ${pr.rows.map((x: any) => `${x.system} ${r3(x.mean)}/${r3(x.p95)}`).join(", ")} (mean/P95 ms)`);
     const c = s.slice49;

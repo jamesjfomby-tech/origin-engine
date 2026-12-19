@@ -835,6 +835,24 @@ const GATE = new K.EventReadiness({
 // grows that budget into the frame's spare time when the build would otherwise miss the
 // arrival; with workers the budget does not limit the build, so it stays as it is.
 const PACE = new K.PreparationPacer();
+// Idle-time preparation (slice 49): while frames have time to spare and the ground here is
+// finished, the ground the traveler is heading for is built ahead. ?idle=off turns it off.
+const IDLE = new K.IdlePreparation({ prepare: (id, x, y, z) => O.vox.prepare(id, x, y, z), cancel: (id) => O.vox.cancelPrepare(id), readiness: (x, y, z) => O.vox.readiness(x, y, z) });
+IDLE.enabled = Q.get('idle') !== 'off';
+const idleFrame = { t: 0, headroomMs: 0, busy: null, places: [] };
+function idleStep(workMs) {
+  const s = O.vox.stats;
+  idleFrame.t = clock; idleFrame.headroomMs = 16.7 - workMs;
+  idleFrame.busy = tp && tp.arrivedAt === null ? 'A teleport is being prepared.' : s.missingNear > 0 || (!IDLE.preparing && s.ready < s.desired) ? 'The ground here is not finished.' : null;
+  idleFrame.places.length = 0;
+  const flat = drive.on ? Math.hypot(camera.position.x - idleAt.x, camera.position.z - idleAt.z) / Math.max(idleAt.dt, 1e-3) : tour.speed;
+  const dx = camera.position.x - idleAt.x, dz = camera.position.z - idleAt.z, l = Math.hypot(dx, dz);
+  const ahead = l > 0 && l < 20 ? K.placeAhead(camera.position.x, camera.position.y, camera.position.z, (dx / l) * flat, (dz / l) * flat) : null;
+  if (ahead) idleFrame.places.push(ahead);
+  idleAt.x = camera.position.x; idleAt.z = camera.position.z;
+  IDLE.step(idleFrame);
+}
+const idleAt = { x: 0, z: 0, dt: 1 / 60 };
 let otherWorkMs = 0;
 function originBudget() {
   if (!tp || tp.arrivedAt !== null || O.vox.builder?.healthy) return BUDGET_MS;
@@ -1047,6 +1065,8 @@ const visualsScreen = { id: 'visuals', title: 'Visuals', build: () => {
       options: [{ value: 'cycle', label: 'Passing' }, { value: '8', label: 'Morning' }, { value: '12.5', label: 'Noon' }, { value: '17.5', label: 'Evening' }, { value: '23', label: 'Night' }],
       onChange: (val) => { SKY.fixed = val === 'cycle' ? null : +val; updateSky(true); UI.invalidate(); } },
     ...(!PHASES[tour.i].teleport && !PHASES[tour.i].together ? [{ kind: 'button', id: 'flood', label: 'See a flash flood', detail: 'Takes you to the nearest flooded hollow, in a downpour', onActivate: () => { visitFlood(); UI.close(); } }] : []),
+    { kind: 'toggle', id: 'idle', label: 'Build ahead when idle', value: IDLE.enabled, onChange: (v) => { IDLE.enabled = v; if (!v) IDLE.reset(); } },
+    { kind: 'label', id: 'idle-why', text: IDLE.log.length ? `Last: ${IDLE.log.at(-1).reason}` : 'Nothing built ahead yet.', tone: 'dim' },
     { kind: 'label', id: 'profile', text: `Cost per frame: ${PROF.total().mean.toFixed(1)} ms. ${PROF.rows().slice(0, 6).map((r) => `${r.system} ${r.mean.toFixed(2)}`).join(', ')}.`, tone: 'dim' },
     { kind: 'label', id: 'cache-why', text: CACHE.ready ? `World cache: ${CACHE.entries} pieces kept for the next visit (${Math.round(CACHE.bytes / 1e6)} MB); ${CACHE.stats.hits} read back instead of built on this one. ${CACHE.reason}` : `World cache off: ${CACHE.reason}`, tone: 'dim' },
     { kind: 'button', id: 'cache-clear', label: 'Empty the world cache', detail: 'The next visit builds everything again', disabled: !CACHE.ready, onActivate: () => { CACHE.clear().then((ok) => { UI.setStatus(ok ? 'The world cache is empty.' : 'The world cache could not be emptied.'); UI.invalidate(); }); } },
@@ -1436,7 +1456,7 @@ function trackEdits() {
   if (editSeen.visibleFrame !== null && O.vox.stats.staleVisible === 0) { rec.editLagVisibleFrames.push([editSeen.visibleFrame, frame - editSeen.visibleFrame, PHASES[tour.i].name]); editSeen.visibleFrame = null; }
   if (editSeen.frame !== null && O.vox.stats.stale === 0) { rec.editLagFrames.push([editSeen.frame, frame - editSeen.frame, PHASES[tour.i].name]); editSeen.frame = null; }
 }
-const rec = { lightO: [], lightL: [], lightStats: [], surfMs: [], partEvents: [], partO: [], partL: [], partStats: [], charO: [], charL: [], charStats: [], editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [], veg: [] };
+const rec = { near: [], lightO: [], lightL: [], lightStats: [], surfMs: [], partEvents: [], partO: [], partL: [], partStats: [], charO: [], charL: [], charStats: [], editSamples: 0, editHoles: [], spaMs: [], entMs: [], saves: [], uiMs: [], uiMenuMs: [], staleAge: [], editLagFrames: [], editLagVisibleFrames: [], dips: [], inputMs: [], spikes: [], frameMs: [], workMs: [], streamMsL: [], streamMsR: [], handlerMs: [], level: [], phase: [], groundL: [], groundR: [], missingL: [], missingR: [], zones: [], edits: [], warmMs: [], targetMs: [], eyeAboveSurface: [], veg: [] };
 let zoneVisit = null;
 function zoneFrame(zone, frameMs) {
   if (!zoneVisit || zoneVisit.zone !== zone) {
@@ -1609,6 +1629,8 @@ function loop(now) {
   }
   const workMs = performance.now() - f0;
   otherWorkMs = Math.max(0, workMs - O.vox.stats.lastMs);
+  idleAt.dt = dt; idleStep(workMs);
+  if (BENCH && frame % 6 === 0) rec.near.push([PHASES[tour.i].name, +O.vox.readiness(camera.position.x, camera.position.y, camera.position.z).toFixed(4)]);
   const zone = K.gridZone(tour.x, tour.z);
   const P = PHASES[tour.i];
   const change = G.frame({
@@ -1694,6 +1716,7 @@ async function finish() {
     viewport: [W, Hh], calibration: CAL, memory: memNote, rec, editSwaps: { together: O.vox.stats.editSwaps, forced: O.vox.stats.forcedEditSwaps },
     changes: G.masker.log, flips10s: G.masker.flipsWithin(10000), events: G.events, moments: G.moments.history,
     gate: GATE.log, pace: PACE.decisions, teleports, zonesLearned: ZM.state.zones, pool: { ...POOL.stats, healthy: POOL.healthy },
+    idle: { enabled: IDLE.enabled, ...IDLE.stats, log: IDLE.log.slice(-20) },
     profile: { rows: PROF.rows(), total: PROF.total(), frames: PROF.held, overheadMs: PROF.overheadMs() },
     cache: { state: CACHE.state, reason: CACHE.reason, atStart: cacheAtStart, entries: CACHE.entries, bytes: CACHE.bytes, stats: { ...CACHE.stats }, ground: { main: O.vox.stats.builtMain, workers: O.vox.stats.builtOffThread, recalled: O.vox.stats.recalled }, texturePoolMs: Math.round(TEXPOOL.stats.workerMs) },
     origin: { ...O.vox.stats }, typical: { ...L.vox.stats },
@@ -1777,7 +1800,7 @@ function start() {
   $('intro').style.display = 'none';
   running = true; startPhase();
   if (loadWarn) stamp('Your save could not be fully loaded · Esc for the menu to see why', '#ffb86b');
-  window.__origin = { K, CACHE, PROF, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, CAST, crowdSweep, particleSweep, surfaceSweep, lightSweep, LIGHTS, POSTS, SURFACES, TEXPOOL, FXP, FIRES, campFire, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
+  window.__origin = { K, IDLE, CACHE, PROF, B, O, L, G, ZM, GATE, camera, tour, probe, POOL, CAL, MP, REALM, ENT, SAVE, SND, SPA, spatialCheck, VQ, SHADOW, POST, SKY, GPU, rec, fx, F, PLANTS, WATER, FLOODS, WX, CAST, crowdSweep, particleSweep, surfaceSweep, lightSweep, LIGHTS, POSTS, SURFACES, TEXPOOL, FXP, FIRES, campFire, updateSky, aoCheck, underfoot, visitFlood, SND_STATS: () => SND.stats, get col() { return col; }, INPUT, drive };
 }
 $('start').disabled = false;
 $('start').textContent = 'Start the tour';
