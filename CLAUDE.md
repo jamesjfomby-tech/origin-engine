@@ -94,6 +94,8 @@ by side with the baseline. Then:
 - `npm run bench:load -- [--only raid,world-boss,capital-city,realm-1000] [--hold s]`: k6 load
   tests against the section 14 capacity targets; writes `benchmarks/load/`. Needs k6 on the
   PATH or `K6=/path/to/k6` (k6 is AGPL-3.0 and is not bundled).
+- `node --experimental-strip-types tools/load/deltas.ts --label name`: the same crowds in one process without k6 or
+  sockets, whole snapshots against deltas (slice 49); writes `benchmarks/load/<name>.json`.
 - `npm run bench:section14`: the controller comparison (static, rule, learner) on three
   device scenarios. Writes `benchmarks/browser/section14.json`; the next browser build uses
   the controller it kept.

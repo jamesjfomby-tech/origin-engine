@@ -14,6 +14,7 @@
 import { randomHex, sha256Hex } from "./sha256.ts";
 import { MOVE, SimTerrain, TICK_HZ, sanitizeInput, stepPlayer, type CommittedEdit, type PlayerState, type StepInput } from "../../networking/src/sim.ts";
 import {
+  DELTA_KIND,
   ENTITY_BYTES,
   HEADER_BYTES,
   PROTOCOL,
@@ -28,6 +29,7 @@ import {
   type ServerReliable,
   type WireEdit,
 } from "../../networking/src/protocol.ts";
+import { ClientView, EntityHistory } from "../../networking/src/delta.ts";
 import type { VoxelSpec } from "../../voxel/src/field.ts";
 import { MemoryStore, type PlayerRecord, type RealmImage, type Store } from "./store.ts";
 
@@ -87,6 +89,8 @@ interface Player {
   posSavedAt: number;
   /** When the newest unanswered input arrived (performance.now), for the latency metric. */
   inputAt: number;
+  /** What this client has confirmed, when it reads delta snapshots. */
+  view: ClientView | null;
 }
 
 const AREA = 32;
@@ -172,7 +176,7 @@ export class Realm {
    * A client says hello. With a known token the player resumes (same id, position and
    * committed progression), also after a server restart. Returns the session number.
    */
-  join(hello: { name: string; token?: string; spawn?: [number, number]; proto: number }, now: number): { id: number; session: number; welcome: ServerMessage } | { refuse: string } {
+  join(hello: { name: string; token?: string; spawn?: [number, number]; proto: number; d?: 0 | 1 }, now: number): { id: number; session: number; welcome: ServerMessage } | { refuse: string } {
     if (hello.proto !== PROTOCOL) return { refuse: `protocol ${hello.proto} is not ${PROTOCOL}` };
     const name = String(hello.name ?? "player").slice(0, 24);
     let token = typeof hello.token === "string" && /^[0-9a-f]{32}$/.test(hello.token) ? hello.token : null;
@@ -221,6 +225,7 @@ export class Realm {
         dirty: false,
         posSavedAt: now,
         inputAt: 0,
+        view: null,
       };
       this.live.set(rec.id, p);
     }
@@ -239,6 +244,7 @@ export class Realm {
     p.out = [];
     p.queue = [];
     p.lastInput = 0;
+    p.view = hello.d === 1 ? new ClientView() : null;
     p.sentEdits.clear();
     if (p.cell !== NO_CELL) this.grid.get(p.cell)?.delete(p);
     p.cell = NO_CELL;
@@ -282,13 +288,14 @@ export class Realm {
 
   // ---------- input ----------
 
-  inputs(id: number, session: number, list: StepInput[], ack: number, ping: number, now: number): void {
+  inputs(id: number, session: number, list: StepInput[], ack: number, ping: number, now: number, held?: [number, number]): void {
     const p = this.live.get(id);
     if (!p || p.session !== session) return;
     p.lastSeen = now;
     p.ping = ping;
     if (!p.inputAt) p.inputAt = performance.now();
     p.channel.onAck(ack);
+    if (held && p.view) p.view.confirm(held[0], held[1]);
     // Redundant copies of already applied inputs are ignored; new ones queue in order.
     for (const i of list) {
       if (i.seq <= p.lastInput || p.queue.some((q) => q.seq === i.seq)) continue;
@@ -495,13 +502,18 @@ export class Realm {
       cand.length = this.options.visibleCap;
     }
     const out: Player[] = [];
+    this.periods.length = 0;
     for (const { q, d } of cand) {
       const every = d <= near2 ? 1 : d <= mid2 ? 2 : 4;
-      if ((this.tick + q.rec.id) % every === 0) out.push(q);
+      if ((this.tick + q.rec.id) % every === 0) { out.push(q); this.periods.push(every); }
     }
     this.lastVisibleCount.set(p.rec.id, cand.length);
     return out;
   }
+  /** How often each player of the last visibleTo() is looked at, in ticks. */
+  private periods: number[] = [];
+  private history = new EntityHistory();
+  private deltaBuf = new Uint8Array(1 << 14);
   private lastVisibleCount = new Map<number, number>();
 
   /** Interest-set sizes over connected players, as of the last tick. */
@@ -550,6 +562,7 @@ export class Realm {
         this.savePos(p, now, true);
         this.grid.get(p.cell)?.delete(p);
         this.live.delete(p.rec.id);
+        this.history.drop(p.rec.id);
         continue;
       }
       if (p.dirty && now - p.posSavedAt > 1000) this.savePos(p, now, false);
@@ -562,6 +575,7 @@ export class Realm {
     if (this.entityBuf.byteLength < ids.length * ENTITY_BYTES) this.entityBuf = new Uint8Array(ids.length * ENTITY_BYTES * 2);
     const ev = new DataView(this.entityBuf.buffer);
     this.entityIndex.clear();
+    this.history.begin(this.tick);
     ids.forEach((id, i) => {
       const p = this.live.get(id)!;
       const at = i * ENTITY_BYTES;
@@ -572,6 +586,7 @@ export class Realm {
       ev.setUint8(at + 16, Math.round(((((p.yaw / (2 * Math.PI)) % 1) + 1) % 1) * 256) & 255);
       ev.setUint8(at + 17, p.flags);
       this.entityIndex.set(id, at);
+      this.history.put(id, p.state.x, p.state.y, p.state.z, p.yaw, p.flags);
     });
 
     // 5. Per client: snapshot, edits, resends.
@@ -584,12 +599,7 @@ export class Realm {
       }
       for (const r of p.channel.due(now)) p.out.push({ t: "rel", r: r.r, s: p.session, m: r.m });
       const vis = this.visibleTo(p);
-      const snap = new Uint8Array(HEADER_BYTES + vis.length * ENTITY_BYTES);
-      writeHeader(new DataView(snap.buffer), { tick: this.tick, lastInput: p.lastInput, ack: p.channel.ack, ping: p.ping, you: p.state }, vis.length);
-      vis.forEach((q, i) => {
-        const at = this.entityIndex.get(q.rec.id)!;
-        snap.set(this.entityBuf.subarray(at, at + ENTITY_BYTES), HEADER_BYTES + i * ENTITY_BYTES);
-      });
+      const snap = p.view ? this.deltaSnapshot(p, vis) : this.wholeSnapshot(p, vis);
       out.set(p.session, { json: p.out, snapshot: snap });
       if (p.inputAt) {
         this.stats.inputServerMs.push(performance.now() - p.inputAt);
@@ -604,6 +614,31 @@ export class Realm {
     if (this.stats.inputServerMs.length >= 400000) this.stats.inputServerMs.splice(0, 200000);
     this.stats.tickMs.push(performance.now() - t0);
     return out;
+  }
+
+  private wholeSnapshot(p: Player, vis: Player[]): Uint8Array {
+    const snap = new Uint8Array(HEADER_BYTES + vis.length * ENTITY_BYTES);
+    writeHeader(new DataView(snap.buffer), { tick: this.tick, lastInput: p.lastInput, ack: p.channel.ack, ping: p.ping, you: p.state }, vis.length);
+    vis.forEach((q, i) => {
+      const at = this.entityIndex.get(q.rec.id)!;
+      snap.set(this.entityBuf.subarray(at, at + ENTITY_BYTES), HEADER_BYTES + i * ENTITY_BYTES);
+    });
+    return snap;
+  }
+
+  private deltaSnapshot(p: Player, vis: Player[]): Uint8Array {
+    if (this.deltaBuf.length < HEADER_BYTES + vis.length * 20) this.deltaBuf = new Uint8Array((HEADER_BYTES + vis.length * 20) * 2);
+    const out = this.deltaBuf;
+    let at = HEADER_BYTES, n = 0;
+    p.view!.begin(this.history);
+    for (let i = 0; i < vis.length; i++) {
+      const end = p.view!.write(this.history, this.history.slot(vis[i]!.rec.id), this.periods[i]!, out, at);
+      if (end > at) n++;
+      at = end;
+    }
+    const snap = out.slice(0, at);
+    writeHeader(new DataView(snap.buffer), { tick: this.tick, lastInput: p.lastInput, ack: p.channel.ack, ping: p.ping, you: p.state }, n, DELTA_KIND);
+    return snap;
   }
 
   private savePos(p: Player, now: number, durable: boolean): void {

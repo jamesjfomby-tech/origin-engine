@@ -113,7 +113,8 @@ export class RealmHost {
       case "in": {
         if (!Array.isArray(m.i) || m.i.length > 8) return void this.counters.malformed++;
         const inputs = m.i.map(decodeInput).filter((i): i is NonNullable<typeof i> => i !== null);
-        this.realm.inputs(c.id, c.session, inputs, Number(m.ack) || 0, Number(m.ping) || 0, now);
+        const held = Array.isArray(m.sn) && m.sn.length === 2 && m.sn.every(Number.isInteger) ? m.sn : undefined;
+        this.realm.inputs(c.id, c.session, inputs, Number(m.ack) || 0, Number(m.ping) || 0, now, held);
         return;
       }
       case "ack":

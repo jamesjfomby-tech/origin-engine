@@ -1,0 +1,257 @@
+{
+  "label": "m1-deltas",
+  "cpu": "Apple M1 Max",
+  "node": "v25.9.0",
+  "method": "One process, no sockets: the real realm, simulated clients, confirmations 3 ticks late, 2% of snapshots lost.",
+  "seconds": 20,
+  "results": [
+    {
+      "scenario": "raid",
+      "players": 20,
+      "standingShare": 0,
+      "before": {
+        "deltas": false,
+        "visible": 19,
+        "bytesPerSnapshot": 394,
+        "kBPerSecondPerClient": 7.88,
+        "tickMs": {
+          "p50": 0.1,
+          "p95": 0.16,
+          "max": 0.31
+        },
+        "checked": 37339,
+        "worstErrorM": 0
+      },
+      "after": {
+        "deltas": true,
+        "visible": 19,
+        "bytesPerSnapshot": 166,
+        "kBPerSecondPerClient": 3.33,
+        "tickMs": {
+          "p50": 0.09,
+          "p95": 0.14,
+          "max": 1.19
+        },
+        "checked": 37339,
+        "worstErrorM": 0.0078
+      }
+    },
+    {
+      "scenario": "raid",
+      "players": 20,
+      "standingShare": 0.5,
+      "before": {
+        "deltas": false,
+        "visible": 19,
+        "bytesPerSnapshot": 394,
+        "kBPerSecondPerClient": 7.88,
+        "tickMs": {
+          "p50": 0.08,
+          "p95": 0.12,
+          "max": 0.3
+        },
+        "checked": 37282,
+        "worstErrorM": 0
+      },
+      "after": {
+        "deltas": true,
+        "visible": 19,
+        "bytesPerSnapshot": 107,
+        "kBPerSecondPerClient": 2.13,
+        "tickMs": {
+          "p50": 0.07,
+          "p95": 0.11,
+          "max": 0.3
+        },
+        "checked": 18355,
+        "worstErrorM": 0.0078
+      }
+    },
+    {
+      "scenario": "world-boss",
+      "players": 100,
+      "standingShare": 0,
+      "before": {
+        "deltas": false,
+        "visible": 99,
+        "bytesPerSnapshot": 1470,
+        "kBPerSecondPerClient": 29.41,
+        "tickMs": {
+          "p50": 0.93,
+          "p95": 1.11,
+          "max": 1.34
+        },
+        "checked": 154588,
+        "worstErrorM": 0
+      },
+      "after": {
+        "deltas": true,
+        "visible": 99,
+        "bytesPerSnapshot": 518,
+        "kBPerSecondPerClient": 10.36,
+        "tickMs": {
+          "p50": 0.84,
+          "p95": 1.37,
+          "max": 12.08
+        },
+        "checked": 154588,
+        "worstErrorM": 0.0078
+      }
+    },
+    {
+      "scenario": "world-boss",
+      "players": 100,
+      "standingShare": 0.5,
+      "before": {
+        "deltas": false,
+        "visible": 99,
+        "bytesPerSnapshot": 1472,
+        "kBPerSecondPerClient": 29.45,
+        "tickMs": {
+          "p50": 0.85,
+          "p95": 1.03,
+          "max": 1.55
+        },
+        "checked": 152947,
+        "worstErrorM": 0
+      },
+      "after": {
+        "deltas": true,
+        "visible": 99,
+        "bytesPerSnapshot": 278,
+        "kBPerSecondPerClient": 5.56,
+        "tickMs": {
+          "p50": 0.64,
+          "p95": 0.82,
+          "max": 1.27
+        },
+        "checked": 79805,
+        "worstErrorM": 0.0078
+      }
+    },
+    {
+      "scenario": "capital-city",
+      "players": 250,
+      "standingShare": 0,
+      "before": {
+        "deltas": false,
+        "visible": 249,
+        "bytesPerSnapshot": 2865,
+        "kBPerSecondPerClient": 57.29,
+        "tickMs": {
+          "p50": 4.8,
+          "p95": 5.26,
+          "max": 5.5
+        },
+        "checked": 305186,
+        "worstErrorM": 0
+      },
+      "after": {
+        "deltas": true,
+        "visible": 249,
+        "bytesPerSnapshot": 1057,
+        "kBPerSecondPerClient": 21.15,
+        "tickMs": {
+          "p50": 4.37,
+          "p95": 5.32,
+          "max": 9.68
+        },
+        "checked": 305186,
+        "worstErrorM": 0.0078
+      }
+    },
+    {
+      "scenario": "capital-city",
+      "players": 250,
+      "standingShare": 0.5,
+      "before": {
+        "deltas": false,
+        "visible": 249,
+        "bytesPerSnapshot": 2858,
+        "kBPerSecondPerClient": 57.16,
+        "tickMs": {
+          "p50": 4.6,
+          "p95": 5.07,
+          "max": 5.44
+        },
+        "checked": 306774,
+        "worstErrorM": 0
+      },
+      "after": {
+        "deltas": true,
+        "visible": 249,
+        "bytesPerSnapshot": 563,
+        "kBPerSecondPerClient": 11.27,
+        "tickMs": {
+          "p50": 3.69,
+          "p95": 4.39,
+          "max": 5.42
+        },
+        "checked": 167169,
+        "worstErrorM": 0.0078
+      }
+    },
+    {
+      "scenario": "realm-1000",
+      "players": 1000,
+      "standingShare": 0,
+      "before": {
+        "deltas": false,
+        "visible": 11,
+        "bytesPerSnapshot": 129,
+        "kBPerSecondPerClient": 2.59,
+        "tickMs": {
+          "p50": 6.2,
+          "p95": 7.28,
+          "max": 13.63
+        },
+        "checked": 7382,
+        "worstErrorM": 0
+      },
+      "after": {
+        "deltas": true,
+        "visible": 11,
+        "bytesPerSnapshot": 82,
+        "kBPerSecondPerClient": 1.63,
+        "tickMs": {
+          "p50": 7.23,
+          "p95": 8.44,
+          "max": 9.96
+        },
+        "checked": 7382,
+        "worstErrorM": 0.0078
+      }
+    },
+    {
+      "scenario": "realm-1000",
+      "players": 1000,
+      "standingShare": 0.5,
+      "before": {
+        "deltas": false,
+        "visible": 11,
+        "bytesPerSnapshot": 128,
+        "kBPerSecondPerClient": 2.56,
+        "tickMs": {
+          "p50": 5.48,
+          "p95": 6.48,
+          "max": 7.63
+        },
+        "checked": 7884,
+        "worstErrorM": 0
+      },
+      "after": {
+        "deltas": true,
+        "visible": 11,
+        "bytesPerSnapshot": 69,
+        "kBPerSecondPerClient": 1.37,
+        "tickMs": {
+          "p50": 6.34,
+          "p95": 7.6,
+          "max": 13.24
+        },
+        "checked": 4762,
+        "worstErrorM": 0.0078
+      }
+    }
+  ]
+}
