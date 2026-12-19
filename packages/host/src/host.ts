@@ -27,6 +27,7 @@ import { seasonLook, seasonMix, seasonalWeather, SEASONS, type Season, type Seas
 import { makeWet, wetAll, wetUniforms } from "../../renderer/src/weather.ts";
 import { Air, blendSky } from "../../lighting/src/air.ts";
 import type { LookZones } from "../../lighting/src/zones.ts";
+import { RimLight } from "../../renderer/src/rim.ts";
 import { overcast, steadyWeather, weatherLook, type WeatherCycle, type WeatherKind, type WeatherLook, type WeatherState } from "../../lighting/src/weather.ts";
 import { skyAt, type SkyState } from "../../lighting/src/index.ts";
 import { qualityNames, type QualityNames } from "../../experience/src/quality-names.ts";
@@ -149,6 +150,8 @@ export class OriginHost {
   readonly forest: ForestLook;
   /** The look of the place, while the look system is on (slice 66). */
   zones: LookZones | null = null;
+  /** The edge of sky light on people and animals. The engine's characters have it; `host.rim.wear(material)` gives it to the game's own. */
+  readonly rim: RimLight;
   /** What the place adds to the hour: the region's colours, a cave, the open sea. host.air.set({ cave: 1 }). */
   readonly air = new Air();
   /** The season, once the game has named one with setSeason(). */
@@ -173,6 +176,7 @@ export class OriginHost {
 
   private constructor(o: HostOptions) {
     const T = (this.THREE = o.THREE);
+    this.rim = new RimLight(T);
     if (!o.scene?.isScene) throw new Error("adopt() needs the game's scene.");
     if (!o.camera?.isCamera) throw new Error("adopt() needs the game's camera.");
     this.backend = ThreeBackend.adopt(T, o.renderer);
@@ -410,6 +414,7 @@ export class OriginHost {
     // A game's clock may jump (the server's time, a spell, a new place): the light follows within a second.
     this.sky = this.skySet && dt > 0 && dt < 1 ? blendSky(this.sky, sky, 1 - Math.exp(-dt / 0.3)) : sky;
     this.skySet = true;
+    this.rim.frame(this.sky, Math.max(this.air.cave, zones?.air.cave ?? 0));
     this.own.fog.near = clear.fogNear;
     this.own.fog.far = clear.fogFar;
   }
@@ -480,6 +485,7 @@ export class OriginHost {
     this.gates.clear();
     for (const name of [...HOST_SYSTEMS].reverse()) this.set(name, false, "The host was closed.");
     this.disposed = true;
+    this.rim.dispose();
     this.backend.dispose();
   }
 }

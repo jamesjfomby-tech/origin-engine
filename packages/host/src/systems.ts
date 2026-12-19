@@ -323,7 +323,7 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
 
   characters(host, world): CharactersSystem {
     const c = host.config.characters!, view = c.rigs?.length ? new CharacterView(host.backend, world, c.rigs, { capacity: c.capacity, casts: true }) : null;
-    const baked = c.models ? new BakedCrowd(host.backend, world, c.models, { capacity: c.capacity, casts: true, material: c.material }) : null;
+    const baked = c.models ? new BakedCrowd(host.backend, world, c.models, { capacity: c.capacity, casts: true, material: c.material, rim: host.rim }) : null;
     if (!view && !baked) throw new Error("The characters system needs rigs (the engine's own) or models (the game's, from bakeModel()).");
     const look = new host.THREE.Vector3(), ground = c.ground ?? host.surface.height;
     return {

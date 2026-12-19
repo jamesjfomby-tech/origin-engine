@@ -35,6 +35,9 @@ export interface LookLight {
   kind: string;
   x: number; y: number; z: number;
   amount?: number;
+  /** Its own colour and reach (m) in place of the kind's. */
+  color?: string;
+  radius?: number;
   when?: LightHours;
 }
 

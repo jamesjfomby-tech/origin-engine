@@ -15,6 +15,7 @@
  *  - On WebGPU, or if the shader does not compile, everyone stands at rest in place, and the reason
  *    is recorded.
  */
+import { RIM_LIGHT, RIM_PARS, type RimLight } from "./rim.ts";
 import type { ThreeBackend, ThreeWorld } from "./three.ts";
 import { rootOf } from "./three.ts";
 import type { BakedLevel } from "./visual.ts";
@@ -260,6 +261,8 @@ export interface BakedCrowdOptions {
   name?: string;
   /** The game's own material for them; it must show vertex colours. Default: MeshLambertMaterial. */
   material?: () => any;
+  /** An edge of sky light on everyone, shared with the game's own characters. */
+  rim?: RimLight;
 }
 
 const PARS = /* glsl */ `
@@ -399,10 +402,15 @@ export class BakedCrowd {
         s.vertexShader = "varying float vShine;\n" + s.vertexShader;
         s.fragmentShader = "varying float vShine;\n" + s.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += diffuseColor.rgb * vShine;\ndiffuseColor.rgb *= 1. - vShine;");
       }
+      const rim = this.options.rim;
+      if (lit && rim) {
+        s.uniforms.uRim = rim.uniform;
+        s.fragmentShader = RIM_PARS + s.fragmentShader.replace("#include <opaque_fragment>", RIM_LIGHT);
+      }
       // Nobody's own colour is negative: that marks one who is here for the shadow only.
       if (lit) s.vertexShader = s.vertexShader.replace("#include <project_vertex>", "#include <project_vertex>\nif (bOwn.x < 0.) gl_Position = vec4(0., 0., 2., 1.);");
     };
-    m.customProgramCacheKey = () => `baked-crowd-${lit ? "lit" : "depth"}`;
+    m.customProgramCacheKey = () => `baked-crowd-${lit ? (this.options.rim ? "rim" : "lit") : "depth"}`;
   }
 
   private fail(reason: string): void {

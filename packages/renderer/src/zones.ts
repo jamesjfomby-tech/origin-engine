@@ -58,6 +58,7 @@ export class LookView {
   readonly stats = { lights: 0, emitters: 0, gameLights: 0 };
   private near: { lights: LookLight[]; emitters: { e: LookEmitter; id: string }[] } = { lights: [], emitters: [] };
   private ids = new Map<LookLight | LookEmitter, string>();
+  private tints = new Map<LookLight, { color?: [number, number, number]; radius?: number }>();
   private own: any[] = [];
   private sigils: { mesh: any; zone: number }[] = [];
   private picked = -1;
@@ -81,7 +82,10 @@ export class LookView {
     this.particles = new ParticleView(b, world, PARTICLE_LEVELS[0]!, { kinds: effects });
     this.surfaces = new SurfaceView(b, new SurfaceLibrary(o.materials ?? BUILDING_MATERIALS, o.builder ?? null));
     zones.forEach((z, i) => {
-      (z.lights ?? []).forEach((l, k) => this.ids.set(l, `${z.name} light ${k}`));
+      (z.lights ?? []).forEach((l, k) => {
+        this.ids.set(l, `${z.name} light ${k}`);
+        if (l.color || l.radius) { const c = l.color ? new T.Color(l.color) : null; this.tints.set(l, { color: c ? [c.r, c.g, c.b] : undefined, radius: l.radius }); }
+      });
       (z.emitters ?? []).forEach((e, k) => this.ids.set(e, `${z.name} ${e.effect} ${k}`));
       if (!z.sigil || b.backend !== "webgl2") return;
       const s = z.sigil, g = new T.CircleGeometry(s.radius, 64).rotateX(Math.PI / 2);
@@ -142,7 +146,7 @@ export class LookView {
     const night = burning("night", sky, cave);
     for (const l of this.near.lights) {
       const on = l.when === "night" ? night : 1;
-      if (on > 0.01) field.set(this.ids.get(l)!, l.kind, l.x, l.y, l.z, (l.amount ?? 1) * on);
+      if (on > 0.01) field.set(this.ids.get(l)!, l.kind, l.x, l.y, l.z, (l.amount ?? 1) * on, false, this.tints.get(l));
     }
     this.stats.gameLights = 0;
     for (const l of this.own) {
