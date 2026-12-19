@@ -236,7 +236,7 @@ export class InputMap {
     this.defaults = {};
     for (const a of this.actions) this.defaults[a.id] = (src[a.id] ?? []).map((b) => ({ ...b }));
     this.bindings = structuredCloneBindings(this.defaults);
-    this.gamepads = o.gamepads ?? platform().gamepads ?? (() => []);
+    this.gamepads = o.gamepads ?? (platform().gamepads as InputOptions["gamepads"]) ?? (() => []);
     const perf = (globalThis as any).performance;
     this.now = o.now ?? (perf && typeof perf.now === "function" ? () => perf.now() : () => Date.now());
     this.deadZone = o.deadZone ?? 0.15;

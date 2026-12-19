@@ -41,6 +41,8 @@ export interface FrameInput {
   frameMs: number;
   /** CPU time spent on this frame's work, ms. */
   workMs: number;
+  /** Shortest frame the game allows (its frame cap), ms. The target is never faster than this. */
+  frameLimitMs?: number;
   angularSpeed?: number;
   cut?: boolean;
   loading?: boolean;
@@ -104,6 +106,9 @@ export class ZeroSettings {
     const profile = this.moments.profile;
     const prevTarget = this.target.targetMs;
     this.target = powerTarget(profile, f.power ?? { charging: null, level: null }, this.thermal.warm);
+    if (f.frameLimitMs !== undefined && f.frameLimitMs > this.target.targetMs) {
+      this.target = { ...this.target, targetMs: f.frameLimitMs, reason: `${this.target.reason} The game caps frames at ${f.frameLimitMs.toFixed(1)} ms.` };
+    }
     if (this.target.targetMs !== prevTarget) this.note(f.t, "target", `${this.target.targetMs.toFixed(1)} ms: ${this.target.reason}`);
     if (m !== this.moment) {
       const before = MOMENT_PROFILES[this.moment].detailBias;

@@ -74,6 +74,7 @@ by side with the baseline. Then:
 
 - `npm test`: the full test suite (Node 22+, no browser needed).
 - `npm run build:browser`: writes `dist/origin-engine.browser.js`, `dist/showcase.html` and `dist/voxel.html`.
+- `npm run pack:package`: builds and packs the installable package (`dist/npm`, `dist/origin-engine-<version>.tgz`).
 - `npm run bench:browser -- --label name [--exec workers|main] [--ctl adaptive|rule|static] [--throttle [mid]] [--budget tight|medium|loose]`:
   runs the showcase in Chromium and writes `benchmarks/browser/<name>.json`.
 - `npm run bench:voxel -- --label name [--exec workers|main] [--warm] [--net bad] [--weather cold] [--cache off] [--idle off] [--shared on] [--visits n]`: runs the

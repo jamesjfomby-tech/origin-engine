@@ -363,3 +363,15 @@ test("thermal estimate ignores timer-quantized noise but catches sustained slowd
   }
   assert.ok(warmAt > 0 && warmAt - 10000 <= 8000 + 1000, `warm after ${warmAt - 10000} ms`);
 });
+
+test("ZeroSettings treats a game's own frame cap as on time, and still reacts when the cap is missed", () => {
+  const play = (frameMs: number, frameLimitMs?: number) => {
+    const g = new ZeroSettings({ length: 5, start: 0 });
+    for (let i = 0; i < 900; i++) g.frame({ t: i * frameMs, frameMs, workMs: 6, frameLimitMs, zone: "a" });
+    return g;
+  };
+  assert.equal(play(33.4, 1000 / 30).level, 0, "a steady 30 FPS cap keeps full detail");
+  assert.ok(play(33.4).level > 0, "without a cap the same frames are slow");
+  assert.ok(play(60, 1000 / 30).level > 0, "missing the cap lowers detail");
+  assert.equal(play(8.3, 1000 / 120).target.targetMs, 16.7, "a faster cap does not tighten the target");
+});

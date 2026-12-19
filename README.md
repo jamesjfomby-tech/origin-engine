@@ -34,6 +34,7 @@ npm install            # three.js (MIT) for the renderer, esbuild for the browse
 npm test
 npm run example
 npm run build:browser  # dist/showcase.html and dist/voxel.html: one file each, no network
+npm run pack:package   # dist/origin-engine-<version>.tgz: the package a game installs (not on npm yet)
 ```
 
 ## What 0.1 actually does
