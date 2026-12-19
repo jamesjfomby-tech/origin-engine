@@ -16,6 +16,7 @@
  *  - Plants never collide. The coverage probe draws only the ground, so it never sees them.
  */
 import type { LadderView, ThreeBackend, ThreeWorld } from "./three.ts";
+import { rootOf } from "./three.ts";
 import type { PlantLevel } from "./visual.ts";
 
 type Three = any;
@@ -124,7 +125,7 @@ export class PlantView {
       return new Slots(mesh, T, 256);
     });
     this.meshes = this.slots.map((s) => s.mesh);
-    world.scene.add(this.group);
+    rootOf(world).add(this.group);
   }
 
   private material(amp: number, doubleSided: boolean): any {
@@ -341,7 +342,7 @@ export class CanopyView {
     this.hole.material.side = T.DoubleSide;
     this.view = b.ladderView(world, ladder, this.hole.material);
     for (const m of this.view.meshes) this.group.add(m); // out of world.ground
-    world.scene.add(this.group);
+    rootOf(world).add(this.group);
   }
 
   /** The models cover a circle of `radius`; the shell's hole is the square inside it, so nothing is left bare. */

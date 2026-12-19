@@ -27,7 +27,7 @@ export const RINGS: Record<string, number> = {
   // Application: orchestration and plans.
   engine: 2, cache: 2, scheduler: 2, strategies: 2, streaming: 2, sdk: 2, recovery: 2,
   // Adapters: the host, the GPU and the network.
-  renderer: 3, webgl: 3, webgpu: 3, workers: 3, server: 3, platform: 3,
+  host: 3, renderer: 3, webgl: 3, webgpu: 3, workers: 3, server: 3, platform: 3,
 };
 
 /** Files whose ring differs from their package's, with the reason. */

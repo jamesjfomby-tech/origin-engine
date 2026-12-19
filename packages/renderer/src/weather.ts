@@ -22,6 +22,7 @@
 import type { SkyState } from "../../lighting/src/index.ts";
 import type { WeatherLook, WeatherState } from "../../lighting/src/weather.ts";
 import type { ThreeBackend, ThreeWorld } from "./three.ts";
+import { rootOf, fogOf } from "./three.ts";
 import type { WeatherLevel } from "./visual.ts";
 
 type Three = any;
@@ -424,7 +425,7 @@ export class WeatherView {
     this.b = b;
     this.T = T;
     this.world = world;
-    this.fogClear = { near: world.scene.fog.near, far: world.scene.fog.far };
+    this.fogClear = { near: fogOf(world)?.near ?? 0, far: fogOf(world)?.far ?? Infinity };
     this.shelter = new ShelterMap(options.surface);
     this.texture = new T.DataTexture(this.shelter.data, this.shelter.size, this.shelter.size, T.RedFormat, T.FloatType);
     this.texture.minFilter = this.texture.magFilter = T.NearestFilter;
@@ -453,7 +454,7 @@ export class WeatherView {
     this.hail = make(HAIL_VERT, DOT_FRAG, "hail", 4);
     this.bounce = make(BOUNCE_VERT, DOT_FRAG, "hail bouncing", 5);
     this.group.add(this.rain, this.splash, this.snow, this.hail, this.bounce);
-    world.scene.add(this.group);
+    rootOf(world).add(this.group);
     if (b.backend === "webgpu") this.fail("Rain and wet surfaces use GLSL shaders, which the WebGPU renderer does not run; rain is drawn as plain lines.");
     else if (options.wet) {
       const seen = new Set<any>();
@@ -538,7 +539,7 @@ export class WeatherView {
       this.checking--;
       this.check();
     }
-    const fog = this.world.scene.fog;
+    const fog = fogOf(this.world);
     if (fog) {
       // The world's own fog distance is the clear-weather one.
       const k = this.fogClear;
@@ -621,7 +622,7 @@ export class WeatherView {
   }
 
   dispose(): void {
-    this.world.scene.remove(this.group);
+    this.group.parent?.remove(this.group);
     for (const o of this.group.children) {
       o.geometry.dispose();
       o.material.dispose();
