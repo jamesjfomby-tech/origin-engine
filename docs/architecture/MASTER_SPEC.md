@@ -1389,19 +1389,19 @@ Status: Implemented and measured on one machine; voxel caverns are not part of i
 
 67 Seasons and fall colours
 Required: one continuous season model that every system reads: palettes per species, each tree at its own pace, falling leaves and litter, snow that builds up and melts, freezing still water, blossom, and a climate per region. Acceptance: a full year plays in the height-map showcase with no visible jumps, every species on its palette, and GPU cost held at each level.
-Status: not started.
+Status: Implemented and measured on one machine. A year turns continuously (seasonMix takes any point of it) for near trees, the far canopy, the meadow, the ground, lying snow and what falls. Each tree turns in its own time, in the colours of its kind; leaves fall around the player while they turn, more in wind and only where the game says trees stand. A Climate says what winter is: lasting (early snow that builds up and lies until spring, earlier with height), passing (snow now and then, gone within a day) or none (dry; it never snows). On an Apple M1 Max (Metal, headless Chromium, benchmarks/browser/m7-heightmap.json) a year in 1,600 frames before a still camera moves the picture at most 2.13 of 255 levels between two frames (median 0.23), and the whole picture costs 7.1 to 7.4 ms of GPU time in every season. Ponds do not freeze, and roofs take lying snow only through the materials a game gives to the look.
 
 68 Night sky and moon
 Required: a moon drawn as a lit sphere whose phase, rise and set follow the sun; moonlight that follows phase and height, with soft shadows; stars and clouds that answer to it; a path of light on water; a brightness floor for night. Acceptance: a full cycle at speed has correct phases and rise times; a full-moon night measures clearly brighter than a new-moon night, and none is under the floor.
-Status: not started.
+Status: Implemented and measured on one machine. moonAt places the moon by hour and phase: a full one rises at sunset and sets at sunrise, and each night it rises about 48 minutes later. With the sky option moonlight, the night's light comes from where the moon stands, as strong as its phase and height make it. The drawn moon is lit from the sun's side, with dark plains, pits and earthshine, larger and warmer near the horizon; a bright one hides the faint stars. Without a bright moon the sky itself lights the ground, so no night is darker than a plain night was. On an Apple M1 Max (Metal, headless Chromium, benchmarks/browser/m7-heightmap.json) the ground at midnight has a brightness of 37.1 of 255 under a new moon and 64.2 under a full one. There is no Milky Way, and clouds are not edged with moonlight on their own.
 
 69 Whole-game budget, readability and accessibility
 Required: a governor check with every system on at once per device class, with limits on download, memory and load time; the readability rule of slice 14 extended to bloom, haze, night and snow; reduced motion, a limit on flashes, colours that stay distinguishable. Acceptance: each rule has an automated check on the qualification routes.
-Status: not started.
+Status: Partly done. host.comfort holds reduced motion (wind, gusts and falling leaves calmed), the strongest flash (never more than three in any second) and a floor under the night, and can change at any time. SIGNALS are six colours that stay apart for full sight, the three common kinds of colour blindness included, and confusing() finds pairs that do not. combatReadability extends the 0.5 rule to night, haze, bloom and snow together. checkBudget compares measured frames, download, memory and load time with a device's limits, and reports what was not measured and what nobody has decided; only the frame times have limits so far. All rules have automated tests. Download, memory and load limits are for the game's owner to set, and phones were not measured.
 
 70 Platforms and asset licensing
 Required: the same qualification checks in the browser and in packaged desktop builds, a WebGL 2 path for every system with the reason recorded, and every new asset through the licence allow-list and the asset compiler. Acceptance: the proof routes pass on every platform; a disallowed licence is blocked.
-Status: not started.
+Status: Partly done. checkAssets is the licence rule: an allow-list of licences that permit selling, and an author, a source and one record for every file; anything else is refused, and the credits to print are listed. The engine's own models pass it. A device without WebGPU uses WebGL 2 with the reason recorded (since slice 55). The proof routes have run in one browser on one machine; no desktop launcher or store build has been tested.
 
 23.5 Recommended order to 1.0
 
