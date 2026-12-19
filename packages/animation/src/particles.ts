@@ -65,6 +65,15 @@ export const EFFECTS: readonly EffectKind[] = [
   { name: "leaf", shape: "chunk", count: 1, least: 1, life: [5, 9], size: [0.035, 0.035], speed: [0, 0.2], spread: 0.35, from: 2, gravity: 1.3, drag: 1.6, wind: 0.9, color: ["#7d8a34", "#a07a2c"], alpha: 1, glow: 0, range: 60, weight: 1, lands: true },
 ];
 
+/** What hangs over a town (slice 66). With EFFECTS they fill the sixteen kinds a field can hold. */
+export const ZONE_EFFECTS: readonly EffectKind[] = [
+  { name: "chimney smoke", shape: "soft", count: 1, least: 1, life: [5, 9], size: [0.18, 1.7], speed: [0.5, 0.9], spread: 0.1, from: 0.1, gravity: -0.22, drag: 0.3, wind: 0.55, color: ["#8d8984", "#c4c3c1"], alpha: 0.2, glow: 0, range: 240, weight: 2 },
+  { name: "steam", shape: "soft", count: 1, least: 1, life: [1.6, 4.2], size: [0.16, 1.5], speed: [0.9, 2], spread: 0.2, from: 0.08, gravity: -0.4, drag: 0.9, wind: 0.4, color: ["#f2f1ec", "#ffffff"], alpha: 0.26, glow: 0, range: 190, weight: 2 },
+  { name: "spore", shape: "soft", count: 1, least: 1, life: [6, 12], size: [0.028, 0.02], speed: [0.05, 0.25], spread: 0.3, from: 4, gravity: -0.02, drag: 0.6, wind: 0.25, color: ["#a0fff0", "#b28cff"], alpha: 0.8, glow: 2.2, range: 60, weight: 1 },
+  { name: "mote", shape: "soft", count: 1, least: 1, life: [5, 10], size: [0.014, 0.012], speed: [0.05, 0.2], spread: 0.25, from: 5, gravity: 0.01, drag: 0.6, wind: 0.3, color: ["#ffe9b0", "#ffd98a"], alpha: 0.55, glow: 1.1, range: 45, weight: 1 },
+  { name: "ground mist", shape: "soft", count: 1, least: 1, life: [7, 14], size: [1.4, 4.2], speed: [0.05, 0.25], spread: 0.4, from: 6, gravity: 0, drag: 0.7, wind: 0.35, color: ["#cfd9da", "#dfe7e8"], alpha: 0.085, glow: 0, range: 170, weight: 2 },
+];
+
 export interface ParticleLevel {
   name: string;
   /** Most alive at once. */

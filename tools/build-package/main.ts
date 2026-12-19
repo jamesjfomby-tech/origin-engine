@@ -25,7 +25,7 @@ export const ENTRIES: Record<string, string[]> = {
   terrain: ["terrain/src/height", "terrain/src/horizon", "terrain/src/surface"],
   vegetation: ["vegetation/src/field", "vegetation/src/plants", "vegetation/src/flora", "renderer/src/plants", "renderer/src/meadow", "renderer/src/trees"],
   water: ["water/src/index", "water/src/flood", "water/src/waves", "renderer/src/water", "renderer/src/waves"],
-  sky: ["lighting/src/index", "lighting/src/air", "lighting/src/lights", "renderer/src/look", "renderer/src/sky", "renderer/src/lights"],
+  sky: ["lighting/src/index", "lighting/src/air", "lighting/src/lights", "renderer/src/look", "renderer/src/sky", "renderer/src/lights", "lighting/src/zones", "renderer/src/zones"],
   weather: ["lighting/src/weather", "lighting/src/season", "renderer/src/weather"],
   characters: ["animation/src/rigs", "animation/src/characters", "animation/src/gltf", "animation/src/models", "renderer/src/characters", "renderer/src/baked", "animation/src/herd"],
   particles: ["animation/src/particles", "renderer/src/particles"],

@@ -23,7 +23,7 @@ export interface SurfaceMaterial {
   relief: number;
   /** 0 mirror, 1 chalk: the average; the recipe varies it. */
   roughness: number;
-  recipe: "blades" | "soil" | "rock" | "snow" | "bark";
+  recipe: "blades" | "soil" | "rock" | "snow" | "bark" | "blocks" | "planks" | "plaster" | "shingles" | "thatch" | "marble" | "metal";
   /** For blades: how many, how long (share of the tile) and how much bare ground shows. */
   blades?: { count: number; length: [number, number]; bare: number };
 }
@@ -40,6 +40,22 @@ export const SURFACE_MATERIALS: readonly SurfaceMaterial[] = [
   { name: "rock", tile: 3.4, relief: 0.2, roughness: 0.78, recipe: "rock" },
   { name: "snow", tile: 2.2, relief: 0.03, roughness: 0.62, recipe: "snow" },
   { name: "bark", tile: 0.6, relief: 0.02, roughness: 0.9, recipe: "bark" },
+];
+
+/**
+ * What buildings are made of (slice 66), for SurfaceView.wear(): the game's own colours stay, the
+ * texture gives them grain, joints and relief.
+ */
+export const BUILDING_MATERIALS: readonly SurfaceMaterial[] = [
+  { name: "stone", tile: 2.4, relief: 0.035, roughness: 0.86, recipe: "blocks" },
+  { name: "wood", tile: 1.6, relief: 0.014, roughness: 0.78, recipe: "planks" },
+  { name: "plaster", tile: 2.6, relief: 0.012, roughness: 0.92, recipe: "plaster" },
+  { name: "shingles", tile: 1.8, relief: 0.045, roughness: 0.82, recipe: "shingles" },
+  { name: "thatch", tile: 1.5, relief: 0.05, roughness: 0.95, recipe: "thatch" },
+  { name: "marble", tile: 3.2, relief: 0.002, roughness: 0.3, recipe: "marble" },
+  { name: "metal", tile: 1.4, relief: 0.004, roughness: 0.42, recipe: "metal" },
+  { name: "moss", tile: 1.7, relief: 0.05, roughness: 0.92, recipe: "blades", blades: { count: 3000, length: [0.03, 0.08], bare: 0.6 } },
+  { name: "earth", tile: 1.5, relief: 0.05, roughness: 0.95, recipe: "soil" },
 ];
 
 /** How deep a cut is when turf gives way to soil, and soil to rock, m. */
@@ -167,6 +183,62 @@ export function bakeSurface(m: SurfaceMaterial, size: number): BakedSurface {
       const t = 0.93 + 0.1 * soft + 0.06 * (grain - 0.5);
       set(i, t * 0.99, t, t * 1.015);
       rough[i] = m.roughness + 0.2 * (grain - 0.5);
+    } else if (m.recipe === "blocks") {
+      // Courses of hewn stone, each block of its own length, tone and slight tilt.
+      const wob = (layers(u, v, 6, 3, seed) - 0.5) * 0.02, rows = 6, y0 = (v + wob) * rows, row = wrap(Math.floor(y0), rows), fy = y0 - Math.floor(y0);
+      const cols = 3 + Math.round(lattice(row, 0, seed)), x0 = (u + wob) * cols + (row % 2) * 0.5 + lattice(row, 1, seed) * 0.3, col1 = wrap(Math.floor(x0), cols), fx = x0 - Math.floor(x0);
+      const edge = Math.min(Math.min(fx, 1 - fx) / cols, Math.min(fy, 1 - fy) / rows), joint = ease01(0.004, 0.02, edge + (layers(u, v, 22, 2, seed + 4) - 0.5) * 0.008);
+      const own = lattice(col1 + row * 13, 2, seed), grain = layers(u, v, 26, 4, seed + 8), chip = layers(u, v, 9, 3, seed + 12);
+      h[i] = clamp01(joint * (0.55 + 0.2 * own + 0.2 * chip) + 0.12 * grain);
+      const t = (0.62 + 0.38 * joint) * (0.82 + 0.3 * own) * (0.8 + 0.4 * grain), warm = (lattice(col1 + row * 13, 3, seed) - 0.5) * 0.1;
+      set(i, t * (1 + warm), t, t * (1 - warm));
+      rough[i] = m.roughness + 0.12 * (0.5 - grain) + 0.08 * (1 - joint);
+    } else if (m.recipe === "planks") {
+      // Boards that run along v, with butt joints, rings drawn long, and a knot here and there.
+      const n0 = 6, x0 = u * n0, board = wrap(Math.floor(x0), n0), fx = x0 - Math.floor(x0), off = lattice(board, 0, seed), vv = v + off, cut = Math.abs(vv - Math.round(vv));
+      const gap = Math.min(ease01(0.012, 0.05, Math.min(fx, 1 - fx)), ease01(0.002, 0.007, cut)), own = lattice(board, 1, seed);
+      const bend = layers(u, v, 4, 3, seed + 5) * 1.6, line = tiled(u * 72 + bend * 3, v * 4 + off * 4, 72, 4, seed + 7), fine = tiled(u * 160, v * 10, 160, 10, seed + 9);
+      h[i] = clamp01(gap * (0.6 + 0.25 * line + 0.1 * own) + 0.05 * fine);
+      const t = (0.45 + 0.55 * gap) * (0.8 + 0.35 * own) * (0.78 + 0.34 * line + 0.12 * fine);
+      set(i, t * 1.03, t, t * 0.95);
+      rough[i] = m.roughness + 0.14 * (0.5 - line);
+    } else if (m.recipe === "plaster") {
+      const broad = layers(u, v, 3, 4, seed), hand = layers(u + broad * 0.05, v, 11, 3, seed + 3), grain = tiled(u * 110, v * 110, 110, 110, seed + 9);
+      const crack = ease01(0, 0.018, Math.abs(layers(u, v, 5, 5, seed + 21) - 0.5)) , open = Math.max(crack, ease01(0.5, 0.62, 1 - tiled(u * 4, v * 4, 4, 4, seed + 30)));
+      h[i] = clamp01((0.35 + 0.4 * hand + 0.08 * grain) * (0.8 + 0.2 * open));
+      const t = (0.86 + 0.2 * broad + 0.1 * (hand - 0.5)) * (0.86 + 0.14 * open);
+      set(i, t * (1 + 0.04 * (broad - 0.5)), t, t * (1 - 0.06 * (broad - 0.5)));
+      rough[i] = m.roughness + 0.08 * (grain - 0.5);
+    } else if (m.recipe === "shingles") {
+      // Overlapping rows: each tile is lowest under the one above and casts a dark line on the next.
+      const rows = 7, cols = 8, y0 = v * rows, row = wrap(Math.floor(y0), rows), x0 = u * cols + (row % 2) * 0.5, tile = wrap(Math.floor(x0), cols), fx = x0 - Math.floor(x0), id = lattice(tile + row * 17, 0, seed);
+      const fy = y0 - Math.floor(y0), lip = ease01(0, 0.16 + 0.08 * id, fy), side = ease01(0.01, 0.07, Math.min(fx, 1 - fx)), grain = layers(u, v, 30, 3, seed + 6);
+      h[i] = clamp01(lip * side * (1 - 0.55 * fy) * (0.8 + 0.2 * id) + 0.08 * grain);
+      const t = (0.4 + 0.6 * lip * side) * (0.75 + 0.45 * id) * (0.85 + 0.3 * grain);
+      set(i, t, t * (0.98 + 0.05 * id), t);
+      rough[i] = m.roughness + 0.12 * (0.5 - id);
+    } else if (m.recipe === "thatch") {
+      const sway = layers(u, v, 4, 3, seed) * 0.8, straw = tiled(u * 90 + sway * 4, v * 7, 90, 7, seed + 3), clump = tiled(u * 22 + sway * 2, v * 5, 22, 5, seed + 5), y0 = v * 5, step = ease01(0, 0.2, y0 - Math.floor(y0));
+      h[i] = clamp01(step * (0.3 + 0.35 * clump + 0.35 * straw));
+      const t = (0.5 + 0.5 * step) * (0.6 + 0.45 * clump + 0.4 * straw);
+      set(i, t * 1.06, t, t * 0.86);
+      rough[i] = m.roughness;
+    } else if (m.recipe === "marble") {
+      // Clouds, with veins where a folded field crosses its middle.
+      const fold = layers(u, v, 3, 5, seed), vein = 1 - ease01(0, 0.035, Math.abs(layers(u + fold * 0.35, v + fold * 0.2, 4, 5, seed + 40) - 0.5)), fine = 1 - ease01(0, 0.016, Math.abs(layers(u - fold * 0.2, v + fold * 0.3, 8, 4, seed + 60) - 0.5));
+      h[i] = 0.5 + 0.1 * fold;
+      const t = 1 + 0.08 * (fold - 0.5) - 0.2 * vein - 0.1 * fine;
+      set(i, t, t * (1 + 0.004 * vein), t * (1 + 0.03 * vein));
+      rough[i] = m.roughness + 0.12 * vein + 0.08 * (fold - 0.5);
+    } else if (m.recipe === "metal") {
+      // Beaten plates with rivets, worn bright where it stands out.
+      const n0 = 3, fx = u * n0 - Math.floor(u * n0), fy = v * n0 - Math.floor(v * n0), seam = ease01(0.008, 0.03, Math.min(Math.min(fx, 1 - fx), Math.min(fy, 1 - fy)));
+      const dent = layers(u, v, 10, 3, seed), scratch = tiled(u * 9, v * 120, 9, 120, seed + 8), worn = layers(u, v, 5, 4, seed + 14);
+      const rivet = 1 - ease01(0.02, 0.04, Math.hypot(Math.min(fx, 1 - fx) - 0.09, Math.min(fy, 1 - fy) - 0.09));
+      h[i] = clamp01(seam * (0.45 + 0.25 * dent) + 0.3 * rivet);
+      const t = (0.6 + 0.4 * seam) * (0.78 + 0.35 * worn + 0.12 * (scratch - 0.5)) + 0.12 * rivet;
+      set(i, t * 1.02, t, t * (0.94 + 0.08 * worn));
+      rough[i] = m.roughness + 0.35 * (0.5 - worn) + 0.15 * (scratch - 0.5);
     } else {
       // Bark: long ridges along v that split and join.
       const sway = layers(u, v, 3, 3, seed) * 0.5;

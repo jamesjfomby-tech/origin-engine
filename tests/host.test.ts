@@ -47,7 +47,7 @@ const walkers = [{ id: 1, rig: 0, x: 2, y: 0, z: -4, yaw: 0, color: [1, 0, 0] as
 const systems: HostOptions["systems"] = {
   terrain: { levels: 4, gridCells: 16 }, canopy: { levels: 2 }, meadow: { radius: 24, bladesPerCell: 20 }, plants: { radius: 64, cellSize: ground.TREE_CELL },
   water: { source: { cell: 16, extent: [-400, -400, 400, 400], bodies: [{ name: "Mill lake", level: -3, at: [150, -230] }] } },
-  characters: { rigs: [PERSON, GRAZER], list: () => walkers }, sky: {}, weather: { state: "rain" }, shadows: {}, post: {},
+  characters: { rigs: [PERSON, GRAZER], list: () => walkers }, sky: {}, weather: { state: "rain" }, look: { zones: [{ name: "village", x: 0, z: -40, radius: 30, air: { palette: { sun: "#ffcf90", sky: "#b8c8e0", ground: "#6a5a40", fog: "#e8cfa8", top: "#6f8fc0", horizon: "#f0d8b0" } }, lights: [{ kind: "window", x: 1, y: 2, z: -38 }], emitters: [{ effect: "chimney smoke", x: 2, y: 8, z: -40, rate: 2 }] }] }, shadows: {}, post: {},
 };
 const adopt = (g: ReturnType<typeof game>, o: Partial<HostOptions> = {}) => OriginHost.adopt({ THREE: T, renderer: g.renderer, scene: g.scene, camera: g.camera, surface, systems, ...o });
 const step = (h: OriginHost, n = 1) => { for (let i = 0; i < n; i++) { h.frame(16, { position: { x: i, z: 0 }, speed: 6 }); h.render(); } };

@@ -25,6 +25,9 @@ const toStream = (x, z) => {
   }
   return best;
 };
+// A village by the path and a ring of stones in the west, kept clear of trees.
+export const VILLAGE = { x: 60, z: -20, radius: 40 }, HOLLOW = { x: -130, z: -90, radius: 24 };
+const clear = (x, z) => [VILLAGE, HOLLOW].some((p) => Math.hypot(x - p.x, z - p.z) < p.radius);
 export const PATH_WIDTH = 3;
 const pathX = (z) => Math.sin(z / 90) * 22;
 
@@ -52,6 +55,7 @@ export function density(species, x, z) {
   if (species === "deciduous") return leafy(x, z);
   const y = height(x, z);
   if (nearLake(x, z, y) || (x > 500 && y < SEA + 2.6) || toStream(x, z)[0] < 5 || y > 60 || Math.abs(x - pathX(z)) < PATH_WIDTH + (species === "tree" ? 4 : 0)) return 0;
+  if (species !== "grass" && clear(x, z)) return 0;
   const woods = ease(0.46, 0.62, noise(x / 130, z / 130, 9)) * (1 - ease(38, 58, y));
   if (species === "grass") return 1 - 0.75 * woods;
   if (species === "tree") return woods;
