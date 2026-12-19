@@ -12,6 +12,8 @@
  *    or where the ground was dug or built on; invalidate() regrows the cells an edit touched.
  */
 
+import type { PlantSite } from "../../terrain/src/surface.ts";
+
 export const PLANT_KINDS = ["conifer", "broadleaf", "bush", "fern"] as const;
 export type PlantKind = (typeof PLANT_KINDS)[number];
 
@@ -70,7 +72,30 @@ export interface PlantFieldOptions {
   hysteresis?: number;
   /** Candidates per cell at full density. */
   perCell?: { trees: number; bushes: number; ferns: number };
+  /** The game's own trees for a cell. They replace the trees of the forest field. */
+  sites?: (cx: number, cz: number) => readonly PlantSite[];
+  /** The game's own density of "bush" and "fern", 0 to 1, in place of the forest field's. */
+  species?: (name: string, x: number, z: number) => number;
+  /** Makes cells off the main thread (see packages/workers). Cells an edit touched are still made here. */
+  builder?: PlantBuilder;
 }
+
+/** Makes plant cells elsewhere. The field keeps its order, its budget and its rules, and takes over what is lost. */
+export interface PlantBuilder {
+  readonly healthy: boolean;
+  request(cx: number, cz: number, priority: number): void;
+  collect(): { cx: number; cz: number; plants: Float32Array; count: number; skipped: PlantSkips }[];
+  failed(): { cx: number; cz: number }[];
+}
+
+export interface PlantSkips {
+  excluded: number;
+  edited: number;
+  steep: number;
+}
+
+/** What one cell's plants depend on. */
+export type PlantRecipe = Required<Pick<PlantFieldOptions, "forest" | "height" | "cellSize" | "perCell">> & Pick<PlantFieldOptions, "ground" | "exclude" | "sites" | "species">;
 
 export interface PlantCell {
   key: string;
@@ -87,12 +112,20 @@ export interface PlantCell {
  * The plants of one cell: depends only on the cell's coordinates, the seed and the ground, so it
  * is the same on every thread and every visit. Reasons a candidate is skipped are counted.
  */
-export function generatePlants(cx: number, cz: number, o: Required<Omit<PlantFieldOptions, "ground" | "exclude" | "hysteresis" | "radius">> & Pick<PlantFieldOptions, "ground" | "exclude">): { plants: Float32Array; count: number; skipped: { excluded: number; edited: number; steep: number } } {
+export function generatePlants(cx: number, cz: number, o: PlantRecipe): { plants: Float32Array; count: number; skipped: PlantSkips } {
   const s = o.cellSize;
   const seed = o.forest.seed;
   const out: number[] = [];
   const skipped = { excluded: 0, edited: 0, steep: 0 };
-  const candidates: [number, number][] = [[0, o.perCell.trees], [2, o.perCell.bushes], [3, o.perCell.ferns]];
+  // A game that places its own trees has decided on slope and exclusions already; only digs remove them.
+  for (const t of o.sites?.(cx, cz) ?? []) {
+    const kind = PLANT_KINDS.indexOf(t.kind as PlantKind);
+    if (kind < 0) throw new Error(`Unknown plant kind "${t.kind}"; use one of ${PLANT_KINDS.join(", ")}.`);
+    const h = t.y ?? o.height(t.x, t.z), g = o.ground ? o.ground(t.x, t.z) : h;
+    if (Math.abs(g - h) > 0.4) { skipped.edited++; continue; }
+    out.push(kind, t.x, g - 0.15, t.z, t.scale, t.yaw ?? 0, t.phase ?? 0);
+  }
+  const candidates: [number, number][] = [[0, o.sites ? 0 : o.perCell.trees], [2, o.perCell.bushes], [3, o.perCell.ferns]];
   for (const [base, n] of candidates) {
     for (let i = 0; i < n; i++) {
       const salt = base * 1000 + i;
@@ -102,7 +135,7 @@ export function generatePlants(cx: number, cz: number, o: Required<Omit<PlantFie
       const f = forestDensity(x, z, h, o.forest);
       const r = hash2(cx * 13 + salt, cz * 13 - salt, seed + 3);
       // Trees grow with the forest; bushes at its edges and scattered in the open; ferns under trees.
-      const p = base === 0 ? f : base === 2 ? 0.1 + 2 * f * (1 - f) : f > 0.4 ? f : 0;
+      const p = o.species && base !== 0 ? o.species(base === 2 ? "bush" : "fern", x, z) : base === 0 ? f : base === 2 ? 0.1 + 2 * f * (1 - f) : f > 0.4 ? f : 0;
       if (r >= p) continue;
       if (o.exclude?.(x, z)) { skipped.excluded++; continue; }
       const g = o.ground ? o.ground(x, z) : h;
@@ -140,7 +173,10 @@ export class PlantField {
   radius: number;
   readonly hysteresis: number;
   readonly cells = new Map<string, PlantCell>();
-  private o: Parameters<typeof generatePlants>[2];
+  private o: PlantRecipe;
+  builder?: PlantBuilder;
+  madeOffThread = 0;
+  private inflight = new Map<string, { cx: number; cz: number }>();
   private queue: { key: string; cx: number; cz: number }[] = [];
   private queued = new Set<string>();
   /** Cells an edit touched, made again ahead of everything else. */
@@ -159,7 +195,9 @@ export class PlantField {
     this.o = {
       forest: options.forest, height: options.height, ground: options.ground, exclude: options.exclude,
       cellSize: this.cellSize, perCell: options.perCell ?? { trees: 18, bushes: 8, ferns: 20 },
+      sites: options.sites, species: options.species,
     };
+    this.builder = options.builder;
   }
 
   static key(cx: number, cz: number): string {
@@ -167,7 +205,31 @@ export class PlantField {
   }
 
   generateCell(cx: number, cz: number): PlantCell {
-    const g = generatePlants(cx, cz, this.o);
+    return this.cell(cx, cz, generatePlants(cx, cz, this.o));
+  }
+
+  /** A worker knows neither the exclude function nor the digs: what they say is applied here. */
+  private finish(r: { plants: Float32Array; count: number; skipped: PlantSkips }): { plants: Float32Array; count: number; skipped: PlantSkips } {
+    const { exclude, ground, height, sites } = this.o;
+    if (!exclude && !ground) return r;
+    const p = r.plants, skipped = { ...r.skipped };
+    let n = 0;
+    for (let i = 0; i < r.count * PLANT_STRIDE; i += PLANT_STRIDE) {
+      const x = p[i + 1]!, z = p[i + 3]!;
+      // A game's own trees have their exclusions already.
+      if (exclude && !(sites && p[i]! < 2) && exclude(x, z)) { skipped.excluded++; continue; }
+      if (ground) {
+        const g = ground(x, z);
+        if (Math.abs(g - height(x, z)) > 0.4) { skipped.edited++; continue; }
+        p[i + 2] = g - 0.15;
+      }
+      if (n !== i) p.copyWithin(n, i, i + PLANT_STRIDE);
+      n += PLANT_STRIDE;
+    }
+    return { plants: n === p.length ? p : p.slice(0, n), count: n / PLANT_STRIDE, skipped };
+  }
+
+  private cell(cx: number, cz: number, g: { plants: Float32Array; count: number; skipped: PlantSkips }): PlantCell {
     this.skipped.excluded += g.skipped.excluded;
     this.skipped.edited += g.skipped.edited;
     this.skipped.steep += g.skipped.steep;
@@ -193,13 +255,31 @@ export class PlantField {
   update(x: number, z: number, budget: { maxCells?: number; maxMs?: number } = { maxCells: 6 }): PlantStats {
     const start = now();
     const wanted = this.wanted(x, z, this.radius);
+    const keep = (this.radius + this.hysteresis) ** 2, b = this.builder;
+    let made = 0;
+    if (b) {
+      for (const r of b.collect()) {
+        // Out of range, or made here meanwhile (an edit, or the builder failed): not needed.
+        if (!this.inflight.delete(PlantField.key(r.cx, r.cz)) || this.d2(r.cx, r.cz, x, z) > keep) continue;
+        this.cells.set(PlantField.key(r.cx, r.cz), this.cell(r.cx, r.cz, this.finish(r)));
+        this.madeOffThread++;
+        made++;
+      }
+      // What the workers gave up on is made here: asking them again would only lose it again.
+      for (const { cx, cz } of b.failed()) {
+        const key = PlantField.key(cx, cz);
+        if (!this.inflight.delete(key)) continue;
+        this.queued.add(key);
+        this.urgent.push({ key, cx, cz });
+      }
+      if (!b.healthy) this.inflight.clear();
+    }
     for (const c of wanted) {
-      if (!this.cells.has(c.key) && !this.queued.has(c.key)) {
+      if (!this.cells.has(c.key) && !this.queued.has(c.key) && !this.inflight.has(c.key)) {
         this.queued.add(c.key);
         this.queue.push(c);
       }
     }
-    const keep = (this.radius + this.hysteresis) ** 2;
     this.queue = this.queue.filter((q) => {
       const k = this.d2(q.cx, q.cz, x, z) <= keep;
       if (!k) this.queued.delete(q.key);
@@ -207,12 +287,20 @@ export class PlantField {
     });
     this.queue.sort((a, b) => this.d2(b.cx, b.cz, x, z) - this.d2(a.cx, a.cz, x, z));
     const maxCells = budget.maxCells ?? Infinity, maxMs = budget.maxMs ?? Infinity;
-    let made = 0;
-    while (made < maxCells && (this.urgent.length || this.queue.length)) {
-      if (made > 0 && now() - start >= maxMs) break;
+    let started = 0;
+    while (started < maxCells && (this.urgent.length || this.queue.length)) {
+      if (started > 0 && now() - start >= maxMs) break;
+      const edited = this.urgent.length > 0;
       const next = this.urgent.length ? this.urgent.shift()! : this.queue.pop()!;
       this.queued.delete(next.key);
       if (this.d2(next.cx, next.cz, x, z) > keep) continue;
+      started++;
+      if (b?.healthy && !edited) {
+        this.inflight.set(next.key, { cx: next.cx, cz: next.cz });
+        b.request(next.cx, next.cz, this.d2(next.cx, next.cz, x, z));
+        continue;
+      }
+      this.inflight.delete(next.key);
       this.cells.set(next.key, this.generateCell(next.cx, next.cz));
       made++;
     }
@@ -221,7 +309,7 @@ export class PlantField {
     let ready = 0;
     for (const c of wanted) if (this.cells.has(c.key)) ready++;
     this.last = {
-      resident: this.cells.size, wanted: wanted.length, queued: this.queue.length + this.urgent.length, made,
+      resident: this.cells.size, wanted: wanted.length, queued: this.queue.length + this.urgent.length + this.inflight.size, made,
       madeTotal: this.madeTotal, evictedTotal: this.evictedTotal, regrown: this.regrown,
       coverage: wanted.length ? ready / wanted.length : 1, skipped: { ...this.skipped },
     };
@@ -238,7 +326,7 @@ export class PlantField {
     for (let cz = Math.floor((z - r) / s); cz <= Math.floor((z + r) / s); cz++) {
       for (let cx = Math.floor((x - r) / s); cx <= Math.floor((x + r) / s); cx++) {
         const key = PlantField.key(cx, cz);
-        if (!this.cells.has(key) || this.urgent.some((u) => u.key === key)) continue;
+        if (!this.cells.has(key) && !this.inflight.has(key) || this.urgent.some((u) => u.key === key)) continue;
         this.urgent.push({ key, cx, cz });
         this.regrown++;
         n++;
@@ -259,7 +347,8 @@ export class PlantField {
  * beyond the near plants. It is a separate visual surface: the voxel field, collision and the
  * coverage probe never see it.
  */
-export function canopyShell(spec: ForestSpec, height: (x: number, z: number) => number, exclude?: (x: number, z: number) => boolean, top = 11): {
+/** `spec` may be a game's own forest density (0 to 1) in place of the forest field. */
+export function canopyShell(spec: ForestSpec | ((x: number, z: number, y: number) => number), height: (x: number, z: number) => number, exclude?: (x: number, z: number) => boolean, top = 11): {
   height: (x: number, z: number) => number;
   color: (x: number, y: number, z: number) => [number, number, number];
 } {
@@ -267,12 +356,12 @@ export function canopyShell(spec: ForestSpec, height: (x: number, z: number) => 
     height: (x, z) => {
       const h = height(x, z);
       if (exclude?.(x, z)) return h - 3;
-      const f = forestDensity(x, z, h, spec);
+      const f = typeof spec === "function" ? spec(x, z, h) : forestDensity(x, z, h, spec);
       return f < 0.08 ? h - 3 : h - 3 + (top + 3) * smooth(0.08, 0.55, f);
     },
     color: (x, _y, z) => {
       // Linear RGB: dark conifer green to a lighter broadleaf green, varied per patch.
-      const v = valueNoise(x / 40, z / 40, spec.seed + 31);
+      const v = valueNoise(x / 40, z / 40, (typeof spec === "function" ? 0 : spec.seed) + 31);
       return [0.025 + 0.03 * v, 0.07 + 0.05 * v, 0.03 + 0.015 * v];
     },
   };

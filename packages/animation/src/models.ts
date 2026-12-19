@@ -430,7 +430,7 @@ export class ModelAnimator extends Animator {
     return t - Math.floor(t);
   }
 
-  override glance(c: CharacterInput, dt: number, face: number): number {
+  glance(c: CharacterInput, dt: number, face: number): number {
     const s = this.follow(c, dt, NOWHERE, face), from = this.m.baked;
     if (s.action > 0 || s.air > 0.03) return -1;
     const clips = this.m.clips;

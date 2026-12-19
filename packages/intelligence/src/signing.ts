@@ -41,7 +41,7 @@ function toB64(bytes: ArrayBuffer | Uint8Array): string {
   return btoa(text);
 }
 
-function fromB64(text: string): Uint8Array {
+function fromB64(text: string): Uint8Array<ArrayBuffer> {
   const raw = atob(text);
   const out = new Uint8Array(raw.length);
   for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);

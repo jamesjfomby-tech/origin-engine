@@ -15,6 +15,7 @@ import { dirname, resolve, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
+import { ENTRIES } from "../build-package/main.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const entries = [
@@ -69,6 +70,8 @@ const entries = [
   "packages/experience/src/moments.ts",
   "packages/experience/src/zones.ts",
   "packages/experience/src/governor.ts",
+  "packages/experience/src/quality-names.ts",
+  "packages/host/src/host.ts",
   "packages/experience/src/ambience.ts",
   "packages/experience/src/spatial.ts",
   "packages/experience/src/input.ts",
@@ -206,6 +209,35 @@ for (const page of pages) {
   if (/src="https?:/.test(single)) throw new Error(`${page.out} would load a script from the network`);
   writeFileSync(resolve(root, page.out), single);
   sizes.push(`${page.out} ${(single.length / 1024).toFixed(0)} KB`);
+}
+
+// The height-map showcase is written the way a game uses the package: ES modules that import
+// @origin-engine/browser and three, with a worker of its own. Here the same files are bundled
+// straight from packages/ into one page; tests/package.test.ts builds them from the package.
+const fromSource = (spawn?: string) => ({
+  name: "origin-engine-from-source",
+  setup(b: any) {
+    b.onResolve({ filter: /^@origin-engine\/browser(\/|$)/ }, (a: any) => ({ path: a.path.slice("@origin-engine/browser".length + 1) || "index", namespace: "origin" }));
+    b.onLoad({ filter: /.*/, namespace: "origin" }, (a: any) => {
+      if (!ENTRIES[a.path]) throw new Error(`@origin-engine/browser has no path "${a.path}"`);
+      return { contents: ENTRIES[a.path]!.map((m) => `export * from "./packages/${m}.ts";`).join("\n"), resolveDir: root, loader: "ts" };
+    });
+    if (spawn) b.onLoad({ filter: /heightmap\/spawn\.js$/ }, () => ({ contents: spawn }));
+  },
+});
+async function heightmap(entry: string, format: "iife" | "esm", spawn?: string): Promise<string> {
+  const r = await build({ entryPoints: [resolve(root, "examples/heightmap", entry)], bundle: true, minify: true, format, target: "es2022", write: false, legalComments: "inline", logLevel: "silent", plugins: [fromSource(spawn)] });
+  return r.outputFiles[0]!.text;
+}
+{
+  const worker = await heightmap("worker.js", "iife");
+  const app = await heightmap("main.js", "esm", `const url = URL.createObjectURL(new Blob([${JSON.stringify(worker)}], { type: "text/javascript" })); export const spawn = () => new Worker(url);`);
+  const html = readFileSync(resolve(root, "examples/heightmap/index.html"), "utf8"), appTag = '<script type="module" src="./main.js"></script>';
+  if (!html.includes(appTag)) throw new Error("examples/heightmap/index.html no longer loads main.js");
+  // A module script keeps the page's top-level await.
+  const single = html.replace(appTag, () => `<script type="module">${app.replace(/<\/(script)/gi, "<\\/$1")}</script>`);
+  writeFileSync(resolve(root, "dist/heightmap.html"), single);
+  sizes.push(`dist/heightmap.html ${(single.length / 1024).toFixed(0)} KB (its worker ${(worker.length / 1024).toFixed(0)} KB)`);
 }
 console.log(`dist/origin-engine.browser.js — ${order.length} modules, ${(out.length / 1024).toFixed(1)} KB`);
 console.log(`dist/three-webgl2.js ${(threeSources.webgl2!.length / 1024).toFixed(0)} KB, dist/three-webgpu.js ${(threeSources.webgpu!.length / 1024).toFixed(0)} KB (three ${threeVersion})`);

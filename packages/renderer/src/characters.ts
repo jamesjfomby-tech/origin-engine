@@ -11,6 +11,7 @@
  *    place, without gear, and the reason is recorded. Nobody disappears.
  */
 import type { ThreeBackend, ThreeWorld } from "./three.ts";
+import { rootOf } from "./three.ts";
 import type { CharacterLevel } from "./visual.ts";
 import { Crowd, type CharacterInput, type CrowdView, type PoseContext } from "../../animation/src/characters.ts";
 import { rigMesh, type Rig } from "../../animation/src/rigs.ts";
@@ -121,7 +122,7 @@ export class CharacterView {
       this.group.add(mesh);
       this.models.push({ mesh, who, own, bodyIndices: m.bodyIndices });
     }
-    world.scene.add(this.group);
+    rootOf(world).add(this.group);
     if (plain) this.fail("Skinned crowds use a GLSL shader, which the WebGPU renderer does not run; characters are drawn at rest.");
   }
 
@@ -248,7 +249,7 @@ export class CharacterView {
   }
 
   dispose(): void {
-    this.world.scene.remove(this.group);
+    this.group.parent?.remove(this.group);
     for (const { mesh } of this.models) {
       mesh.geometry.dispose();
       mesh.material.dispose();

@@ -18,9 +18,11 @@
  */
 import type { SkyState } from "../../lighting/src/index.ts";
 import type { ThreeBackend, ThreeWorld } from "./three.ts";
+import { fogOf, rootOf } from "./three.ts";
 import type { ShadowLevel } from "./visual.ts";
 
 type Three = any;
+const ORIGIN = { x: 0, y: 0, z: 0 };
 
 /** Put a time of day on a world. `key` scales the key light (LightingService plan, ≥ 0.5). */
 export function applySky(b: ThreeBackend, world: ThreeWorld, sky: SkyState, key = 1): void {
@@ -34,7 +36,7 @@ export function applySky(b: ThreeBackend, world: ThreeWorld, sky: SkyState, key 
   world.hemiLight.groundColor.set(sky.hemi.ground);
   world.base.hemi = sky.hemi.intensity;
   world.hemiLight.intensity = sky.hemi.intensity * Math.max(0.5, key);
-  world.scene.fog.color.set(sky.fog);
+  fogOf(world)?.color.set(sky.fog);
   if (world.scene.background?.isColor) world.scene.background.set(sky.fog);
   const s = world.sky;
   if (s) {
@@ -75,6 +77,8 @@ export interface ShadowOptions {
   /** Depth bias and normal bias in world units, against acne on the voxel ground. */
   bias?: number;
   normalBias?: number;
+  /** Leave every mesh's own cast and receive settings alone: a game's scene has its own (slice 53). */
+  keepFlags?: boolean;
 }
 
 export class SunShadows {
@@ -94,7 +98,7 @@ export class SunShadows {
     this.b = b;
     this.world = world;
     this.camera = camera;
-    this.options = { casts: () => false, margin: 120, bias: -0.00025, normalBias: 0.35, ...options };
+    this.options = { casts: () => false, margin: 120, bias: -0.00025, normalBias: 0.35, keepFlags: false, ...options };
     const T: Three = b.THREE;
     if (b.backend === "webgl2" && T.CSM && T.CSMShader) {
       this.mode = "cascades";
@@ -160,7 +164,7 @@ export class SunShadows {
     sun.visible = false;
     this.csm = new T.CSM({
       camera: this.camera,
-      parent: this.world.scene,
+      parent: rootOf(this.world),
       cascades: level.cascades,
       maxFar: level.far,
       mode: "practical",
@@ -190,6 +194,7 @@ export class SunShadows {
   }
 
   private flagShadows(on: boolean): void {
+    if (this.options.keepFlags) return;
     this.world.scene.traverse((o: any) => {
       if (!o.isMesh) return;
       const lit = (Array.isArray(o.material) ? o.material : [o.material]).some(LIT);
@@ -233,9 +238,11 @@ export class SunShadows {
       if (!o.isMesh) return;
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       const lit = mats.some(LIT);
-      if (o.receiveShadow !== (on && lit)) o.receiveShadow = on && lit;
-      const cast = on && this.options.casts(o);
-      if (o.castShadow !== cast) o.castShadow = cast;
+      if (!this.options.keepFlags) {
+        if (o.receiveShadow !== (on && lit)) o.receiveShadow = on && lit;
+        const cast = on && this.options.casts(o);
+        if (o.castShadow !== cast) o.castShadow = cast;
+      }
       if (!this.csm) return;
       for (const m of mats) {
         if (!LIT(m) || this.adopted.has(m)) continue;
@@ -300,7 +307,8 @@ export class SunShadows {
       return;
     }
     if (!this.csm) return;
-    this.csm.lightDirection.copy(sun.position).normalize().negate();
+    // A light shines from its position to its target, which a game moves with the player.
+    this.csm.lightDirection.copy(sun.position).sub(sun.target?.position ?? ORIGIN).normalize().negate();
     const intensity = sun.intensity;
     for (const l of this.csm.lights) {
       l.intensity = intensity;

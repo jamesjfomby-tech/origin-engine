@@ -1,0 +1,233 @@
+// The height-map showcase (slices 53 to 55): the same small game twice, with one renderer that the
+// page created. Left, the game on its own. Right, the same game after OriginHost.adopt().
+//
+//   ?bench=1        walk the fixed route, then publish window.__originBench
+//   ?workers=off    build everything on the page
+//   ?kill=1         stop every worker while the route runs
+//   ?break=water    make one system fail while it draws
+//   ?on=terrain,sky start with only these systems
+import * as THREE_CORE from "three";
+import { CSM } from "three/addons/csm/CSM.js";
+import { CSMShader } from "three/addons/csm/CSMShader.js";
+import { browserPlatform, configurePlatform } from "@origin-engine/browser";
+import { HOST_SYSTEMS, OriginHost } from "@origin-engine/browser/host";
+import { GenerationPool, registerSurface } from "@origin-engine/browser/workers";
+import { GRAZER, PERSON } from "@origin-engine/browser/characters";
+import { CoverageProbe } from "@origin-engine/browser/renderer";
+import * as ground from "./surface.js";
+import { createGame } from "./game.js";
+import { spawn } from "./spawn.js";
+
+configurePlatform(browserPlatform());
+const THREE = { ...THREE_CORE, CSM, CSMShader };
+const $ = (id) => document.getElementById(id), Q = new URLSearchParams(location.search), BENCH = Q.has("bench");
+const fail = (e) => { $("note").textContent = `Could not run: ${e.message}`; window.__originBench = { error: String(e.stack ?? e) }; };
+
+// ---------- the game's own renderer, camera and people ----------
+const canvas = $("c"), renderer = new THREE.WebGLRenderer({ canvas, antialias: !BENCH });
+renderer.setPixelRatio(BENCH ? 1 : Math.min(devicePixelRatio, 1.75));
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.1;
+renderer.setScissorTest(true);
+const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 4000);
+const walkers = Array.from({ length: 36 }, (_, i) => ({ id: i, rig: i % 3 ? 0 : 1, x: 0, y: 0, z: 0, yaw: 0, color: [[0.35, 0.12, 0.1], [0.12, 0.2, 0.35], [0.3, 0.24, 0.12]][i % 3], graze: i % 3 === 0 }));
+const me = { x: 4, z: 40, yaw: 0, speed: 0, mounted: false, eye: 1.75 };
+let clock = 0, hour = 9.5;
+function moveWalkers(t) {
+  for (const w of walkers) {
+    const a = w.id * 0.7 + t * (w.rig ? 0.03 : 0.11) * (w.id % 2 ? 1 : -1), r = 7 + w.id * 1.6, cx = 6, cz = -30;
+    const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+    w.yaw = Math.atan2(w.x - x, w.z - z);
+    w.x = x; w.z = z; w.y = ground.height(x, z);
+  }
+}
+moveWalkers(0);
+const left = createGame(THREE, walkers), right = createGame(THREE, walkers);
+
+// ---------- what the engine is told ----------
+const surface = registerSurface("ground", ground);
+const pool = Q.get("workers") === "off" ? null : new GenerationPool({ spawn, size: Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2)) });
+const LAYERS = { terrain: "terrain", meadow: "meadow", plants: "plants", water: "water", characters: "characters" };
+const before = {};
+const state = () => ({
+  toneMapping: renderer.toneMapping, exposure: renderer.toneMappingExposure, shadows: renderer.shadowMap.enabled, shadowType: renderer.shadowMap.type, autoClear: renderer.autoClear, autoReset: renderer.info.autoReset, clipping: renderer.localClippingEnabled,
+  fog: [right.scene.fog.color.getHex(), right.scene.fog.near, right.scene.fog.far], background: right.scene.background.getHex(), sun: [right.sun.intensity, right.sun.color.getHex(), right.sun.castShadow], sky: right.sky.intensity,
+  children: right.scene.children.length, csm: [left, right].some((g) => g.tower.material.defines?.USE_CSM !== undefined),
+});
+Object.assign(before, state());
+const only = Q.get("on")?.split(",");
+let host;
+const t0 = performance.now();
+try {
+  host = await OriginHost.adopt({
+    THREE, renderer, scene: right.scene, camera, surface, pool, budgetMs: 4, quality: ["high", "medium", "low", "essential"],
+    lights: { sun: right.sun, sky: right.sky },
+    systems: {
+      terrain: {}, canopy: {}, meadow: { radius: 96, bladesPerCell: 900 }, plants: { cellSize: ground.TREE_CELL },
+      water: { source: { cell: 8, extent: [-900, -1400, 900, 900], bodies: ground.LAKES.map(({ name, level, at }) => ({ name, level, at })) } },
+      characters: { rigs: [PERSON, GRAZER], list: () => walkers, capacity: 64 },
+      sky: {}, weather: { state: "rain" }, shadows: {}, post: {},
+    },
+    on: Object.fromEntries(HOST_SYSTEMS.map((n) => [n, only ? only.includes(n) : n !== "weather"])),
+    // The game hides its own version of whatever the engine draws, and shows it again after a failure.
+    onSwitch: (name, on) => { if (LAYERS[name]) right.own[LAYERS[name]].visible = !on; },
+  });
+} catch (e) { fail(e); throw e; }
+const adoptMs = +(performance.now() - t0).toFixed(1);
+
+// ---------- panel ----------
+const drawPanel = () => {
+  const r = host.report();
+  $("systems").innerHTML = HOST_SYSTEMS.map((n) => `<button type="button" data-s="${n}" aria-pressed="${r.systems[n].on}" class="${r.systems[n].on ? "on" : ""}" title="${r.systems[n].reason.replace(/"/g, "&quot;")}">${n}${r.systems[n].on ? ` <i>${r.systems[n].ms.toFixed(2)}</i>` : r.systems[n].failed ? " <i>failed</i>" : ""}</button>`).join("");
+  $("quality").innerHTML = host.names.names.map((n) => `<button type="button" data-q="${n}" aria-pressed="${n === host.quality}" class="${n === host.quality ? "on" : ""}">${n}</button>`).join("");
+  $("note").textContent = `${r.renderer} ${r.workers} workers. ${r.framesOverBudget} of ${r.frames} frames over ${r.budgetMs} ms.`;
+};
+$("systems").onclick = (e) => { const b = e.target.closest("button"); if (b) { host.set(b.dataset.s, !host.on(b.dataset.s)); drawPanel(); } };
+$("quality").onclick = (e) => { const b = e.target.closest("button"); if (b) { host.setQuality(b.dataset.q); drawPanel(); } };
+$("hour").oninput = (e) => { hour = +e.target.value; };
+
+// ---------- frame ----------
+let W = 0, H = 0;
+const resize = () => {
+  W = innerWidth; H = innerHeight;
+  renderer.setSize(W, H, false);
+  camera.aspect = W / 2 / H;
+  camera.updateProjectionMatrix();
+};
+addEventListener("resize", resize);
+resize();
+const ROUTE = [
+  { name: "Walk", s: 8, speed: 6 }, { name: "Stop", s: 3, speed: 0 }, { name: "Gallop", s: 9, speed: 24, mounted: true }, { name: "Stop again", s: 3, speed: 0 },
+  { name: "Teleport", s: 4, speed: 0, at: [-240, -760] }, { name: "Ride on", s: 6, speed: 16, mounted: true },
+];
+const route = { i: 0, t: 0 };
+const enter = (p) => { if (p.at) [me.x, me.z] = p.at; me.speed = p.speed; me.mounted = !!p.mounted; };
+enter(ROUTE[0]);
+const half = (i) => { const w = Math.floor(W / 2); renderer.setViewport(i * w, 0, w, H); renderer.setScissor(i * w, 0, w, H); };
+const cost = { left: 0, right: 0, frame: 0 };
+function step(dt) {
+  clock += dt;
+  const p = ROUTE[route.i];
+  if ((route.t += dt) >= p.s && !(BENCH && route.i === ROUTE.length - 1)) { route.i = (route.i + 1) % ROUTE.length; route.t = 0; enter(ROUTE[route.i]); if (!BENCH && !route.i) { me.x = 4; me.z = 40; } }
+  me.yaw = Math.sin(clock / 5) * 0.35 + (route.i > 3 ? 2.6 : 0);
+  me.x -= Math.sin(me.yaw) * me.speed * dt;
+  me.z -= Math.cos(me.yaw) * me.speed * dt;
+  const eye = ground.height(me.x, me.z) + (me.mounted ? 2.6 : me.eye);
+  camera.position.set(me.x, Math.max(eye, -1), me.z);
+  camera.rotation.set(-0.06, me.yaw, 0, "YXZ");
+  camera.updateMatrixWorld();
+  moveWalkers(clock);
+}
+function drawLeft() {
+  const a = performance.now();
+  left.update(me.x, me.z);
+  half(0);
+  renderer.render(left.scene, camera);
+  cost.left = performance.now() - a;
+}
+let stats = null;
+function drawRight(dt) {
+  const a = performance.now();
+  right.update(me.x, me.z);
+  host.frame(dt * 1000, { position: { x: me.x, z: me.z }, heading: me.yaw, speed: me.speed, mounted: me.mounted, hour });
+  cost.frame = performance.now() - a;
+  half(1);
+  stats = host.render();
+  cost.right = performance.now() - a;
+}
+
+// ---------- measuring ----------
+const hits = (ox, oy, oz, dx, dy, dz, far) => {
+  for (let t = 0.5; t < far;) {
+    const y = oy + dy * t, h = ground.height(ox + dx * t, oz + dz * t);
+    if (y <= h) return true;
+    if (dy > 0 && y > 260) return false;
+    t += Math.max(0.5, (y - h) * 0.4);
+  }
+  return false;
+};
+const probe = new CoverageProbe(host.backend, { width: 96, maxDistance: 1800, hits });
+const empty = new THREE.Group();
+async function coverage(g, groundGroup) {
+  const vp = renderer.getViewport(new THREE.Vector4()), sc = renderer.getScissor(new THREE.Vector4());
+  const v = await probe.measure({ scene: g.scene, ground: groundGroup, grass: empty, sky: g === right ? host.dome : null }, camera);
+  renderer.setRenderTarget(null); renderer.setViewport(vp); renderer.setScissor(sc); renderer.setScissorTest(true);
+  return v;
+}
+const gl = renderer.getContext();
+/** The right half's pixels, frozen in time. */
+function shot() {
+  half(1); host.render();
+  const w = Math.floor(gl.drawingBufferWidth / 2), h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4);
+  gl.readPixels(w, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  return px;
+}
+const changed = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > 12) n++; return +(n / (a.length / 4)).toFixed(4); };
+async function settle(n) { for (let i = 0; i < n; i++) { drawRight(0.0001); await new Promise(requestAnimationFrame); } }
+
+async function bench() {
+  const rec = { adoptMs, phases: {}, systems: {}, before };
+  const frames = [];
+  let last = null, killed = false;
+  if (Q.has("shot")) { await settle(120); step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
+  await settle(120);
+  for (;;) {
+    const p = ROUTE[route.i], now = await new Promise(requestAnimationFrame), gap = last === null ? null : now - last;
+    last = now;
+    if (Q.has("kill") && route.i === 2 && !killed) { killed = true; pool?.terminate(); }
+    const a = performance.now();
+    step(1 / 60); drawLeft(); drawRight(1 / 60);
+    const f = { phase: p.name, gap, work: performance.now() - a, left: cost.left, right: cost.right, frame: cost.frame, calls: stats.calls, triangles: stats.triangles };
+    if (Q.has("break") && route.i === 2 && host.on(Q.get("break"))) { const s = host.system(Q.get("break")); s.frame = () => { throw new Error("broken on purpose"); }; }
+    if (frames.length % 20 === 0) {
+      f.groundLeft = await coverage(left, left.own.terrain);
+      f.groundRight = await coverage(right, host.group("terrain") ?? right.own.terrain);
+      f.grassLeft = 1 - left.grassMissing(me.x, me.z);
+      f.grassRight = host.system("meadow")?.field.coverage(me.x, me.z, 30) ?? null;
+      last = null; // reading pixels is not the game's frame
+    }
+    frames.push(f);
+    if (route.i === ROUTE.length - 1 && route.t >= p.s) break;
+  }
+  rec.frames = frames;
+  rec.report = host.report();
+  rec.log = host.log;
+  // Every system draws through the host: what its switch changes on screen, at the lake and time frozen.
+  [me.x, me.z, me.yaw] = [84, -150, -0.75]; me.speed = 0; clock = 60;
+  moveWalkers(clock); for (const w of walkers) { w.x += 84; w.z -= 140; w.y = ground.height(w.x, w.z); }
+  camera.position.set(me.x, ground.height(me.x, me.z) + 3, me.z); camera.rotation.set(-0.08, me.yaw, 0, "YXZ"); camera.updateMatrixWorld();
+  if (!Q.has("break")) {
+    for (const n of HOST_SYSTEMS) host.set(n, true);
+    await settle(150);
+    for (const n of HOST_SYSTEMS) {
+      const on = shot(), again = shot();
+      host.set(n, false); await settle(2);
+      const off = shot(), report = host.report().systems[n];
+      const t = performance.now(); host.set(n, true); const backMs = performance.now() - t; await settle(60);
+      rec.systems[n] = { pixelsChangedBySwitch: changed(on, off), pixelsChangedByNothing: changed(on, again), onAgain: host.on(n), switchOnMs: +backMs.toFixed(1), off: report.reason };
+    }
+  }
+  rec.levels = host.names.names.map((n) => { host.setQuality(n); drawRight(0.0001); return { name: n, level: host.level, calls: stats.calls, triangles: stats.triangles }; });
+  host.dispose();
+  rec.after = state();
+  rec.workersAtEnd = rec.report.workers;
+  rec.gpu = (() => { const e = gl.getExtension("WEBGL_debug_renderer_info"); return e ? gl.getParameter(e.UNMASKED_RENDERER_WEBGL) : "unknown"; })();
+  rec.three = THREE.REVISION;
+  rec.viewport = [W, H];
+  window.__originBench = rec;
+}
+
+drawPanel();
+if (BENCH) bench().catch(fail);
+else {
+  let last = performance.now(), n = 0;
+  const loop = (now) => {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    step(dt); drawLeft(); drawRight(dt);
+    if (n++ % 30 === 0) drawPanel();
+    requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+}
+window.__host = host;

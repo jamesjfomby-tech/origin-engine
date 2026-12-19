@@ -40,7 +40,16 @@ export interface ThreeWorld {
   sunLight: any;
   hemiLight: any;
   base: { sun: number; hemi: number; fogFar: number };
+  /** Where a view puts its objects. Default: the scene. A host gives each system a group of its own (slice 53). */
+  root?: any;
+  /** The fog a view may move. Default: the scene's. A host that does not own the game's fog gives a stand-in. */
+  fog?: any;
 }
+
+/** Where a view's objects go. */
+export const rootOf = (world: ThreeWorld): any => world.root ?? world.scene;
+/** The fog a view follows and may change. */
+export const fogOf = (world: ThreeWorld): any => (world.fog === undefined ? world.scene.fog : world.fog);
 
 export interface RenderStats {
   calls: number;
@@ -71,8 +80,11 @@ export class ThreeBackend {
   readonly tintPalette: number[][];
   /** Set when the GPU device is lost, with the browser's reason. */
   lost: string | null = null;
+  /** False when the renderer belongs to a game: dispose() then leaves it alone. */
+  readonly owned: boolean;
 
-  private constructor(THREE: Three, renderer: any, backend: RenderBackend, reason: string, canvas: any) {
+  private constructor(THREE: Three, renderer: any, backend: RenderBackend, reason: string, canvas: any, owned = true) {
+    this.owned = owned;
     this.THREE = THREE;
     this.renderer = renderer;
     this.backend = backend;
@@ -144,6 +156,18 @@ export class ThreeBackend {
     return new ThreeBackend(T, renderer, "webgl2", decision.reason, canvas);
   }
 
+  /**
+   * Draw with a renderer the game already created and keeps (slice 53). Nothing about it is
+   * changed here: not its size, its pixel ratio, its tone mapping or its shadow settings.
+   */
+  static adopt(THREE: Three, renderer: any): ThreeBackend {
+    if (typeof renderer?.render !== "function") throw new Error("adopt() needs the game's three.js renderer.");
+    if (typeof THREE?.BufferGeometry !== "function") throw new Error("adopt() needs the three.js namespace the game's renderer came from.");
+    const backend: RenderBackend = renderer.isWebGPURenderer && renderer.backend?.isWebGPUBackend !== false ? "webgpu" : "webgl2";
+    if (renderer.isWebGPURenderer && !THREE.TSL) throw new Error("A WebGPURenderer needs the three/webgpu namespace with TSL.");
+    return new ThreeBackend(THREE, renderer, backend, `The game's own ${backend === "webgpu" ? "WebGPU" : "WebGL 2"} renderer (three r${THREE.REVISION}).`, renderer.domElement, false);
+  }
+
   private makeBlade(): any {
     const T = this.THREE;
     const g = new T.BufferGeometry();
@@ -210,38 +234,42 @@ export class ThreeBackend {
     const sunLight = new T.DirectionalLight(s.color, s.intensity);
     sunLight.position.set(...s.position);
     scene.add(sunLight);
-    let sky = null;
-    if (options.sky) {
-      const radius = options.sky.radius ?? 3500;
-      const geo = new T.SphereGeometry(radius, 24, 16);
-      const top = new T.Color(options.sky.top);
-      const mid = new T.Color(options.sky.mid);
-      const hor = new T.Color(options.sky.horizon);
-      const cols: number[] = [];
-      const c = new T.Color();
-      const clamp = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
-      for (let i = 0; i < geo.attributes.position.count; i++) {
-        const y = geo.attributes.position.getY(i) / radius;
-        if (y > 0.08) c.copy(mid).lerp(top, clamp((y - 0.08) / 0.5));
-        else c.copy(hor).lerp(mid, clamp((y + 0.02) / 0.1));
-        cols.push(c.r, c.g, c.b);
-      }
-      geo.setAttribute("color", new T.Float32BufferAttribute(cols, 3));
-      sky = new T.Mesh(geo, new T.MeshBasicMaterial({ vertexColors: true, side: T.BackSide, fog: false, depthWrite: false }));
-      sky.renderOrder = -1;
-      sky.frustumCulled = false;
-      if (s.disc) {
-        const disc = new T.Mesh(new T.CircleGeometry(radius * 0.043, 32), new T.MeshBasicMaterial({ color: s.disc, fog: false }));
-        disc.position.set(s.position[0] * 4, s.position[1] * 2.3, s.position[2] * 5);
-        disc.lookAt(0, 0, 0);
-        sky.add(disc);
-      }
-      scene.add(sky);
-    }
+    const sky = options.sky ? this.skyDome({ ...options.sky, disc: s.disc, sun: s.position }) : null;
+    if (sky) scene.add(sky);
     const ground = new T.Group();
     const grass = new T.Group();
     scene.add(ground, grass);
     return { scene, ground, grass, sky, sunLight, hemiLight, base: { sun: s.intensity, hemi: h.intensity, fogFar: scene.fog.far } };
+  }
+
+  /** The sky: a large sphere with vertex colours (applySky() repaints it) and the sun's disc. */
+  skyDome(o: { top: string; mid: string; horizon: string; radius?: number; disc?: string; sun?: [number, number, number] }): any {
+    const T = this.THREE, sun = o.sun ?? [0, 1, 0];
+    const radius = o.radius ?? 3500;
+    const geo = new T.SphereGeometry(radius, 24, 16);
+    const top = new T.Color(o.top);
+    const mid = new T.Color(o.mid);
+    const hor = new T.Color(o.horizon);
+    const cols: number[] = [];
+    const c = new T.Color();
+    const clamp = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
+    for (let i = 0; i < geo.attributes.position.count; i++) {
+      const y = geo.attributes.position.getY(i) / radius;
+      if (y > 0.08) c.copy(mid).lerp(top, clamp((y - 0.08) / 0.5));
+      else c.copy(hor).lerp(mid, clamp((y + 0.02) / 0.1));
+      cols.push(c.r, c.g, c.b);
+    }
+    geo.setAttribute("color", new T.Float32BufferAttribute(cols, 3));
+    const sky = new T.Mesh(geo, new T.MeshBasicMaterial({ vertexColors: true, side: T.BackSide, fog: false, depthWrite: false }));
+    sky.renderOrder = -1;
+    sky.frustumCulled = false;
+    if (o.disc) {
+      const disc = new T.Mesh(new T.CircleGeometry(radius * 0.043, 32), new T.MeshBasicMaterial({ color: o.disc, fog: false }));
+      disc.position.set(sun[0] * 4, sun[1] * 2.3, sun[2] * 5);
+      disc.lookAt(0, 0, 0);
+      sky.add(disc);
+    }
+    return sky;
   }
 
   /** LightingService plan: key light scales both lights; fog density shortens the fog. */
@@ -323,7 +351,9 @@ export class ThreeBackend {
   }
 
   dispose(): void {
-    this.renderer.dispose();
+    this.bladeGeometry.dispose?.();
+    this.grassMaterial.dispose?.();
+    if (this.owned) this.renderer.dispose();
   }
 }
 

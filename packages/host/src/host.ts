@@ -1,0 +1,377 @@
+/**
+ * OriginHost (slice 53): the engine's drawing systems inside a game that already has a renderer,
+ * a scene, a camera and a render loop, and keeps all four.
+ *
+ *   const origin = await OriginHost.adopt({ THREE, renderer, scene, camera, surface, systems });
+ *   origin.frame(dtMs, { position, heading, speed, mounted }); // before the game's render
+ *   origin.render();                                           // in place of renderer.render()
+ *
+ * Rules:
+ *  - Every system draws in a named group of its own ("origin terrain", "origin meadow", …) and has
+ *    its own switch. A system that is off costs nothing: it is built when it is first switched on
+ *    and taken down when it is switched off.
+ *  - The game's property stays the game's. The renderer's settings, the scene's fog and background
+ *    and the game's lights are put back when the system that needed them goes off, and renderer
+ *    state a draw touches is put back after the draw.
+ *  - A system that throws is switched off, its group is removed, the reason is recorded and the
+ *    game is told (onSwitch), so the game can show its own again. The rest keep running.
+ *  - The game's rays do not hit the engine's meshes. A game that gathers meshes into a list of its
+ *    own must leave these groups out (userData.host marks them).
+ *  - Work before the draw shares one budget (budgetMs). Systems run in a fixed order, the ground
+ *    first; each is told what is left, and each always gets to do its smallest step, so a busy
+ *    frame delays detail and never starves the ground.
+ */
+import type { WorldSpec } from "../../terrain/src/surface.ts";
+import { overcast, steadyWeather, weatherLook, type WeatherCycle, type WeatherKind, type WeatherLook, type WeatherState } from "../../lighting/src/weather.ts";
+import { skyAt, type SkyState } from "../../lighting/src/index.ts";
+import { qualityNames, type QualityNames } from "../../experience/src/quality-names.ts";
+import { surfaceFor } from "../../workers/src/jobs.ts";
+import type { GenerationPool } from "../../workers/src/pool.ts";
+import { ThreeBackend, type RenderStats, type ThreeWorld } from "../../renderer/src/three.ts";
+import { BUILDERS, type HostSystem, type SystemConfigs } from "./systems.ts";
+
+type Three = any;
+
+/** In the order they run: the ground before what stands on it, light before what reflects it. */
+export const HOST_SYSTEMS = ["terrain", "canopy", "meadow", "plants", "water", "characters", "sky", "weather", "shadows", "post"] as const;
+export type HostSystemName = (typeof HOST_SYSTEMS)[number];
+
+/** Where the player is this frame. Heading 0 looks along −z; forward is (−sin h, −cos h). */
+export interface Traveler {
+  position: { x: number; y?: number; z: number };
+  heading?: number;
+  /** Metres a second. */
+  speed?: number;
+  mounted?: boolean;
+  /** Hour of the game's day, 0 to 24, for sky, water and haze. */
+  hour?: number;
+}
+
+export interface HostFrame {
+  dtMs: number;
+  /** Seconds since the host started. */
+  time: number;
+  n: number;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vz: number;
+  speed: number;
+  mounted: boolean;
+  hour: number;
+}
+
+export interface HostOptions {
+  THREE: Three;
+  renderer: any;
+  scene: any;
+  camera: any;
+  /** Main-thread time the systems may use before each draw, ms. */
+  budgetMs?: number;
+  /** The ground: the name registerSurface() gave the game's module, or one of the engine's specs. */
+  surface: WorldSpec;
+  /** Workers to build ground, grass and plants in. Without it (or when all die) the page builds them. */
+  pool?: GenerationPool | null;
+  /** What each system needs. A system left out cannot be switched on. */
+  systems: SystemConfigs;
+  /** Which of them start switched on. Default: every one that is configured. */
+  on?: Partial<Record<HostSystemName, boolean>>;
+  /** The game's main light and sky light. Default: the first of each kind in the scene. */
+  lights?: { sun?: any; sky?: any };
+  /** Detail, 0 (richest) to 4. Usually the governor's level. */
+  level?: number;
+  /** The game's own words for the levels, richest first. */
+  quality?: readonly string[];
+  /** Called when a system goes on or off, so the game can hide or show its own. */
+  onSwitch?: (name: HostSystemName, on: boolean, reason: string) => void;
+}
+
+export interface SystemReport {
+  on: boolean;
+  /** Why it is off, or what it fell back to. */
+  reason: string;
+  failed: boolean;
+  buildMs: number;
+  /** Main-thread time in frame(): smoothed, and the most in one frame since it went on. */
+  ms: number;
+  maxMs: number;
+  stats: Record<string, unknown>;
+}
+
+interface Slot {
+  system: HostSystem | null;
+  group: any;
+  report: SystemReport;
+}
+
+const clock = () => performance.now();
+
+export class OriginHost {
+  readonly THREE: Three;
+  readonly backend: ThreeBackend;
+  readonly scene: any;
+  /** The game may replace its camera: set this too. */
+  camera: any;
+  readonly surface: ReturnType<typeof surfaceFor>;
+  readonly surfaceRef: WorldSpec;
+  readonly pool: GenerationPool | null;
+  readonly config: SystemConfigs;
+  readonly names: QualityNames;
+  budgetMs: number;
+  level: number;
+  /** The game's lights (they light the engine's systems too). */
+  readonly lights: { sun: any; sky: any };
+  /**
+   * The light of the hour, kept apart from the game's scene: applySky() and weather work on these,
+   * and only the sky system copies them onto the game's lights, fog and background.
+   */
+  readonly own: { sun: any; hemi: any; fog: any };
+  /** The sky dome, while the sky system is on. */
+  dome: any = null;
+  sky: SkyState;
+  weather: { state: WeatherState; look: WeatherLook } | null = null;
+  readonly stats = { frames: 0, /** Frames whose work before the draw went over the budget. */ over: 0, lastMs: 0, maxMs: 0 };
+  readonly log: { time: number; system: HostSystemName; on: boolean; reason: string }[] = [];
+  last: HostFrame;
+  private slots = new Map<HostSystemName, Slot>();
+  private onSwitch?: HostOptions["onSwitch"];
+  private disposed = false;
+
+  /** Attach to a game. Systems that cannot start are reported, not thrown: the game goes on. */
+  static async adopt(options: HostOptions): Promise<OriginHost> {
+    // A WebGPU renderer knows its real backend only after init().
+    if (options.renderer?.isWebGPURenderer && options.renderer.hasInitialized?.() === false) await options.renderer.init();
+    return new OriginHost(options);
+  }
+
+  private constructor(o: HostOptions) {
+    const T = (this.THREE = o.THREE);
+    if (!o.scene?.isScene) throw new Error("adopt() needs the game's scene.");
+    if (!o.camera?.isCamera) throw new Error("adopt() needs the game's camera.");
+    this.backend = ThreeBackend.adopt(T, o.renderer);
+    this.scene = o.scene;
+    this.camera = o.camera;
+    this.surfaceRef = o.surface;
+    this.surface = surfaceFor(o.surface);
+    this.pool = o.pool ?? null;
+    this.config = o.systems;
+    this.budgetMs = o.budgetMs ?? 4;
+    this.level = o.level ?? 0;
+    this.names = qualityNames(o.quality ?? ["highest", "high", "medium", "low", "lowest"]);
+    this.onSwitch = o.onSwitch;
+    let sun = o.lights?.sun, hemi = o.lights?.sky;
+    this.scene.traverse((x: any) => {
+      if (x.isDirectionalLight) sun ??= x;
+      else if (x.isHemisphereLight) hemi ??= x;
+    });
+    this.lights = { sun: sun ?? new T.DirectionalLight("#ffffff", 0), sky: hemi ?? new T.HemisphereLight("#ffffff", "#808080", 0) };
+    this.own = { sun: new T.DirectionalLight(), hemi: new T.HemisphereLight(), fog: new T.Fog("#b9cde0", 260, 2400) };
+    this.sky = skyAt(12);
+    const p = this.camera.position;
+    this.last = { dtMs: 0, time: 0, n: 0, x: p.x, y: p.y, z: p.z, vx: 0, vz: 0, speed: 0, mounted: false, hour: 12 };
+    for (const name of HOST_SYSTEMS) {
+      const configured = !!this.config[name];
+      this.slots.set(name, { system: null, group: null, report: { on: false, reason: configured ? "Not switched on." : "Not set up by the game.", failed: false, buildMs: 0, ms: 0, maxMs: 0, stats: {} } });
+    }
+    for (const name of HOST_SYSTEMS) if (this.config[name] && (o.on ? o.on[name] : true)) this.set(name, true);
+  }
+
+  on(name: HostSystemName): boolean {
+    return this.slots.get(name)!.report.on;
+  }
+
+  /** The group a system draws in, while it is on. */
+  group(name: HostSystemName): any | null {
+    return this.slots.get(name)?.group ?? null;
+  }
+
+  /** The running system, for its own controls (views, fields, maps). */
+  system<T extends HostSystem = HostSystem>(name: HostSystemName): T | null {
+    return (this.slots.get(name)?.system as T) ?? null;
+  }
+
+  /** Switch one system. Returns whether it is on afterwards. */
+  set(name: HostSystemName, on: boolean, reason = on ? "Switched on by the game." : "Switched off by the game."): boolean {
+    const slot = this.slots.get(name);
+    if (!slot) throw new Error(`There is no system called "${name}".`);
+    if (slot.report.on === on || this.disposed) return slot.report.on;
+    if (!on) {
+      this.takeDown(name, slot, reason, false);
+      return false;
+    }
+    if (!this.config[name]) return false;
+    const T = this.THREE, t0 = clock();
+    const group = (slot.group = new T.Group());
+    group.name = `origin ${name}`;
+    group.userData.host = true;
+    // The game's rays pass through: the ground alone is tens of thousands of triangles to the horizon,
+    // and the game knows its heights without hitting them. (false stops three.js going into the group.)
+    group.raycast = () => false;
+    this.scene.add(group);
+    try {
+      slot.system = BUILDERS[name](this, this.worldFor(name, group));
+      slot.system.level?.(this.level);
+    } catch (error) {
+      this.takeDown(name, slot, `Could not start: ${(error as Error).message}`, true);
+      return false;
+    }
+    slot.report = { on: true, reason: slot.system.reason ?? reason, failed: false, buildMs: +(clock() - t0).toFixed(2), ms: 0, maxMs: 0, stats: {} };
+    this.note(name, true, slot.report.reason);
+    return true;
+  }
+
+  /** What a view is given: the game's scene, the system's group to draw in, and the host's own light. */
+  private worldFor(_name: HostSystemName, group: any): ThreeWorld {
+    const host = this;
+    return {
+      scene: this.scene, root: group, ground: group, grass: group, fog: this.own.fog,
+      get sky() { return host.dome; },
+      sunLight: this.own.sun, hemiLight: this.own.hemi, base: { sun: 1, hemi: 1, fogFar: this.own.fog.far },
+    };
+  }
+
+  private takeDown(name: HostSystemName, slot: Slot, reason: string, failed: boolean): void {
+    try {
+      slot.system?.dispose();
+    } catch (error) {
+      reason += ` (It also failed to clean up: ${(error as Error).message})`;
+    }
+    slot.system = null;
+    if (slot.group) this.scene.remove(slot.group);
+    slot.group = null;
+    const told = slot.report.on || failed;
+    slot.report = { ...slot.report, on: false, reason, failed };
+    if (told) this.note(name, false, reason);
+  }
+
+  private note(system: HostSystemName, on: boolean, reason: string): void {
+    this.log.push({ time: +this.last.time.toFixed(2), system, on, reason });
+    if (this.log.length > 200) this.log.shift();
+    this.onSwitch?.(system, on, reason);
+  }
+
+  private guard(name: HostSystemName, slot: Slot, work: (s: HostSystem) => void): void {
+    try {
+      work(slot.system!);
+    } catch (error) {
+      this.takeDown(name, slot, `Stopped: ${(error as Error).message}`, true);
+    }
+  }
+
+  /** Detail level, 0 (richest) to 4: give it the governor's level whenever that changes. */
+  setLevel(level: number): void {
+    this.level = Math.max(0, Math.min(this.names.levels - 1, Math.round(level)));
+    for (const [name, slot] of this.slots) if (slot.system?.level) this.guard(name, slot, (s) => s.level!(this.level));
+  }
+
+  /** The same in the game's own words. */
+  setQuality(name: string): void {
+    this.setLevel(this.names.levelOf(name));
+  }
+
+  get quality(): string {
+    return this.names.nameOf(this.level);
+  }
+
+  /** The size of the part of the screen the game draws in, in CSS pixels. */
+  viewport(): [number, number, number, number] {
+    const v = this.backend.renderer.getViewport?.(new this.THREE.Vector4());
+    return v ? [v.x, v.y, v.z, v.w] : [0, 0, 1, 1];
+  }
+
+  /** Before each draw, after the game has moved its camera and its lights. */
+  frame(dtMs: number, traveler: Traveler): void {
+    if (this.disposed) return;
+    const t0 = clock(), p = traveler.position, speed = traveler.speed ?? 0, h = traveler.heading ?? 0, last = this.last;
+    const f: HostFrame = (this.last = {
+      dtMs, time: last.time + Math.max(0, dtMs) / 1000, n: last.n + 1, x: p.x, y: p.y ?? this.surface.height(p.x, p.z), z: p.z,
+      vx: -Math.sin(h) * speed, vz: -Math.cos(h) * speed, speed, mounted: !!traveler.mounted, hour: traveler.hour ?? last.hour,
+    });
+    this.pool?.tick();
+    this.light(f);
+    for (const [name, slot] of this.slots) {
+      if (!slot.system?.frame) continue;
+      const a = clock();
+      this.guard(name, slot, (s) => s.frame!(f, Math.max(0.2, this.budgetMs - (a - t0))));
+      const ms = clock() - a, r = slot.report;
+      r.ms += (ms - r.ms) * (r.ms ? 0.05 : 1);
+      r.maxMs = Math.max(r.maxMs, ms);
+    }
+    const ms = (this.stats.lastMs = clock() - t0);
+    this.stats.frames++;
+    this.stats.maxMs = Math.max(this.stats.maxMs, ms);
+    if (ms > this.budgetMs) this.stats.over++;
+  }
+
+  /** The hour's light, under the weather when weather is on. Everything that shows the sky reads it. */
+  private light(f: HostFrame): void {
+    const s = this.config.sky, w = this.config.weather;
+    const clear = { fogNear: s?.fog?.near ?? 260, fogFar: s?.fog?.far ?? 2400 };
+    let sky = skyAt(f.hour, { peak: s?.peak, azimuth: s?.azimuth });
+    this.weather = null;
+    if (w && this.on("weather")) {
+      const state = typeof w.state === "function" ? w.state(f.time) : typeof w.state === "string" ? steadyWeather(w.state as WeatherKind, f.time) : (w.state as WeatherCycle).at(f.time);
+      const look = weatherLook(state, clear);
+      this.weather = { state, look };
+      sky = overcast(sky, state, look);
+    }
+    this.sky = sky;
+    this.own.fog.near = clear.fogNear;
+    this.own.fog.far = clear.fogFar;
+  }
+
+  /**
+   * Draw the game's scene: shadows, reflections and post-processing around one render of it.
+   * In place of renderer.render(scene, camera), in the same viewport. Renderer state is put back.
+   */
+  render(): RenderStats {
+    const r = this.backend.renderer, rect = this.viewport();
+    const saved = { autoReset: r.info?.autoReset, autoClear: r.autoClear, scissor: r.getScissorTest?.(), box: r.getScissor?.(new this.THREE.Vector4()), target: r.getRenderTarget?.() ?? null };
+    // Extra passes count towards the frame, as they cost it. A game that resets by hand keeps its count.
+    if (saved.autoReset) {
+      r.info.autoReset = false;
+      r.info.reset();
+    }
+    try {
+      for (const [name, slot] of this.slots) if (slot.system?.before) this.guard(name, slot, (s) => s.before!(rect, this.last.time));
+      let drawn = false;
+      const post = this.slots.get("post")!;
+      if (post.system?.draw) {
+        this.guard("post", post, (s) => s.draw!(rect));
+        drawn = !!post.system;
+      }
+      if (!drawn) {
+        if (this.dome) this.dome.position.copy(this.camera.position);
+        r.render(this.scene, this.camera);
+      }
+    } finally {
+      if (saved.target !== (r.getRenderTarget?.() ?? null)) r.setRenderTarget(saved.target);
+      r.setViewport?.(rect[0], rect[1], rect[2], rect[3]);
+      if (saved.box) r.setScissor(saved.box);
+      r.setScissorTest?.(saved.scissor);
+      r.autoClear = saved.autoClear;
+      if (r.info) r.info.autoReset = saved.autoReset;
+    }
+    const i = r.info?.render ?? {};
+    return { calls: i.drawCalls ?? i.calls ?? 0, triangles: i.triangles ?? 0 };
+  }
+
+  /** What runs, why, and what it costs: for a panel, a log or a bug report. */
+  report(): { renderer: string; three: string; level: number; quality: string; budgetMs: number; frames: number; framesOverBudget: number; maxMs: number; workers: number; systems: Record<HostSystemName, SystemReport> } {
+    const systems = {} as Record<HostSystemName, SystemReport>;
+    for (const [name, slot] of this.slots) systems[name] = { ...slot.report, reason: slot.system?.reason ?? slot.report.reason, ms: +slot.report.ms.toFixed(3), maxMs: +slot.report.maxMs.toFixed(2), stats: slot.system?.stats?.() ?? {} };
+    return {
+      renderer: this.backend.reason, three: String(this.THREE.REVISION), level: this.level, quality: this.quality, budgetMs: this.budgetMs,
+      frames: this.stats.frames, framesOverBudget: this.stats.over, maxMs: +this.stats.maxMs.toFixed(2), workers: this.pool?.workersAlive ?? 0, systems,
+    };
+  }
+
+  /** Take everything down and leave the game's renderer, scene and lights as they were. */
+  dispose(): void {
+    if (this.disposed) return;
+    for (const name of [...HOST_SYSTEMS].reverse()) this.set(name, false, "The host was closed.");
+    this.disposed = true;
+    this.backend.dispose();
+  }
+}

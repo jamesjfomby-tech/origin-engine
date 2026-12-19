@@ -1,8 +1,9 @@
 /**
  * Generation jobs: the work a worker does, as pure functions of serializable input.
  *
- * Every job names the world by its SurfaceSpec, so the worker rebuilds exactly the height,
- * colour and grass-density functions the main thread uses. The functions that fill ladder
+ * Every job names the world: by its SurfaceSpec, from which the worker rebuilds exactly the
+ * height, colour and grass-density functions the main thread uses, or by the name of a game's
+ * own surface module, which the game registered in its worker and on the page (slice 54). The functions that fill ladder
  * rows and grass blades are the same ones HorizonLadder and GrassField call, so a cell or a
  * level built in a worker is bit-for-bit the one the main thread would have built.
  *
@@ -10,17 +11,23 @@
  * thread without a copy.
  */
 import { fillLadderRows, gridNormals } from "../../terrain/src/horizon.ts";
-import { makeSurface, type SurfaceSpec } from "../../terrain/src/surface.ts";
+import { gameSurface, makeSurface, type GameSurface, type ResolvedSurface, type WorldSpec } from "../../terrain/src/surface.ts";
 import { bladeMatrices, bladeTints, generateGrassBlades } from "../../vegetation/src/field.ts";
+import { canopyShell, generatePlants, type ForestSpec, type PlantSkips } from "../../vegetation/src/plants.ts";
 import { fieldFor, meshChunk } from "../../voxel/src/mesh.ts";
 import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
 import { bakeSurface, type BakedSurface, type SurfaceMaterial } from "../../materials/src/surfaces.ts";
 import type { VoxelChunkJob, VoxelChunkResult } from "../../voxel/src/world.ts";
 
-export interface LadderJob {
-  kind: "ladder";
+/** "canopy" is the far forest's shell over the same ground, kept apart so each goes back to its own ladder. */
+export type LadderKind = "ladder" | "canopy";
+
+export interface LadderJob<K extends LadderKind = "ladder"> {
+  kind: K;
+  /** For a canopy: the engine's forest. Without it the game's density("tree", x, z) decides. */
+  forest?: ForestSpec;
   id: number;
-  surface: SurfaceSpec;
+  surface: WorldSpec;
   level: number;
   cx: number;
   cz: number;
@@ -31,7 +38,7 @@ export interface LadderJob {
 export interface GrassJob {
   kind: "grass";
   id: number;
-  surface: SurfaceSpec;
+  surface: WorldSpec;
   cx: number;
   cz: number;
   cellSize: number;
@@ -39,6 +46,29 @@ export interface GrassJob {
   seed: number;
   /** Linear RGB tint palette for blades; when given, the job also returns instance data. */
   tints?: number[][];
+}
+
+/** One cell of trees, bushes and ferns. */
+export interface PlantsJob {
+  kind: "plants";
+  id: number;
+  surface: WorldSpec;
+  cx: number;
+  cz: number;
+  cellSize: number;
+  forest: ForestSpec;
+  perCell: { trees: number; bushes: number; ferns: number };
+}
+
+export interface PlantsResult {
+  kind: "plants";
+  id: number;
+  cx: number;
+  cz: number;
+  plants: Float32Array;
+  count: number;
+  skipped: PlantSkips;
+  ms: number;
 }
 
 export interface VoxelJob extends VoxelChunkJob {
@@ -86,10 +116,10 @@ export interface SurfaceResult extends BakedSurface {
 }
 
 /** `shared`: answer in shared memory if possible. */
-export type GenerationJob = (LadderJob | GrassJob | VoxelJob | MaskJob | SurfaceJob) & { shared?: boolean };
+export type GenerationJob = (LadderJob | LadderJob<"canopy"> | GrassJob | PlantsJob | VoxelJob | MaskJob | SurfaceJob) & { shared?: boolean };
 
-export interface LadderResult {
-  kind: "ladder";
+export interface LadderResult<K extends LadderKind = LadderKind> {
+  kind: K;
   id: number;
   level: number;
   cx: number;
@@ -113,14 +143,32 @@ export interface GrassResult {
   ms: number;
 }
 
-export type GenerationResult = LadderResult | GrassResult | VoxelResult | MaskResult | SurfaceResult;
+export type GenerationResult = LadderResult<"ladder"> | LadderResult<"canopy"> | GrassResult | PlantsResult | VoxelResult | MaskResult | SurfaceResult;
 
-const surfaces = new Map<string, ReturnType<typeof makeSurface>>();
-function surfaceFor(spec: SurfaceSpec) {
+const surfaces = new Map<string, ResolvedSurface>();
+const games = new Map<string, ResolvedSurface>();
+
+/**
+ * Make a game's own surface module known by name on this thread. The page and the game's worker
+ * both call it with the same module, so a cell built in either is the same bytes.
+ */
+export function registerSurface(name: string, module: GameSurface): { game: string } {
+  games.set(name, gameSurface(module));
+  return { game: name };
+}
+
+/** The ground a job or a main-thread field works on. Throws for a game surface nobody registered here. */
+export function surfaceFor(spec: WorldSpec): ResolvedSurface {
+  if ("game" in spec) {
+    const g = games.get(spec.game);
+    if (!g) throw new Error(`The game surface "${spec.game}" is not registered on this thread.`);
+    return g;
+  }
   const key = JSON.stringify(spec);
   let s = surfaces.get(key);
   if (!s) {
-    s = makeSurface(spec);
+    const made = makeSurface(spec);
+    s = { height: made.height, color: made.color, density: made.density, species: (name, x, z) => (name === "grass" ? made.density(x, z) : 0), trees: null };
     surfaces.set(key, s);
   }
   return s;
@@ -162,14 +210,15 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
     return { result, transfer };
   }
   const surface = surfaceFor(job.surface);
-  if (job.kind === "ladder") {
+  if (job.kind === "ladder" || job.kind === "canopy") {
+    const drawn = job.kind === "ladder" ? surface : canopyShell(job.forest ?? ((x, z) => surface.species("tree", x, z)), surface.height);
     const stride = job.gridCells + 1;
     const count = stride * stride * 3;
     const grid = { cx: job.cx, cz: job.cz, positions: new Float32Array(count), colors: new Float32Array(count) };
-    fillLadderRows(grid, job.level, job.gridCells, job.spacing, 0, stride, surface.height, surface.color);
+    fillLadderRows(grid, job.level, job.gridCells, job.spacing, 0, stride, drawn.height, drawn.color);
     const normals = gridNormals(grid.positions, stride, job.spacing, new Float32Array(count));
-    const result: LadderResult = {
-      kind: "ladder",
+    const result = {
+      kind: job.kind,
       id: job.id,
       level: job.level,
       cx: job.cx,
@@ -178,8 +227,16 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
       colors: grid.colors,
       normals,
       ms: clock() - t0,
-    };
+    } as LadderResult<"ladder"> | LadderResult<"canopy">;
     return { result, transfer: [grid.positions.buffer as ArrayBuffer, grid.colors.buffer as ArrayBuffer, normals.buffer as ArrayBuffer] };
+  }
+  if (job.kind === "plants") {
+    const game = "game" in job.surface;
+    const g = generatePlants(job.cx, job.cz, {
+      forest: job.forest, height: surface.height, cellSize: job.cellSize, perCell: job.perCell,
+      sites: surface.trees ?? undefined, species: game ? surface.species : undefined,
+    });
+    return { result: { kind: "plants", id: job.id, cx: job.cx, cz: job.cz, ...g, ms: clock() - t0 }, transfer: [g.plants.buffer as ArrayBuffer] };
   }
   const { blades, count } = generateGrassBlades(job.cx, job.cz, job.cellSize, job.bladesPerCell, job.seed, surface.height, surface.density);
   const result: GrassResult = { kind: "grass", id: job.id, cx: job.cx, cz: job.cz, bladesPerCell: job.bladesPerCell, blades, count, ms: 0 };
@@ -231,4 +288,17 @@ export function installWorker(scope: { onmessage: unknown; postMessage: (m: unkn
       scope.postMessage({ kind: "error", id: event.data?.id, message: (error as Error).message }, []);
     }
   };
+}
+
+/**
+ * The whole of a game's own worker file (slice 54): make the game's surfaces known here by name
+ * and answer jobs. The page calls registerSurface() with the same names and modules.
+ *
+ *   import { startWorker } from "@origin-engine/browser/workers";
+ *   import * as ground from "./my-ground.js";
+ *   startWorker({ ground });
+ */
+export function startWorker(games: Record<string, GameSurface>, scope: Parameters<typeof installWorker>[0] = globalThis as never): void {
+  for (const [name, module] of Object.entries(games)) registerSurface(name, module);
+  installWorker(scope);
 }

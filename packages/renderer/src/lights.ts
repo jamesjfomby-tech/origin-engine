@@ -14,6 +14,7 @@
  */
 import { LIGHT_CELL, LIGHT_GRID, LightField, MAX_LIGHTS, MAX_SHADOW_LIGHTS, type LightLevel } from "../../lighting/src/lights.ts";
 import type { ThreeBackend, ThreeWorld } from "./three.ts";
+import { rootOf } from "./three.ts";
 
 const FEW = 4;
 
@@ -97,7 +98,7 @@ export class LightView {
     this.uniforms = { tLights: { value: rows }, tLightGrid: { value: grid }, uLights: { value: new T.Vector3() } };
     this.group = new T.Group();
     this.group.name = "moving lights";
-    world.scene.add(this.group);
+    rootOf(world).add(this.group);
     if (!options.few && this.gpu) {
       if (T.ClusteredLighting && b.renderer && "lighting" in b.renderer) {
         if (!(b.renderer.lighting instanceof T.ClusteredLighting)) b.renderer.lighting = new T.ClusteredLighting(MAX_LIGHTS, 32, 24, 16);
@@ -235,7 +236,7 @@ export class LightView {
   }
 
   dispose(): void {
-    this.world.scene.remove(this.group);
+    this.group.parent?.remove(this.group);
     for (const l of this.lamps) l.dispose();
     this.uniforms.tLights.value.dispose();
     this.uniforms.tLightGrid.value.dispose();

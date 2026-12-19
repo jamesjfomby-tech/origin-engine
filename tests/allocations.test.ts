@@ -62,8 +62,8 @@ test("three hundred walking characters allocate less than 100 bytes each a frame
   const view = { x: 0, y: 1.8, z: 0, fx: 0, fz: -1 };
   for (const [name, rigs] of [["models", models], ["procedural", [PERSON, GRAZER]]] as const) for (const level of CHARACTER_LEVELS) {
     const crowd = new Crowd(rigs, 400), list = Array.from({ length: 300 }, (_, i) => ({ id: i, rig: i % rigs.length, x: (i % 20) * 3 - 30, y: 0, z: -5 - Math.floor(i / 20) * 5, yaw: 0, color: [1, 1, 1] as [number, number, number] }));
-    // It was 364,900 at most.
-    within(`${name}, ${level.name}`, bytesPerCall(() => { for (const c of list) c.z -= 0.03; crowd.update(list, view, 1 / 60, level); }, { warm: 1000, calls: 30, batches: 20 }), 30000);
+    // It was 364,900 at most. 4,000 frames first: before that, Node 22 measures its compiler (181,497), not this code.
+    within(`${name}, ${level.name}`, bytesPerCall(() => { for (const c of list) c.z -= 0.03; crowd.update(list, view, 1 / 60, level); }, { warm: 4000, calls: 30, batches: 20 }), 30000);
   }
 });
 

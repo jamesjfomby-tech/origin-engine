@@ -33,7 +33,8 @@ Node.js 22 or newer.
 npm install            # three.js (MIT) for the renderer, esbuild for the browser build
 npm test
 npm run example
-npm run build:browser  # dist/showcase.html and dist/voxel.html: one file each, no network
+npm run build:browser  # dist/showcase.html, dist/voxel.html and dist/heightmap.html: one file each, no network
+npm run pack:package   # dist/origin-engine-<version>.tgz: the package a game installs (not on npm yet)
 ```
 
 ## What 0.1 actually does
@@ -75,6 +76,7 @@ Results so far come from headless Chromium with software rendering (SwiftShader)
 - **Adaptive learner** (`packages/intelligence/src/adaptive.ts`). Predicts each strategy's cost from what is on screen, re-explores when the device drifts, and keeps quality, pin and frame-limit rules.
 - **Learner memory** (`packages/intelligence/src/memory.ts`). What the engine learns is signed and saved per device and per zone, and restored on the next launch, so it never starts from the beginning. Bad or tampered saves are refused and play starts fresh.
 - **Real signatures** (`packages/intelligence/src/signing.ts`). Ed25519 for collective policies and hardware profiles.
+- **Inside an existing game.** `dist/heightmap.html` is a small three.js game drawn twice: on its own, and after `OriginHost.adopt()` joined its renderer, scene and camera. Every system has its own switch and hands back to the game if it fails. `npm run bench:heightmap` measures it; `npm run pack:package` makes the `@origin-engine/browser` package a game installs (see `tools/build-package/PACKAGE_README.md`).
 - **Browser kit and showcase.** `npm run build:browser` writes `dist/origin-engine.browser.js` (no bundler, no install) and `dist/showcase.html`, a side-by-side benchmark against the usual streaming pattern under the same per-frame budget.
 
 The two baselines the showcase and tests compare against (`RebuildingGrass`, `ChunkStreamer`) are kept for benchmarks only.

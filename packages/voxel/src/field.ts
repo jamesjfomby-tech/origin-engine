@@ -1,7 +1,7 @@
 /**
  * Voxel field: the world as a signed density, described by plain data.
  *
- * OrigOath is a voxel game: ground can be dug, built on and tunnelled through, so a height
+ * Voxel worlds: ground can be dug, built on and tunnelled through, so a height
  * function is not enough. The field is positive inside solid ground and negative in air, and
  * close to a signed distance in world units near the surface, which keeps meshes smooth and
  * collision exact.

@@ -24,6 +24,7 @@
 import type { SkyState } from "../../lighting/src/index.ts";
 import type { Cascade, WaterBody, WaterMesh } from "../../water/src/index.ts";
 import type { ThreeBackend, ThreeWorld } from "./three.ts";
+import { rootOf, fogOf } from "./three.ts";
 import type { WaterLevel } from "./visual.ts";
 
 type Three = any;
@@ -287,7 +288,7 @@ export class WaterView {
       this.floods.visible = false;
       this.group.add(this.floods);
     }
-    world.scene.add(this.group);
+    rootOf(world).add(this.group);
     this.mirror = new T.PerspectiveCamera();
     this.frustum = new T.Frustum();
     this.boxes = source.bodies.map((body) => ({
@@ -414,7 +415,8 @@ export class WaterView {
     r.setScissorTest(false);
     this.group.visible = false;
     // Rain hangs in the air around the real camera: it has no place in a mirror or the lakebed.
-    const overlays = this.world.scene.children.filter((o: any) => o.visible && o.userData.overlay);
+    const overlays: any[] = [];
+    for (const top of this.world.scene.children) for (const o of top.userData.host ? top.children : [top]) if (o.visible && o.userData.overlay) overlays.push(o);
     for (const o of overlays) o.visible = false;
     const sky = this.world.sky;
     let reflected = false, refracted = false;
@@ -549,7 +551,7 @@ export class WaterView {
 
   /** Under the surface: short blue-green fog. Restores the world's fog when the camera comes out. */
   underwater(on: boolean): void {
-    const fog = this.world.scene.fog;
+    const fog = fogOf(this.world);
     if (!fog) return;
     if (on) {
       if (!this.fog) this.fog = { near: fog.near, far: fog.far, color: fog.color.clone() };
@@ -565,7 +567,7 @@ export class WaterView {
 
   dispose(): void {
     this.releaseTargets();
-    this.world.scene.remove(this.group);
+    this.group.parent?.remove(this.group);
     this.surface.geometry.dispose();
     this.cascades.geometry.dispose();
     this.floods?.geometry.dispose();

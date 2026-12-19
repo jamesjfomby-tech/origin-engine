@@ -10,7 +10,7 @@ export interface HardwareProfile {
 export function detectHardwareClass(): string {
   const nav = platform().navigator;
   if (!nav) return "desktop";
-  if (nav.maxTouchPoints > 0) return "mobile";
+  if ((nav.maxTouchPoints ?? 0) > 0) return "mobile";
   if ((nav.hardwareConcurrency ?? 8) <= 4) return "mobile";
   return "desktop";
 }

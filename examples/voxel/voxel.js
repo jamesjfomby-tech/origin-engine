@@ -138,6 +138,7 @@ function applyExec() {
   O.vox.builder = exec === 'workers' ? builders.o : undefined;
   O.ladder.builder = exec === 'workers' ? builders.ladder : undefined;
   L.vox.builder = exec === 'workers' ? builders.l : undefined;
+  if (PLANTS) PLANTS.builder = exec === 'workers' ? plantBuilder : undefined;
   [...$('execSeg').children].forEach((b) => b.classList.toggle('on', b.dataset.e === exec));
 }
 $('execSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; exec = b.dataset.e; applyExec(); };
@@ -418,7 +419,7 @@ function stream(x, y, z, ms, inflight, originMs = ms) {
   L.view.sync();
   const t2 = performance.now();
   PROF.lap(P_['baseline half']);
-  if (PLANTS) streamPlants(x, z);
+  if (PLANTS) streamPlants(x, z, tour.yaw, tour.speed);
   PROF.lap(P_.trees);
   const t3 = performance.now();
   TEXPOOL.tick(); SURFACES.update(!VQ); CACHE.tick();
@@ -509,16 +510,30 @@ const waterBuildMs = +(performance.now() - waterT0).toFixed(1);
 const FOREST = { seed: 7 };
 const wetBank = (x, z) => WATER.levelAt(x, z) !== null || WATER.levelAt(x + 6, z) !== null || WATER.levelAt(x - 6, z) !== null || WATER.levelAt(x, z + 6) !== null || WATER.levelAt(x, z - 6) !== null;
 plantGround = K.editedHeight(F, O.vox.edits); plantEdits = O.vox.edits.length;
-PLANTS = new K.PlantField({ forest: FOREST, height: F.height, ground: (x, z) => plantGround(x, z), exclude: wetBank, radius: 320 });
-O.plants = new K.PlantView(B, O.world, PLANTS, { casts: true });
+// Origin's trees are attached by the host (slice 53), as a game with its own renderer attaches them:
+// it gets this page's renderer and scene and draws in groups of its own. Their cells are made in the
+// workers (slice 54); lakes and digs, which only this page knows, are applied as they arrive.
+const HOST = await K.OriginHost.adopt({
+  THREE: T3, renderer: B.renderer, scene: O.world.scene, camera, surface: SURFACE, pool: POOL, budgetMs: 0.8,
+  quality: ['high', 'medium', 'low', 'essential'], lights: { sun: O.world.sunLight, sky: O.world.hemiLight },
+  systems: {
+    plants: { forest: FOREST, ground: (x, z) => plantGround(x, z), exclude: wetBank, radius: 320 },
+    canopy: { forest: FOREST, exclude: wetBank },
+  },
+});
+const plantSystem = HOST.system('plants');
+PLANTS = plantSystem.field; O.plants = plantSystem.view;
+const plantBuilder = PLANTS.builder;
+/** Every plant cell in range, at once and on this thread: behind the loading screen, and in measurements. */
+const fillPlants = (x, z) => { const b = PLANTS.builder; PLANTS.builder = undefined; PLANTS.update(x, z, {}); PLANTS.builder = b; };
+applyExec();
 L.plants = new K.PlantView(B, L.world, PLANTS);
 const TYPICAL_PLANTS = { name: 'typical: models to 180 m, nothing beyond', trees: 180, bushes: 80, ferns: 40, detail: 60 };
 L.plants.setLevel(TYPICAL_PLANTS);
-const SHELL = K.canopyShell(FOREST, F.height, wetBank);
 const VPROBE = new K.VegetationProbe(B, 320, 180), VEG_MAX = 2400, VEG_BANDS = [0, 60, 120, 180, 240, 320, 450, 650, 900, 1300, 2000];
-O.canopyLadder = new K.HorizonLadder(START.x, START.z, { height: SHELL.height, color: SHELL.color, levels: 4, gridCells: 64, baseSpacing: 16 });
-O.canopy = new K.CanopyView(B, O.world, O.canopyLadder);
-function streamPlants(x, z) {
+O.canopyLadder = HOST.system('canopy').ladder;
+O.canopy = HOST.system('canopy').view;
+function streamPlants(x, z, heading = 0, speed = 0) {
   const t0 = performance.now();
   // A dig regrows the cells it touched; the ground plants stand on follows the digs.
   const edits = O.vox.edits;
@@ -530,11 +545,8 @@ function streamPlants(x, z) {
     }
     plantGround = K.editedHeight(F, edits); plantEdits = edits.length;
   }
-  PLANTS.update(x, z, { maxCells: 6, maxMs: 0.4 });
-  const lv = VQ ? VQ.setting('plants') : K.PLANT_LEVELS[0];
-  O.plants.sync(x, z); L.plants.sync(x, z);
-  O.canopyLadder.update(x, z, { maxVertices: 2048 });
-  O.canopy.sync(); O.canopy.setHole(x, z, lv.trees);
+  HOST.frame(1000 / 60, { position: { x, z }, heading, speed });
+  L.plants.sync(x, z);
   if (BENCH) (fx.plantMs ??= []).push(+(performance.now() - t0).toFixed(3));
 }
 // Flash floods: when it pours, water gathers in the ground's own hollows, up to 1.2 m deep (a player
@@ -766,7 +778,7 @@ applyShadows(); applyPost(); applyWater(); applyPlants(); applyWeather(); applyC
 // No frame of play without a texture: wait for the set (or the reason there is none).
 { const t0 = performance.now(); while (!SURFACES.settled && performance.now() - t0 < 8000) { TEXPOOL.tick(); CACHE.tick(); SURFACES.update(true); await new Promise((r) => setTimeout(r, 4)); } fx.surfaceWaitMs = +(performance.now() - t0).toFixed(1); }
 // The start area's plants are made while the loading screen is still up.
-{ const t0 = performance.now(); PLANTS.update(START.x, START.z, {}); streamPlants(START.x, START.z); fx.plantFillMs = +(performance.now() - t0).toFixed(1); }
+{ const t0 = performance.now(); fillPlants(START.x, START.z); streamPlants(START.x, START.z); fx.plantFillMs = +(performance.now() - t0).toFixed(1); }
 // Time of day: a day passes in under five minutes. One lap of the tour runs from 13:00
 // through golden hour into dusk. Both halves share the sky (it is the world's light, not an effect).
 const SKY = { turn: -0.68, startHour: 13, secondsPerHour: 12, fixed: null };
@@ -1734,7 +1746,7 @@ async function finish() {
     })(),
     fx: {
       mode: SHADOW.mode, reason: SHADOW.reason, post: { mode: POST.mode, reason: POST.reason, hdr: POST.hdr, compiled: POST.compiled(), sweep: fx.postSweep ?? null, aoCheck: fx.aoCheck ?? null },
-      plants: { levels: K.PLANT_LEVELS.map((l) => l.name), typical: TYPICAL_PLANTS.name, fillMs: fx.plantFillMs, streamMs: fx.plantMs ?? [], field: PLANTS.stats(), origin: O.plants.stats, baseline: L.plants.stats, canopyUploads: O.canopy.view.uploads, bands: VEG_BANDS, tour: rec.veg, sweep: fx.plantSweep ?? null },
+      plants: { levels: K.PLANT_LEVELS.map((l) => l.name), typical: TYPICAL_PLANTS.name, fillMs: fx.plantFillMs, streamMs: fx.plantMs ?? [], field: PLANTS.stats(), offThread: PLANTS.madeOffThread, host: HOST.report(), origin: O.plants.stats, baseline: L.plants.stats, canopyUploads: O.canopy.view.uploads, bands: VEG_BANDS, tour: rec.veg, sweep: fx.plantSweep ?? null },
       weather: { mode: O.weather.mode, reason: O.weather.reason, levels: K.WEATHER_LEVELS.map((l) => l.name), stats: { ...O.weather.stats }, baseline: { ...L.weather.stats }, frames: fx.wxFrames ?? {}, minReadability: fx.wxReadable ?? null, floods: { pools: FLOODS.pools.length, buildMs: floodBuildMs, vertices: floodMesh.depth.length, peak: +(fx.floodPeak ?? 0).toFixed(3), maxStepMs: +(fx.floodMs ?? 0).toFixed(2) }, underfoot: fx.underfoot ?? {}, sweep: fx.weatherSweep ?? null },
       characters: { models: { loaded: MODELS.loaded, of: MODELS.names.length, reasons: MODELS.reasons, readMs: MODELS.ms, names: MODELS.names }, sweepRigs: fx.crowdSweepRigs ?? null, mode: O.chars.mode, reason: O.chars.reason, levels: K.CHARACTER_LEVELS.map((l) => l.name), typical: TYPICAL_CHARACTERS.name, paletteBytes: O.chars.paletteBytes, origin: { ...O.chars.stats }, baseline: { ...L.chars.stats }, msOrigin: rec.charO, msBaseline: rec.charL, tour: rec.charStats, sweep: fx.crowdSweep ?? null },
       particles: { mode: O.parts.mode, reason: O.parts.reason, levels: K.PARTICLE_LEVELS.map((l) => l.name), origin: { ...O.parts.field.stats }, baseline: { ...L.parts.field.stats }, msEvents: rec.partEvents, msOrigin: rec.partO, msBaseline: rec.partL, tour: rec.partStats, sweep: fx.particleSweep ?? null },
@@ -1771,7 +1783,7 @@ function hud() {
   $('lns').textContent = `${L.streamMs.toFixed(2)} ms streaming`; $('rns').textContent = `${O.streamMs.toFixed(2)} ms streaming`;
   $('cls').textContent = CLASS;
   const d = LADDER[G.level];
-  $('lvl').textContent = `${G.level + 1} of ${LADDER.length} · scale ${d.scale} · finest voxel ${2 ** d.min} m`;
+  $('lvl').textContent = `${HOST.names.nameOf(G.level)} (${G.level + 1} of ${LADDER.length}) · scale ${d.scale} · finest voxel ${2 ** d.min} m`;
   const m = G.moments.current;
   $('mom').textContent = `${m.moment} (${m.source}) · ${G.target.targetMs.toFixed(1)} ms${G.thermal.warm ? ' · warm' : ''}`;
   const zones = Object.keys(ZM.state.zones).filter((z) => z !== '*').length;
@@ -2310,7 +2322,7 @@ async function fxSweep() {
   for (const v of pviews) {
     camera.position.set(...v.at); camera.lookAt(...v.look);
     const lrect = split === 'x' ? [0, 0, W / 2, Hh] : [0, Hh / 2, W, Hh / 2];
-    const settle = () => { for (let i = 0; i < 60; i++) { PLANTS.update(camera.position.x, camera.position.z, {}); O.plants.sync(camera.position.x, camera.position.z); L.plants.sync(camera.position.x, camera.position.z); O.canopyLadder.update(camera.position.x, camera.position.z, { maxVertices: 1e9 }); O.canopy.sync(); } };
+    const settle = () => { for (let i = 0; i < 60; i++) { fillPlants(camera.position.x, camera.position.z); O.plants.sync(camera.position.x, camera.position.z); L.plants.sync(camera.position.x, camera.position.z); O.canopyLadder.update(camera.position.x, camera.position.z, { maxVertices: 1e9 }); O.canopy.sync(); } };
     for (let level = 0; level < K.PLANT_LEVELS.length; level++) {
       VQ.pin('plants', level, 0);
       settle(); O.canopy.setHole(camera.position.x, camera.position.z, K.PLANT_LEVELS[level].trees);
@@ -2340,7 +2352,7 @@ async function fxSweep() {
       shares: VPROBE.measure(L.world, camera, [L.plants.group], VEG_MAX, VEG_BANDS).map((b) => b.share) });
   }
   fx.plantSweep = { wood, density: +best.toFixed(3), bands: VEG_BANDS, rows: prows };
-  PLANTS.update(START.x, START.z, {}); streamPlants(START.x, START.z);
+  fillPlants(START.x, START.z); streamPlants(START.x, START.z);
   VQ.unpin('plants', 0);
   fx.aoCheck = await aoCheck();
   fx.weatherSweep = await weatherSweep(raf, rect);

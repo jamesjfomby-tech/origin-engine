@@ -13,6 +13,7 @@
  */
 import type { SkyState } from "../../lighting/src/index.ts";
 import type { ThreeBackend, ThreeWorld } from "./three.ts";
+import { rootOf, fogOf } from "./three.ts";
 import type { ParticleViewLevel } from "./visual.ts";
 import { PARTICLE_BLOCK, PARTICLE_FLOATS, ParticleField, clearSight, particleAt, type EffectKind } from "../../animation/src/particles.ts";
 
@@ -183,7 +184,7 @@ export class ParticleView {
     // After the water's surface, before rain.
     this.mesh.renderOrder = 9;
     this.group.add(this.mesh);
-    world.scene.add(this.group);
+    rootOf(world).add(this.group);
     if (options.plain) { this.plainCap = this.field.capacity; this.fail("Plain points were asked for."); }
     else if (b.backend !== "webgl2") this.fail("Particles use a GLSL shader, which the WebGPU renderer does not run; they are drawn as plain points.");
   }
@@ -254,7 +255,7 @@ export class ParticleView {
     u.tallest!.value = viewHeight / 6;
     const t = this.target;
     u.sightTo!.value.set(t?.[0] ?? 0, t?.[1] ?? 0, t?.[2] ?? 0, this.targetRadius);
-    const fog = this.world.scene.fog;
+    const fog = fogOf(this.world);
     if (fog) { u.fogColor!.value.copy(fog.color); u.fogRange!.value.set(fog.near, fog.far); }
     this.buffer.clearUpdateRanges();
     for (let i = 0; i < f.dirty.length; i++) {
@@ -307,7 +308,7 @@ export class ParticleView {
   }
 
   dispose(): void {
-    this.world.scene.remove(this.group);
+    this.group.parent?.remove(this.group);
     for (const o of this.group.children) { o.geometry.dispose(); o.material.map?.dispose(); o.material.dispose(); }
   }
 }
