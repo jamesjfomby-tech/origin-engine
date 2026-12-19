@@ -462,6 +462,7 @@ export class WavesView {
       if (b.input.path) {
         const r = alongRiver(b.input, x, z);
         if (!r || r.side > (b.input.width ?? 6) / 2) continue;
+        if (b.input.drape) return this.o.height(x, z) + level;
         level = r.level;
       } else if (b.input.outline && !insideOutline(b.input.outline, x, z)) continue;
       const depth = level - this.o.height(x, z);

@@ -24,7 +24,7 @@
 import { ForestLook } from "../../renderer/src/trees.ts";
 import type { WorldSpec } from "../../terrain/src/surface.ts";
 import { seasonLook, seasonMix, seasonalWeather, SEASONS, type Season, type SeasonLook, type SeasonMix } from "../../lighting/src/season.ts";
-import { wetAll, wetUniforms } from "../../renderer/src/weather.ts";
+import { makeWet, wetAll, wetUniforms } from "../../renderer/src/weather.ts";
 import { Air, blendSky } from "../../lighting/src/air.ts";
 import { overcast, steadyWeather, weatherLook, type WeatherCycle, type WeatherKind, type WeatherLook, type WeatherState } from "../../lighting/src/weather.ts";
 import { skyAt, type SkyState } from "../../lighting/src/index.ts";
@@ -88,6 +88,8 @@ export interface HostOptions {
   level?: number;
   /** The game's own words for the levels, richest first. */
   quality?: readonly string[];
+  /** Lit materials of ground the game still draws itself: they get wet and snowed on with the engine's, and their sand is wet by the sea. */
+  ground?: readonly any[];
   /** Called when a system goes on or off, so the game can hide or show its own. */
   onSwitch?: (name: HostSystemName, on: boolean, reason: string) => void;
 }
@@ -155,6 +157,7 @@ export class OriginHost {
   private skySet = false;
   private gates = new Set<Readiness>();
   private slots = new Map<HostSystemName, Slot>();
+  readonly ground: readonly any[];
   private onSwitch?: HostOptions["onSwitch"];
   private disposed = false;
 
@@ -181,6 +184,8 @@ export class OriginHost {
     this.level = o.level ?? 0;
     this.names = qualityNames(o.quality ?? ["highest", "high", "medium", "low", "lowest"]);
     this.onSwitch = o.onSwitch;
+    this.ground = o.ground ?? [];
+    if (this.config.weather && o.renderer?.isWebGLRenderer) for (const m of this.ground) makeWet(m, wetUniforms(o.THREE, o.scene), "ground");
     let sun = o.lights?.sun, hemi = o.lights?.sky;
     this.scene.traverse((x: any) => {
       if (x.isDirectionalLight) sun ??= x;

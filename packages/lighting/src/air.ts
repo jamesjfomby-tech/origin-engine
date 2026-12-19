@@ -27,6 +27,8 @@ export interface AirInput {
   /** The colour of the cave's haze, and how bright its own light is against the engine's least (1). */
   caveColor?: string;
   caveLight?: number;
+  /** How bright the night's sky light is against the engine's (1): for a game's brightness setting, or a darker land. */
+  nightLight?: number;
   /** 1 on open water: more haze in the distance and a paler horizon. */
   sea?: number;
 }
@@ -45,11 +47,12 @@ export class Air {
   cave = 0;
   sea = 0;
   caveLight = 1;
+  nightLight = 1;
   /** Seconds to drift most of the way to what was set. */
   drift = 0.9;
   /** Ratio of the region's colours to the engine's midday, per palette entry and channel. */
   private tint = new Float64Array(21).fill(1);
-  private to = { tint: new Float64Array(21).fill(1), cave: 0, sea: 0, caveLight: 1, dark: rgb("#12161b") };
+  private to = { tint: new Float64Array(21).fill(1), cave: 0, sea: 0, caveLight: 1, nightLight: 1, dark: rgb("#12161b") };
   private dark = rgb("#12161b");
   private fresh = true;
 
@@ -65,6 +68,7 @@ export class Air {
     if (input.cave !== undefined) to.cave = c(input.cave);
     if (input.sea !== undefined) to.sea = c(input.sea);
     if (input.caveLight !== undefined) to.caveLight = Math.max(0.2, input.caveLight);
+    if (input.nightLight !== undefined) to.nightLight = Math.max(0.2, input.nightLight);
     if (input.caveColor !== undefined) to.dark = rgb(full(input.caveColor));
   }
 
@@ -81,6 +85,7 @@ export class Air {
     this.cave += (to.cave - this.cave) * k;
     this.sea += (to.sea - this.sea) * k;
     this.caveLight += (to.caveLight - this.caveLight) * k;
+    this.nightLight += (to.nightLight - this.nightLight) * k;
   }
 
   /** The sky of this place. */
@@ -93,6 +98,7 @@ export class Air {
         return tinted + (this.dark[j]! - tinted) * dark;
       }));
     };
+    const dark = Math.min(1, Math.max(0, (4 - s.elevation) / 10)), open = s.hemi.intensity * (1 + (this.nightLight - 1) * dark);
     const total = s.key.intensity + s.hemi.intensity;
     return {
       ...s,
@@ -100,7 +106,7 @@ export class Air {
       fog: at(3, s.fog, cave),
       key: { ...s.key, color: at(4, s.key.color, 0), intensity: s.key.intensity * (1 - cave) },
       // Under the ground the sun does not reach; what is left is the least light the engine allows, times the game's own.
-      hemi: { sky: at(5, s.hemi.sky, cave * 0.3), ground: at(6, s.hemi.ground, cave * 0.3), intensity: s.hemi.intensity + (Math.min(total, 1.5) * this.caveLight - s.hemi.intensity) * cave },
+      hemi: { sky: at(5, s.hemi.sky, cave * 0.3), ground: at(6, s.hemi.ground, cave * 0.3), intensity: open + (Math.min(total, 1.5) * this.caveLight - open) * cave },
     };
   }
 

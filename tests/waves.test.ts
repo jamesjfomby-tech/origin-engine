@@ -154,3 +154,15 @@ test("without a worker, or with one that dies, the page builds the shore; mistak
   assert.match(flat.reason, /WebGPU/);
   assert.equal(flat.heightAt(100, 0), 0, "flat water is flat for boats too");
 });
+
+test("a river without a bed of its own lies on the ground from bank to bank, up hill and down", () => {
+  const hill = (x: number, z: number) => Math.sin(x / 20) * 6 + z * 0.1, b: WaterBodyInput = { kind: "river", level: 0.15, drape: 1, width: 10, path: [[0, 0], [120, 30]] };
+  const r = run(b, hill), p = r.positions;
+  for (let i = 0; i < r.depth.length; i++) {
+    const over = p[i * 3 + 1]! - hill(p[i * 3]!, p[i * 3 + 2]!);
+    assert.ok(over > -1e-5 && over < 0.1501);
+    assert.ok(r.depth[i]! >= 0 && r.depth[i]! <= 1);
+  }
+  const v = new WavesView(backend(), { scene: new THREE.Scene() } as any, { bodies: [b], height: hill });
+  assert.ok(Math.abs(v.heightAt(60, 15)! - hill(60, 15) - 0.15) < 1e-6);
+});

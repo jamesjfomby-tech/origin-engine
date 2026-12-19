@@ -223,6 +223,11 @@ export interface WaterBodyInput {
   width?: number;
   /** A river's speed, m/s. */
   flow?: number;
+  /**
+   * For a river whose bed the game has not cut into its ground: the water follows the ground from
+   * bank to bank and looks this deep, m, in the middle. `level` is then its height over the ground.
+   */
+  drape?: number;
   shallow?: string;
   deep?: string;
 }
@@ -281,7 +286,7 @@ export const shapeBody = (b: WaterBodyInput, height: (x: number, z: number) => n
 
 function* shapeParts(b: WaterBodyInput, height: (x: number, z: number) => number, cells: number): Generator<void, BodyShape, void> {
   const bounds = bodyBounds(b), pos: number[] = [], depth: number[] = [], flow: number[] = [], idx: number[] = [];
-  const add = (x: number, y: number, z: number, fx = 0, fz = 0) => { pos.push(x, y, z); depth.push(y - height(x, z)); flow.push(fx, fz); return depth.length - 1; };
+  const add = (x: number, y: number, z: number, fx = 0, fz = 0, deep = y - height(x, z)) => { pos.push(x, y, z); depth.push(deep); flow.push(fx, fz); return depth.length - 1; };
   if (b.path) {
     const w = (b.width ?? 6) / 2, speed = b.flow ?? 1.2, across = 6, p = b.path, rows: { x: number; z: number; y: number }[] = [];
     for (let i = 0; i + 1 < p.length; i++) {
@@ -292,7 +297,8 @@ function* shapeParts(b: WaterBodyInput, height: (x: number, z: number) => number
       const q = rows[r]!, e = rows[Math.min(r + 1, rows.length - 1)]!, s = rows[Math.max(0, r - 1)]!, l = Math.hypot(e.x - s.x, e.z - s.z) || 1, fx = (e.x - s.x) / l, fz = (e.z - s.z) / l;
       for (let a = 0; a <= across; a++) {
         const u = (a / across) * 2 - 1, still = 1 - 0.6 * u * u;
-        const v = add(q.x - fz * w * u, q.y, q.z + fx * w * u, fx * speed * still, fz * speed * still);
+        const x = q.x - fz * w * u, z = q.z + fx * w * u, rim = 1 - u * u * u * u;
+        const v = b.drape ? add(x, height(x, z) + b.level * rim, z, fx * speed * still, fz * speed * still, b.drape * (1 - u * u)) : add(x, q.y, z, fx * speed * still, fz * speed * still);
         if (r && a) idx.push(v - across - 2, v - 1, v - across - 1, v - across - 1, v - 1, v);
       }
       if (r % 8 === 7) yield;

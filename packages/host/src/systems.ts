@@ -277,7 +277,7 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
     if (!source && !bodies?.length) throw new Error("Water needs a source or bodies.");
     const map = !source ? null : "mesh" in source ? source : new WaterMap(host.surface.height, source);
     const view = map && new WaterView(host.backend, world, map, { ...options, nearDetail: () => (["meadow", "plants", "characters"] as const).map((n) => host.group(n)).filter(Boolean) });
-    const ground = () => { const out: any[] = []; host.group("terrain")?.traverse((o: any) => { if (o.isMesh) out.push(o); }); return out; };
+    const ground = () => { const out: any[] = []; host.group("terrain")?.traverse((o: any) => { if (o.isMesh) out.push(o); }); for (const material of host.ground) out.push({ material }); return out; };
     const waves = bodies?.length ? new WavesView(host.backend, world, { bodies, height: host.surface.height, build: host.pool?.shoreBuilder(host.surfaceRef), shore, ground, shallow: options.shallow, deep: options.deep }) : null;
     waves?.wetSand();
     if (waves && heading !== undefined) waves.state.heading = heading;
