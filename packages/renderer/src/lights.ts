@@ -12,7 +12,7 @@
  *    remains if the shader does not compile.
  *  - Lights only add light. They move no geometry and hide nothing.
  */
-import { LIGHT_CELL, LIGHT_GRID, LightField, MAX_LIGHTS, MAX_SHADOW_LIGHTS, type LightLevel } from "../../lighting/src/lights.ts";
+import { LIGHT_CELL, LIGHT_GRID, LightField, MAX_LIGHTS, MAX_SHADOW_LIGHTS, type LightKind, type LightLevel } from "../../lighting/src/lights.ts";
 import type { ThreeBackend, ThreeWorld } from "./three.ts";
 import { rootOf } from "./three.ts";
 
@@ -64,6 +64,8 @@ const LIT = (m: any) => !!(m && (m.isMeshLambertMaterial || m.isMeshStandardMate
 export interface LightViewOptions {
   /** The usual way: the four most important as plain point lights, no shadows. */
   few?: boolean;
+  /** The table of lights; default LIGHT_KINDS. */
+  kinds?: readonly LightKind[];
 }
 
 export class LightView {
@@ -83,12 +85,14 @@ export class LightView {
   private frame = 0;
   private checking = 3;
   private gpu: boolean;
+  private gone = false;
+  private hooks = new WeakMap<any, { hook: any; key: any; mine: any }>();
 
   constructor(b: ThreeBackend, world: ThreeWorld, level: LightLevel, options: LightViewOptions = {}) {
     const T = b.THREE;
     this.b = b;
     this.world = world;
-    this.field = new LightField(level);
+    this.field = new LightField(level, options.kinds);
     this.gpu = b.backend !== "webgl2";
     this.mode = options.few ? "few" : "clustered";
     if (options.few) this.reason = "Asked for the usual four lights.";
@@ -130,13 +134,18 @@ export class LightView {
     const view = this;
     material.onBeforeCompile = function (shader: any, renderer: any) {
       if (own) own.call(this, shader, renderer);
-      if (view.mode !== "clustered") return;
+      // A copy of a lit material brings this hook along and may be given another.
+      if (view.mode !== "clustered" || view.gone || shader.fragmentShader.includes(PARS)) return;
       Object.assign(shader.uniforms, view.uniforms);
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <common>", `#include <common>\n${PARS}`)
         .replace("#include <lights_fragment_begin>", () => view.b.THREE.ShaderChunk.lights_fragment_begin.replace(THREE_POINT_LOOP, "#if 0") + LOOP);
     };
-    material.customProgramCacheKey = () => `${ownKey ? ownKey.call(material) : own ? String(own) : ""}|lights-${view.mode}`;
+    material.customProgramCacheKey = () => `${ownKey ? ownKey.call(material) : own ? String(own) : ""}|lights-${view.gone ? "gone" : view.mode}`;
+    this.hooks.set(material, { hook: own, key: ownKey, mine: material.onBeforeCompile });
+    // A program three already has is used again without running the hook, with the uniforms of the last compile.
+    const held = this.b.renderer?.properties?.get?.(material)?.uniforms;
+    if (held) Object.assign(held, this.uniforms);
     material.needsUpdate = true;
     this.own.add(material);
   }
@@ -237,6 +246,17 @@ export class LightView {
 
   dispose(): void {
     this.group.parent?.remove(this.group);
+    // The game's materials get their own shader back.
+    this.gone = true;
+    for (const m of this.own) {
+      const was = this.hooks.get(m);
+      // Hooked again after us: our hook stays in the chain, doing nothing.
+      if (was && m.onBeforeCompile === was.mine) {
+        if (was.hook) m.onBeforeCompile = was.hook; else delete m.onBeforeCompile;
+        if (was.key) m.customProgramCacheKey = was.key; else delete m.customProgramCacheKey;
+      }
+      m.needsUpdate = true;
+    }
     for (const l of this.lamps) l.dispose();
     this.uniforms.tLights.value.dispose();
     this.uniforms.tLightGrid.value.dispose();

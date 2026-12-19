@@ -138,7 +138,7 @@ test("a fresh Vite app runs the height-map showcase from the installed package a
   // The showcase's own files, unchanged, beside an index.html. `vite build` follows every import,
   // the worker's included; tools/browser-bench/heightmap.ts runs the result in a browser.
   const { build: viteBuild } = await import("vite");
-  for (const f of ["index.html", "main.js", "game.js", "surface.js", "spawn.js", "horse.js", "worker.js"]) writeFileSync(join(app, f), readFileSync(join(root, "examples/heightmap", f)));
+  for (const f of ["index.html", "main.js", "game.js", "surface.js", "spawn.js", "horse.js", "village.js", "worker.js"]) writeFileSync(join(app, f), readFileSync(join(root, "examples/heightmap", f)));
   const outDir = join(root, "dist/vite-app");
   await viteBuild({ root: realpathSync(app), base: "./", configFile: false, logLevel: "silent", build: { outDir, emptyOutDir: true, chunkSizeWarningLimit: 4000 } });
   const files = readdirSync(join(outDir, "assets")), worker = files.find((f) => /^worker-.*\.js$/.test(f)), main = files.find((f) => /^index-.*\.js$/.test(f));

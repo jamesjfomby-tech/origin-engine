@@ -26,6 +26,8 @@ import type { WorldSpec } from "../../terrain/src/surface.ts";
 import { seasonLook, seasonMix, seasonalWeather, SEASONS, type Season, type SeasonLook, type SeasonMix } from "../../lighting/src/season.ts";
 import { makeWet, wetAll, wetUniforms } from "../../renderer/src/weather.ts";
 import { Air, blendSky } from "../../lighting/src/air.ts";
+import type { LookZones } from "../../lighting/src/zones.ts";
+import { RimLight } from "../../renderer/src/rim.ts";
 import { overcast, steadyWeather, weatherLook, type WeatherCycle, type WeatherKind, type WeatherLook, type WeatherState } from "../../lighting/src/weather.ts";
 import { skyAt, type SkyState } from "../../lighting/src/index.ts";
 import { qualityNames, type QualityNames } from "../../experience/src/quality-names.ts";
@@ -38,7 +40,7 @@ import { BUILDERS, type HostSystem, type MeadowSystem, type SystemConfigs, type 
 type Three = any;
 
 /** In the order they run: the ground before what stands on it, light before what reflects it. */
-export const HOST_SYSTEMS = ["terrain", "canopy", "meadow", "plants", "water", "characters", "sky", "weather", "shadows", "post"] as const;
+export const HOST_SYSTEMS = ["terrain", "canopy", "meadow", "plants", "water", "characters", "sky", "weather", "look", "shadows", "post"] as const;
 export type HostSystemName = (typeof HOST_SYSTEMS)[number];
 
 /** Where the player is this frame. Heading 0 looks along −z; forward is (−sin h, −cos h). */
@@ -146,6 +148,10 @@ export class OriginHost {
   readonly materials: HostMaterials = new HostMaterials(this);
   /** The season of the trees and the far forest: host.forest.set({ autumn: 1 }). */
   readonly forest: ForestLook;
+  /** The look of the place, while the look system is on (slice 66). */
+  zones: LookZones | null = null;
+  /** The edge of sky light on people and animals. The engine's characters have it; `host.rim.wear(material)` gives it to the game's own. */
+  readonly rim: RimLight;
   /** What the place adds to the hour: the region's colours, a cave, the open sea. host.air.set({ cave: 1 }). */
   readonly air = new Air();
   /** The season, once the game has named one with setSeason(). */
@@ -170,6 +176,7 @@ export class OriginHost {
 
   private constructor(o: HostOptions) {
     const T = (this.THREE = o.THREE);
+    this.rim = new RimLight(T);
     if (!o.scene?.isScene) throw new Error("adopt() needs the game's scene.");
     if (!o.camera?.isCamera) throw new Error("adopt() needs the game's camera.");
     this.backend = ThreeBackend.adopt(T, o.renderer);
@@ -222,6 +229,13 @@ export class OriginHost {
     const slot = this.slots.get(name);
     if (!slot) throw new Error(`There is no system called "${name}".`);
     if (slot.report.on === on || this.disposed) return slot.report.on;
+    // Small lights go into a material before the sun's shadows do: the shadows step aside for them.
+    if (name === "look" && this.config.look && this.on("shadows")) {
+      this.set("shadows", false, "Making room for the look.");
+      const now = this.set(name, on, reason);
+      this.set("shadows", true);
+      return now;
+    }
     if (!on) {
       this.takeDown(name, slot, reason, false);
       return false;
@@ -377,17 +391,22 @@ export class OriginHost {
     const s = this.config.sky, w = this.config.weather;
     const dt = Math.max(0, f.dtMs) / 1000;
     this.air.frame(dt);
+    const zones = this.zones;
+    zones?.frame(dt, f.x, f.z);
     if (this.seasonTo) this.turn(1 - Math.exp(-dt / 2.5));
     // Haze begins to close where the built ground ends, and never nearer to cover a gap in it.
     const built = this.system<TerrainSystem>("terrain")?.ladder.horizon() ?? Infinity;
     const haze = this.air.haze(s?.fog?.near ?? 260, Math.min(s?.fog?.far ?? 2400, Math.max(600, built)), s?.cave ?? { near: 6, far: 110 });
+    if (zones) { haze.near *= zones.now.sight; haze.far *= zones.now.sight; }
     const clear = { fogNear: haze.near, fogFar: haze.far };
     let sky = this.air.apply(skyAt(f.hour, { peak: s?.peak, azimuth: s?.azimuth }));
+    if (zones) sky = zones.sky(sky);
     this.weather = null;
     if (w && this.on("weather")) {
       let state = typeof w.state === "function" ? w.state(f.time) : typeof w.state === "string" ? steadyWeather(w.state as WeatherKind, f.time) : (w.state as WeatherCycle).at(f.time);
       if (typeof w.state === "function") state = this.calm(state, dt);
       if (this.season) state = seasonalWeather(state, this.season.look);
+      if (zones) state = zones.weather(state);
       const look = weatherLook(state, clear);
       this.weather = { state, look };
       sky = overcast(sky, state, look);
@@ -395,6 +414,7 @@ export class OriginHost {
     // A game's clock may jump (the server's time, a spell, a new place): the light follows within a second.
     this.sky = this.skySet && dt > 0 && dt < 1 ? blendSky(this.sky, sky, 1 - Math.exp(-dt / 0.3)) : sky;
     this.skySet = true;
+    this.rim.frame(this.sky, Math.max(this.air.cave, zones?.air.cave ?? 0));
     this.own.fog.near = clear.fogNear;
     this.own.fog.far = clear.fogFar;
   }
@@ -465,6 +485,7 @@ export class OriginHost {
     this.gates.clear();
     for (const name of [...HOST_SYSTEMS].reverse()) this.set(name, false, "The host was closed.");
     this.disposed = true;
+    this.rim.dispose();
     this.backend.dispose();
   }
 }

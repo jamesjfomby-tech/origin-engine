@@ -33,6 +33,65 @@ vSurfP = ${own ? "transformed" : "(modelMatrix * vec4(transformed, 1.0)).xyz"};
 vSurfN = ${own ? "normal" : "normalize(mat3(modelMatrix) * normal)"};
 vSurfDepth = aDepth;`;
 
+/**
+ * For wear(): the object's own space, grown by its scale, so a texel is as large on a long wall as on
+ * a short one and lies along it however the wall is turned. Instances start at places of their own.
+ */
+const WORN_PARS = /* glsl */ `
+varying vec3 vSurfP;
+varying vec3 vSurfN;
+varying float vSurfDepth;
+`;
+const WORN_PLACE = /* glsl */ `
+#include <project_vertex>
+{
+  mat4 wornTo = modelMatrix;
+  vec3 wornFrom = vec3(0.0);
+  #ifdef USE_INSTANCING
+    wornTo = modelMatrix * instanceMatrix;
+    wornFrom = fract(instanceMatrix[3].xyz * vec3(0.37, 0.0, 0.53)) * 7.0;
+  #endif
+  vSurfP = transformed * vec3(length(wornTo[0].xyz), length(wornTo[1].xyz), length(wornTo[2].xyz)) + wornFrom;
+  vSurfN = normal;
+  vSurfDepth = 0.0;
+}`;
+const WORN_READ = /* glsl */ `
+{
+  vec3 p = vSurfP, dx = dFdx(vSurfP), dy = dFdy(vSurfP), side = pow(abs(normalize(vSurfN)), vec3(5.0));
+  side /= side.x + side.y + side.z;
+  surfGround = normalize(vSurfN);
+  float far = length(vViewPosition), near = uSurf.x * (1.0 - smoothstep(uSurf.w * 0.55, uSurf.w, far));
+  if (near > 0.0) {
+    surfAway = smoothstep(uSurf.w * 0.05, uSurf.w * 0.35, far);
+    #ifdef WORN_PICK
+      vec3 wornColor = diffuseColor.rgb;
+      #if defined(USE_COLOR) || defined(USE_COLOR_ALPHA) || defined(USE_INSTANCING_COLOR) || defined(USE_BATCHING_COLOR)
+        wornColor *= vColor.rgb;
+      #endif
+      int layer = wornPick(wornColor, surfGround);
+    #else
+      int layer = int(uWorn.x + 0.5);
+    #endif
+    if (layer < 0) near = 0.0;
+    else {
+      // On a slope the rows of a roof lie level, whichever way it faces.
+      bool turned = surfGround.y < 0.97 && abs(surfGround.x) > abs(surfGround.z);
+      if (side.y > uSurfLeast) {
+        if (turned) surfSide(layer, side.y, p.zx, dx.zx, dy.zx, vec3(0.0, 0.0, 1.0), vec3(1.0, 0.0, 0.0));
+        else surfSide(layer, side.y, p.xz, dx.xz, dy.xz, vec3(1.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0));
+      }
+      if (side.x > uSurfLeast) surfSide(layer, side.x, p.zy, dx.zy, dy.zy, vec3(0.0, 0.0, 1.0), vec3(0.0, 1.0, 0.0));
+      if (side.z > uSurfLeast) surfSide(layer, side.z, p.xy, dx.xy, dy.xy, vec3(1.0, 0.0, 0.0), vec3(0.0, 1.0, 0.0));
+    }
+    float k = 1.0 / max(surfTotal, 1e-4);
+    diffuseColor.rgb *= mix(vec3(1.0), surfTint * k, near * uWorn.y);
+    if (near > 0.0) surfRough = mix(surfRough, surfEven.x * k, near);
+    surfOpen = mix(1.0, surfEven.y * k, near * uWorn.y);
+    surfBend *= k * near * uSurf.y * uWorn.y;
+  }
+}
+#include <color_fragment>`;
+
 const pars = (count: number) => /* glsl */ `
 #define SURFACED
 precision highp sampler2DArray;
@@ -149,6 +208,8 @@ export class SurfaceView {
   private coming: { textures: SurfaceTextures; set: SurfaceSet; next: number } | null = null;
   private blank: any;
   private checking = 3;
+  private worn = new Map<any, { value: any; hook: any; key: any; mine: any }>();
+  private gone = false;
   private now: () => number;
 
   constructor(b: ThreeBackend, library: SurfaceLibrary, options: { soil?: string; now?: () => number } = {}) {
@@ -187,6 +248,40 @@ export class SurfaceView {
     m.userData.surfaced = true;
     this.materials.push(m);
     return m;
+  }
+
+  /**
+   * Put one of these surfaces on a lit material the game already has: its colours, instances and own
+   * shader changes stay. `amount` is how strongly it shows (1 all, 0.5 a hint). Every material worn
+   * this way shares one program with the others of its kind.
+   *
+   * Where one batch holds stone, wood and leaves, told apart by colour, `name` may be GLSL in place
+   * of a surface: the body of `int pick(vec3 color, vec3 normal)`, which returns SURF_STONE,
+   * SURF_WOOD, … (the materials' names in capitals) or -1 for nothing.
+   */
+  wear(material: any, name: string | { pick: string }, amount = 1): void {
+    const pick = typeof name === "string" ? "" : name.pick, layer = pick ? 0 : this.library.materials.findIndex((m) => m.name === name);
+    if (layer < 0) throw new Error(`There is no surface material called "${name}".`);
+    const names = pick ? `#define WORN_PICK\n${this.library.materials.map((m, i) => `#define SURF_${m.name.toUpperCase().replace(/[^A-Z0-9]/g, "_")} ${i}`).join("\n")}\nint wornPick(vec3 color, vec3 normal) {\n${pick}\n}\n` : "";
+    if (this.worn.has(material)) { this.worn.get(material)!.value.set(layer, amount); return; }
+    if (this.mode === "plain") return;
+    const own = Object.prototype.hasOwnProperty.call(material, "onBeforeCompile") ? material.onBeforeCompile : null;
+    const ownKey = Object.prototype.hasOwnProperty.call(material, "customProgramCacheKey") ? material.customProgramCacheKey : null;
+    const uWorn = { value: new this.b.THREE.Vector2(layer, amount) };
+    material.onBeforeCompile = (shader: any, renderer: any) => {
+      own?.call(material, shader, renderer);
+      if (this.mode === "plain" || this.gone || shader.fragmentShader.includes("uniform vec2 uWorn")) return;
+      Object.assign(shader.uniforms, this.uniforms, { uWorn });
+      shader.vertexShader = WORN_PARS + shader.vertexShader.replace("#include <project_vertex>", WORN_PLACE);
+      let frag = shader.fragmentShader.replace("#include <common>", `#include <common>\nuniform vec2 uWorn;\n${pars(this.library.materials.length)}`).replace("void main() {", `${names}void main() {`).replace("#include <color_fragment>", WORN_READ);
+      for (const [from, to] of FRAG_EDITS) frag = frag.replace(from, from.includes("roughnessmap") ? `${from}\nroughnessFactor = clamp(roughnessFactor + (surfRough - 0.9) * 0.7 * uWorn.y, 0.05, 1.0);` : to);
+      shader.fragmentShader = frag;
+    };
+    material.customProgramCacheKey = () => `${ownKey ? ownKey.call(material) : own ? String(own) : ""}|worn-${this.gone ? "gone" : this.mode}${pick}`;
+    this.worn.set(material, { value: uWorn.value, hook: own, key: ownKey, mine: material.onBeforeCompile });
+    const held = this.b.renderer?.properties?.get?.(material)?.uniforms;
+    if (held) Object.assign(held, this.uniforms, { uWorn });
+    material.needsUpdate = true;
   }
 
   setLevel(level: SurfaceLevel): void {
@@ -280,14 +375,14 @@ export class SurfaceView {
   private plain(reason: string): void {
     this.mode = "plain";
     this.reason = reason;
-    for (const m of this.materials) m.needsUpdate = true;
+    for (const m of [...this.materials, ...this.worn.keys()]) m.needsUpdate = true;
     this.apply();
   }
 
   private check(): void {
     const props = this.b.renderer?.properties;
     if (!props) return;
-    for (const m of this.materials) {
+    for (const m of [...this.materials, ...this.worn.keys()]) {
       const d = props.get(m)?.currentProgram?.diagnostics;
       if (!d || d.runnable !== false) continue;
       const log = (d.vertexShader?.log || d.fragmentShader?.log || d.programLog || "").toString().trim().split("\n")[0];
@@ -297,6 +392,15 @@ export class SurfaceView {
   }
 
   dispose(): void {
+    this.gone = true;
+    for (const [m, was] of this.worn) {
+      if (m.onBeforeCompile === was.mine) {
+        if (was.hook) m.onBeforeCompile = was.hook; else delete m.onBeforeCompile;
+        if (was.key) m.customProgramCacheKey = was.key; else delete m.customProgramCacheKey;
+      }
+      m.needsUpdate = true;
+    }
+    this.worn.clear();
     this.drop(this.current);
     this.drop(this.coming?.textures);
     this.blank.dispose();

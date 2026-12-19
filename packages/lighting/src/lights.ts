@@ -46,6 +46,15 @@ export const LIGHT_KINDS: readonly LightKind[] = [
   { name: "spark", color: "#ffd09a", power: 9, radius: 7, flicker: 0, pace: 1, sway: 0, weight: 2, casts: false, life: 0.2 },
 ];
 
+/** Lights of a town (slice 66). */
+export const ZONE_LIGHTS: readonly LightKind[] = [
+  { name: "window", color: "#ffb45e", power: 5, radius: 8, flicker: 0.02, pace: 0.4, sway: 0, weight: 0.8, casts: false, soft: 0.8 },
+  { name: "street lantern", color: "#ffc27a", power: 11, radius: 13, flicker: 0.04, pace: 0.6, sway: 0, weight: 1.2, casts: true },
+  { name: "forge", color: "#ff7a2e", power: 40, radius: 20, flicker: 0.22, pace: 0.9, sway: 0.04, weight: 4, casts: true },
+  { name: "glow", color: "#7fe8ff", power: 7, radius: 11, flicker: 0.03, pace: 0.25, sway: 0, weight: 1, casts: false, soft: 1 },
+  { name: "game", color: "#ffffff", power: 1, radius: 10, flicker: 0, pace: 1, sway: 0, weight: 1.5, casts: false },
+];
+
 export interface LightLevel {
   name: string;
   /** Most lights at once. */
@@ -77,6 +86,8 @@ interface Lit {
   kind: LightKind;
   color: [number, number, number];
   x: number; y: number; z: number;
+  /** Its own reach, m; the kind's unless the game gave one. */
+  radius: number;
   amount: number;
   seed: number;
   seen: number;
@@ -157,8 +168,8 @@ export class LightField {
     throw new Error(`There is no light called "${name}".`);
   }
 
-  /** This light is here this frame. Call every frame it burns; `amount` scales its strength. */
-  set(id: string, kind: string, x: number, y: number, z: number, amount = 1, important = false): void {
+  /** This light is here this frame. Call every frame it burns; `amount` scales its strength, `own` gives it a colour (linear) and a reach of its own. */
+  set(id: string, kind: string, x: number, y: number, z: number, amount = 1, important = false, own?: { color?: readonly [number, number, number]; radius?: number }): void {
     const k = this.kind(kind);
     if (!finite(x) || !finite(y) || !finite(z) || !finite(amount)) { this.stats.invalid++; return; }
     let l = this.lights.get(id);
@@ -166,10 +177,12 @@ export class LightField {
       let h = 7;
       for (let i = 0; i < id.length; i++) h = (Math.imul(h, 31) + id.charCodeAt(i)) >>> 0;
       if (l && l.row >= 0) this.rows[l.row] = null;
-      l = { id, kind: k, color: hexToLinear(k.color), x, y, z, amount: 0, seed: (h % 997) / 997, seen: 0, born: this.now, important, score: 0, d: 0, shown: 0, row: -1, gx: 1e9, gz: 1e9 };
+      l = { id, kind: k, color: hexToLinear(k.color), radius: k.radius, x, y, z, amount: 0, seed: (h % 997) / 997, seen: 0, born: this.now, important, score: 0, d: 0, shown: 0, row: -1, gx: 1e9, gz: 1e9 };
       this.lights.set(id, l);
       this.stale = true;
     }
+    if (own?.color) for (let a = 0; a < 3; a++) l.color[a] = own.color[a]!;
+    if (own?.radius && finite(own.radius)) l.radius = Math.min(40, Math.max(1, own.radius));
     l.x = x; l.y = y; l.z = z; l.amount = Math.max(0, amount); l.important = important; l.seen = this.tick + 1;
   }
 
@@ -202,7 +215,7 @@ export class LightField {
       l.d = d;
       const gone = over || l.amount <= 0 || d > EXTENT;
       // How bright it is, seen from here; a light already shown is kept a little longer.
-      l.score = gone ? 0 : (l.kind.power * l.amount * l.kind.weight * (l.important ? 8 : 1) * (l.shown > 0 ? 1.25 : 1)) / (1 + (d / l.kind.radius) ** 2);
+      l.score = gone ? 0 : (l.kind.power * l.amount * l.kind.weight * (l.important ? 8 : 1) * (l.shown > 0 ? 1.25 : 1)) / (1 + (d / l.radius) ** 2);
       if (gone && l.shown <= 0 && over) { this.lights.delete(l.id); continue; }
       if (life && over) { l.shown = 0; this.drop(l); this.lights.delete(l.id); continue; }
       order[n++] = l;
@@ -249,7 +262,7 @@ export class LightField {
       const d = Math.sqrt((l.x - x) ** 2 + (l.z - z) ** 2), edge = clamp01((EXTENT - d) / 16);
       const pulse = k.life ? clamp01(age / 0.03) * (1 - clamp01(age / k.life)) ** 2 : flickerAt(k, now, l.seed);
       const s = k.power * l.amount * l.shown * l.shown * (3 - 2 * l.shown) * edge * pulse;
-      D[o] = l.x + k.sway * Math.sin(t * 8.3); D[o + 1] = l.y + k.sway * Math.sin(t * 11.9); D[o + 2] = l.z + k.sway * Math.cos(t * 9.7); D[o + 3] = k.radius;
+      D[o] = l.x + k.sway * Math.sin(t * 8.3); D[o + 1] = l.y + k.sway * Math.sin(t * 11.9); D[o + 2] = l.z + k.sway * Math.cos(t * 9.7); D[o + 3] = l.radius;
       for (let a = 0; a < 3; a++) D[o + 4 + a] = l.color[a]! * s;
       const place = this.holders.indexOf(l);
       D[o + 7] = place >= 0 ? -1 - place : k.soft ?? 0;
@@ -311,7 +324,7 @@ export class LightField {
     for (const l of this.rows) {
       if (!l) continue;
       l.gx = l.x; l.gz = l.z;
-      const r = l.kind.radius + PAD, peak = l.kind.power * l.amount;
+      const r = l.radius + PAD, peak = l.kind.power * l.amount;
       const x0 = Math.max(0, Math.floor((l.x - r - ox) / LIGHT_CELL)), x1 = Math.min(LIGHT_GRID - 1, Math.floor((l.x + r - ox) / LIGHT_CELL));
       const z0 = Math.max(0, Math.floor((l.z - r - oz) / LIGHT_CELL)), z1 = Math.min(LIGHT_GRID - 1, Math.floor((l.z + r - oz) / LIGHT_CELL));
       for (let cz = z0; cz <= z1; cz++) for (let cx = x0; cx <= x1; cx++) {

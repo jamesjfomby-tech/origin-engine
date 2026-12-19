@@ -22,6 +22,8 @@ import { CharacterView } from "../../renderer/src/characters.ts";
 import { BakedCrowd, type BakedModel, type CrowdInput } from "../../renderer/src/baked.ts";
 import { applySky, SunShadows } from "../../renderer/src/look.ts";
 import { PostStack, type PostOptions } from "../../renderer/src/post.ts";
+import { LookView, type LookViewOptions } from "../../renderer/src/zones.ts";
+import type { LookZone } from "../../lighting/src/zones.ts";
 import type { ThreeWorld } from "../../renderer/src/three.ts";
 import type { CharacterInput } from "../../animation/src/characters.ts";
 import type { Rig } from "../../animation/src/rigs.ts";
@@ -109,6 +111,11 @@ export interface SystemConfigs {
     material?: () => any;
     capacity?: number; ground?: (x: number, z: number) => number;
   };
+  /**
+   * Places with a look of their own (slice 66), the textures of what the game builds, and its own
+   * point lights drawn in one clustered list. The light and haze of a zone need the sky system.
+   */
+  look?: { zones: readonly LookZone[] } & Omit<LookViewOptions, "builder">;
   shadows?: { margin?: number; bias?: number; normalBias?: number; /** At most this many cascades, for a game whose own scene is dear to draw again. */ cascades?: number; /** Shadows reach no further than this, m. */ far?: number };
   post?: PostOptions;
 }
@@ -136,6 +143,7 @@ export interface WaterSystem extends HostSystem {
 }
 export interface SkySystem extends HostSystem { view: SkyView }
 export interface WeatherSystem extends HostSystem { view: WeatherView }
+export interface LookSystem extends HostSystem { view: LookView; /** Give a material of the game's the surface of something built. */ wear(material: any, surface: string | { pick: string }, amount?: number): void }
 export interface CharactersSystem extends HostSystem { view: CharacterView | null; baked: BakedCrowd | null }
 
 const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -315,7 +323,7 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
 
   characters(host, world): CharactersSystem {
     const c = host.config.characters!, view = c.rigs?.length ? new CharacterView(host.backend, world, c.rigs, { capacity: c.capacity, casts: true }) : null;
-    const baked = c.models ? new BakedCrowd(host.backend, world, c.models, { capacity: c.capacity, casts: true, material: c.material }) : null;
+    const baked = c.models ? new BakedCrowd(host.backend, world, c.models, { capacity: c.capacity, casts: true, material: c.material, rim: host.rim }) : null;
     if (!view && !baked) throw new Error("The characters system needs rigs (the engine's own) or models (the game's, from bakeModel()).");
     const look = new host.THREE.Vector3(), ground = c.ground ?? host.surface.height;
     return {
@@ -441,6 +449,22 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
     };
   },
 
+  look(host, world): LookSystem {
+    const c = host.config.look!, view = new LookView(host.backend, world, c.zones, host.surface.height, { ...c, builder: host.pool?.surfaceBuilder() ?? null });
+    host.zones = view.zones;
+    return {
+      view,
+      wear: (material, surface, amount) => view.wear(material, surface, amount),
+      get reason() { return view.lights.reason || view.particles.reason || view.surfaces.reason || undefined; },
+      frame(f) {
+        view.update(f, host.camera, host.sky, host.weather?.state.wind, Math.max(host.air.cave, view.zones.air.cave), host.viewport()[3] * (host.backend.renderer.getPixelRatio?.() ?? 1));
+      },
+      level: (n) => view.setLevel(n),
+      stats: () => ({ zone: view.zones.zone?.name ?? null, ...view.stats, particles: view.particles.field.alive, textures: view.surfaces.current?.size ?? 0 }),
+      dispose() { host.zones = null; view.dispose(); },
+    };
+  },
+
   shadows(host, world): HostSystem {
     const r = host.backend.renderer, sm = r.shadowMap, sun = host.lights.sun;
     const before = { enabled: sm?.enabled, type: sm?.type, casts: sun.castShadow };
@@ -473,10 +497,18 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
   },
 
   post(host, world): HostSystem {
-    const stack = new PostStack(host.backend, host.config.post);
+    const stack = new PostStack(host.backend, host.config.post), usual = { ...stack.options }, tint: [number, number, number] = [1, 1, 1];
     return {
       get reason() { return stack.mode === "off" ? stack.reason : undefined; },
-      frame: (f) => { if (f.n % 6 === 1) stack.setSky(host.sky); },
+      frame(f) {
+        if (f.n % 6 === 1) stack.setSky(host.sky);
+        const g = host.zones?.now, o = stack.options;
+        if (!g) { Object.assign(o, usual); return; }
+        o.exposure = usual.exposure * g.exposure; o.saturation = usual.saturation * g.saturation; o.contrast = usual.contrast * g.contrast;
+        o.bloomStrength = usual.bloomStrength * g.bloom; o.hazeDensity = usual.hazeDensity * g.haze; o.hazeMax = Math.min(0.5, usual.hazeMax * g.haze);
+        for (let i = 0; i < 3; i++) tint[i] = usual.tint[i]! * [g.r, g.g, g.b][i]!;
+        o.tint = tint;
+      },
       draw: (rect) => void stack.render(world, host.camera, rect),
       level: (n) => stack.setLevel(at(POST_LEVELS, n)),
       warm() { const v = host.viewport(), k = host.backend.renderer.getPixelRatio?.() ?? 1; stack.warm(Math.max(1, Math.round(v[2] * k)), Math.max(1, Math.round(v[3] * k))); },

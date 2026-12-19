@@ -1,6 +1,7 @@
 // The small game the engine joins: its own ground, grass, trees, lake, people and light, all as a
 // first version of a three.js game does them. It knows nothing about the engine.
 import { height, color, density, trees, LAKES, TREE_CELL } from "./surface.js";
+import { createVillage } from "./village.js";
 
 export function createGame(T, walkers) {
   const scene = new T.Scene();
@@ -74,10 +75,13 @@ export function createGame(T, walkers) {
   tower.name = "tower";
   scene.add(tower);
 
+  const village = createVillage(T);
+  scene.add(village.group);
+
   const laid = { ground: null, grass: null, trees: null };
   const due = (key, x, z, step) => { const l = laid[key]; if (l && Math.hypot(x - l[0], z - l[1]) < step) return false; laid[key] = [x, z]; return true; };
   return {
-    scene, sun, sky, own, tower,
+    scene, sun, sky, own, tower, village,
     update(x, z) {
       if (own.terrain.visible && due("ground", x, z, 80)) layGround(x, z);
       if (own.meadow.visible && due("grass", x, z, 4)) layGrass(x, z);

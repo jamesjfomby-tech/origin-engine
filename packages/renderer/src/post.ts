@@ -41,6 +41,8 @@ export interface PostOptions {
   /** Grading after tone mapping. */
   saturation?: number;
   contrast?: number;
+  /** Multiplies the finished colour. */
+  tint?: readonly [number, number, number];
 }
 
 const DEFAULTS: Required<PostOptions> = {
@@ -54,6 +56,7 @@ const DEFAULTS: Required<PostOptions> = {
   focus: 260,
   saturation: 1.08,
   contrast: 1.04,
+  tint: [1, 1, 1],
 };
 
 const VERT = /* glsl */ `
@@ -156,6 +159,7 @@ uniform float focus;
 uniform float exposure;
 uniform float saturation;
 uniform float contrast;
+uniform vec3 tint;
 vec3 RRTAndODTFit(vec3 v) { vec3 a = v * (v + 0.0245786) - 0.000090537; vec3 b = v * (0.983729 * v + 0.4329510) + 0.238081; return a / b; }
 vec3 acesFilmic(vec3 c) {
   const mat3 inM = mat3(vec3(0.59719, 0.07600, 0.02840), vec3(0.35458, 0.90834, 0.13383), vec3(0.04823, 0.01566, 0.83777));
@@ -195,7 +199,7 @@ void main() {
 #ifdef BLOOM
   col += texture(tBloom, vUv).rgb * bloomStrength;
 #endif
-  col = toSRGB(acesFilmic(col * exposure));
+  col = toSRGB(acesFilmic(col * exposure * tint));
   float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
   col = clamp((mix(vec3(l), col, saturation) - 0.5) * contrast + 0.5, 0.0, 1.0);
   outColor = vec4(col, 1.0);
@@ -255,12 +259,14 @@ export class PostStack {
   };
 
   private b: ThreeBackend;
+  private tint: any;
 
   constructor(b: ThreeBackend, options: PostOptions = {}) {
     this.b = b;
     this.T = b.THREE;
     this.options = { ...DEFAULTS, ...options };
     const T = this.T;
+    this.tint = new T.Vector3(1, 1, 1);
     const r = b.renderer;
     this.uniforms.hazeColor = new T.Color("#b9cde0");
     this.uniforms.sunColor = new T.Color("#fff1dd");
@@ -471,7 +477,7 @@ export class PostStack {
         aoTexel: new T.Vector2(2 / w, 2 / h), blurTexel: new T.Vector2(4 / w, 4 / h),
         hazeColor: this.uniforms.hazeColor, sunColor: this.uniforms.sunColor, sunDir: this.uniforms.sunDir,
         hazeDensity: o.hazeDensity, hazeMax: o.hazeMax, bloomStrength: o.bloomStrength, aoStrength: o.aoStrength,
-        focus: o.focus, exposure: o.exposure, saturation: o.saturation, contrast: o.contrast,
+        focus: o.focus, exposure: o.exposure, saturation: o.saturation, contrast: o.contrast, tint: this.tint.set(...o.tint),
       }, null);
     } finally {
       r.autoClear = autoClear;

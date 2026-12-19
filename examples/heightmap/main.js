@@ -22,6 +22,7 @@ import { MEADOW_FLORA, VegetationProbe } from "@origin-engine/browser/vegetation
 import * as ground from "./surface.js";
 import { createGame } from "./game.js";
 import { spawn } from "./spawn.js";
+import { BY_COLOUR } from "./village.js";
 
 configurePlatform(browserPlatform());
 const THREE = { ...THREE_CORE, CSM, CSMShader };
@@ -88,13 +89,16 @@ try {
       water: { source: { cell: 8, extent: [-900, -1400, 900, 900], bodies: ground.LAKES.map(({ name, level, at }) => ({ name, level, at })) },
         bodies: [{ kind: "sea", level: ground.SEA }, { kind: "river", name: "Stream", level: 0, width: 7, flow: 1.6, path: ground.STREAM }] },
       characters: { rigs: [PERSON, GRAZER], list: () => walkers, models: [HORSE], crowd: () => horses, capacity: 64 },
-      sky: {}, weather: { state: () => steadyWeather(fall, clock) }, shadows: {}, post: {},
+      sky: {}, weather: { state: () => steadyWeather(fall, clock) }, look: { zones: right.village.look }, shadows: {}, post: {},
     },
     on: Object.fromEntries(HOST_SYSTEMS.map((n) => [n, only ? only.includes(n) : n !== "weather"])),
     // The game hides its own version of whatever the engine draws, and shows it again after a failure.
-    onSwitch: (name, on) => { if (LAYERS[name]) right.own[LAYERS[name]].visible = !on; },
+    onSwitch: (name, on) => { if (name === "look" && on && host) dress(); if (LAYERS[name]) right.own[LAYERS[name]].visible = !on; },
   });
 } catch (e) { fail(e); throw e; }
+// The village's flat colours get a surface while the engine's look is on.
+const dress = () => { const look = host.system("look"); if (look) for (const [kind, m] of Object.entries(right.village.materials)) look.wear(m, kind === "mixed" ? BY_COLOUR : kind); };
+dress();
 const adoptMs = +(performance.now() - t0).toFixed(1);
 
 // ---------- panel ----------
@@ -150,6 +154,8 @@ function step(dt) {
   camera.updateMatrixWorld();
   moveWalkers(clock);
   moveHerd(clock);
+  const dark = Math.max(0, Math.min(1, (Math.abs(hour - 12) - 5.2) / 1.2));
+  left.village.setNight(dark); right.village.setNight(dark);
   const ears = { x: me.x, y: camera.position.y, z: me.z, yaw: me.yaw };
   sounds.move(me.speed ? [{ id: "me", x: me.x, y: eye - 1.7, z: me.z, hooves: me.mounted }, ...walkers.map((w) => ({ id: w.id, x: w.x, y: w.y, z: w.z, hooves: w.rig === 1 }))] : walkers.map((w) => ({ id: w.id, x: w.x, y: w.y, z: w.z, hooves: w.rig === 1 })), ears, dt);
   sounds.herd("wild", horses, { ...herd.middle, y: ground.height(herd.middle.x, herd.middle.z) + 1 }, ears, dt);
@@ -338,6 +344,48 @@ async function skies() {
   deltas.sort((a, b) => b.d - a.d);
   return { frames: F, largestStep: deltas.slice(0, 5).map((x) => ({ frame: x.n, levelsOf255: +x.d.toFixed(2) })), medianStep: +deltas[deltas.length >> 1].d.toFixed(3), leastReadability: +readable.toFixed(3), brightestRainbow: rainbow, lightningFrames: flashes, gpuMs: gpu };
 }
+/**
+ * Through both look zones at a canter, by day and by night: how far the picture moves between two
+ * frames against the same walk with the look off, and what the look costs in the middle of each.
+ */
+async function towns() {
+  if (!host.on("look")) return null;
+  const w = Math.floor(gl.drawingBufferWidth / 2), h = gl.drawingBufferHeight, px = new Uint8Array(w * h * 4), out = {}, hourWas = hour;
+  const mean = () => { gl.readPixels(w, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px); const s = [0, 0, 0]; let n = 0; for (let i = 0; i < px.length; i += 388) { for (let k = 0; k < 3; k++) s[k] += px[i + k]; n++; } return s.map((v) => v / n); };
+  for (const [name, at] of [["village", ground.VILLAGE], ["hollow", ground.HOLLOW]]) for (const [time, hr] of [["day", 13], ["night", 23]]) {
+    hour = hr;
+    const steps = {}, inside = {};
+    // The first walk only loads the land; the second counts.
+    for (const on of [false, false, true]) {
+      host.set("look", on);
+      [me.x, me.z, me.yaw] = [at.x - 130, at.z + 3, -Math.PI / 2]; me.speed = 0; step(0); me.yaw = -Math.PI / 2;
+      await settle(60);
+      let last = null, worst = 0;
+      for (let n = 0; n < 520; n++) {
+        me.x = at.x - 130 + n * 0.5; clock += 1 / 60; moveWalkers(clock); moveHerd(clock);
+        camera.position.set(me.x, ground.height(me.x, me.z) + 14, me.z); camera.rotation.set(0.35, -Math.PI / 2, 0, "YXZ"); camera.updateMatrixWorld();
+        drawRight(1 / 60);
+        const m = mean();
+        if (last && !((host.weather?.state.flash ?? 0) > 0)) worst = Math.max(worst, Math.hypot(...m.map((v, k) => v - last[k])) / Math.sqrt(3));
+        last = m;
+        if (n % 10 === 0) await new Promise(requestAnimationFrame);
+      }
+      steps[on ? "withLook" : "without"] = +worst.toFixed(2);
+      [me.x, me.z] = [at.x - 12, at.z + 4]; step(0); me.yaw = -1.2;
+      camera.position.set(me.x, ground.height(me.x, me.z) + 1.75, me.z); camera.rotation.set(-0.02, -1.2, 0, "YXZ"); camera.updateMatrixWorld();
+      for (let i = 0; i < 150; i++) { clock += 1 / 60; drawRight(1 / 60); await new Promise(requestAnimationFrame); }
+      const timer = new GpuTimer(gl), gaps = []; let was = null;
+      for (let i = 0; i < 90; i++) { clock += 1 / 60; if (timer.available) timer.begin("f"); drawRight(1 / 60); if (timer.available) timer.end(); const now = await new Promise(requestAnimationFrame); timer.poll?.(); if (was) gaps.push(now - was); was = now; }
+      for (let i = 0; i < 10; i++) { await new Promise(requestAnimationFrame); timer.poll?.(); }
+      const ms = timer.results.map((r) => r.ms).sort((a, b) => a - b);
+      gaps.sort((a, b) => a - b);
+      inside[on ? "withLook" : "without"] = { fps: +(1000 / (gaps.reduce((a, b) => a + b, 0) / gaps.length)).toFixed(1), frameP95Ms: +gaps[Math.floor(gaps.length * 0.95)].toFixed(1), gpuMs: ms.length ? +ms[ms.length >> 1].toFixed(2) : null, hostMs: host.report().systems.look.ms, ...(on ? host.system("look").stats() : {}) };
+    }
+    out[`${name} ${time}`] = { largestStep: steps, inside };
+  }
+  hour = hourWas;
+  return out;
+}
 /** 300 horses of the game's own, at every level: what they cost the page and the GPU. */
 async function crowds() {
   const view = host.system("characters")?.baked;
@@ -397,7 +445,7 @@ async function bench() {
   const rec = { adoptMs, phases: {}, systems: {}, before };
   const frames = [];
   let last = null, killed = false;
-  if (Q.has("shot")) { if (Q.has("season")) { const [blossom, autumn, bare, snow] = Q.get("season").split(",").map(Number); host.forest.set({ blossom, autumn, bare, snow }); } if (Q.has("hour")) hour = +Q.get("hour"); if (Q.has("year")) host.setSeason(Q.get("year"), { now: true }); if (Q.has("weather")) host.set("weather", true); if (Q.has("at")) { [me.x, me.z, me.yaw] = Q.get("at").split(",").map(Number); } await settle(200); step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
+  if (Q.has("shot")) { if (Q.has("season")) { const [blossom, autumn, bare, snow] = Q.get("season").split(",").map(Number); host.forest.set({ blossom, autumn, bare, snow }); } if (Q.has("hour")) hour = +Q.get("hour"); if (Q.has("year")) host.setSeason(Q.get("year"), { now: true }); if (Q.has("weather")) host.set("weather", true); if (Q.has("at")) { [me.x, me.z, me.yaw] = Q.get("at").split(",").map(Number); } await settle(200); for (let i = 0; i < +(Q.get("run") ?? 0); i++) { clock += 1 / 60; drawRight(1 / 60); await new Promise(requestAnimationFrame); } step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
   await settle(120);
   while (gates.some((g) => !g.gate.ready)) await settle(1);
   for (;;) {
@@ -426,6 +474,7 @@ async function bench() {
   rec.forest = forestSeasons();
   rec.beach = await beach();
   rec.sky = await skies();
+  rec.towns = await towns();
   rec.crowd = await crowds();
   rec.crossing = await crossing();
   rec.sounds = { ...sounds.stats, mix: { ...audio.stats } };
@@ -442,6 +491,7 @@ async function bench() {
     for (const n of HOST_SYSTEMS) host.set(n, true);
     await settle(150);
     for (const n of HOST_SYSTEMS) {
+      if (n === "look") { [me.x, me.z] = [64, -6]; camera.position.set(me.x, ground.height(me.x, me.z) + 1.75, me.z); camera.rotation.set(-0.06, 0.3, 0, "YXZ"); camera.updateMatrixWorld(); await settle(60); }
       const on = shot(), again = shot();
       host.set(n, false); await settle(2);
       const off = shot(), report = host.report().systems[n];
