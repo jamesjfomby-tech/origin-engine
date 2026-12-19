@@ -246,7 +246,7 @@ test("every registered material is compiled in each way it is drawn, at every le
   h.materials.register(paint, { variants: ["plain", "instanced", "instanced-color", "shadows"] });
   assert.equal(h.materials.proxies().length, 6);
   const before = JSON.parse(g.state()).r, gate = h.prepare({ levels: "all" });
-  for (let i = 0; i < 2000 && gate.waiting().join() !== "shaders"; i++) hold(h);
+  for (let i = 0; i < 2000 && !/shaders/.test(gate.waiting().join()); i++) hold(h);
   for (let i = 0; i < 400; i++) hold(h);
   assert.equal(gate.ready, false, "the driver is still linking");
   assert.equal(asked, 0, "asking for uniforms earlier would stall the frame");

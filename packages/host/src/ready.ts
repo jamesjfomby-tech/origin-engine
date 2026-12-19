@@ -32,6 +32,8 @@ export interface PrepareOptions {
   levels?: "current" | "all" | "none";
   /** Open anyway after this long. */
   limitMs?: number;
+  /** Time a frame may spend on it, when more than the host's budget leaves: behind a loading screen nothing has to be smooth. */
+  budgetMs?: number;
 }
 
 const clock = () => performance.now();
@@ -57,6 +59,8 @@ export function materialTextures(material: any): any[] {
 /** The game's own materials, compiled before anything uses them. */
 export class HostMaterials {
   private host: OriginHost;
+  /** Kinds of object already compiled, by level and target. */
+  readonly compiled = new Set<string>();
   private entries = new Map<any, { variants: MaterialVariant[]; geometry: any }>();
   constructor(host: OriginHost) {
     this.host = host;
@@ -155,7 +159,7 @@ export class Readiness {
       const share = this.host.system(name)?.staged?.(x, z, this.radius(name)) ?? 1;
       if (share < 1) out.push(`${name} ${Math.floor(share * 100)}%`);
     }
-    if (!this.compiled) out.push("shaders");
+    if (!this.compiled) out.push(this.levels.length ? `shaders for ${this.levels.length} level${this.levels.length > 1 ? "s" : ""}` : "shaders");
     return out;
   }
 
@@ -163,6 +167,7 @@ export class Readiness {
   step(ms: number): boolean {
     if (this.ready) return true;
     const t0 = clock();
+    ms = Math.max(ms, this.o.budgetMs ?? 0);
     this.upload(ms);
     if (!this.compiled) this.compiled = this.warm(Math.max(0.5, ms - (clock() - t0)));
     const waiting = this.waiting();
@@ -208,7 +213,7 @@ export class Readiness {
       if (host.level !== level) host.setLevel(level);
       host.system("shadows")?.frame?.({ ...host.last, n: 1 }, ms); // new materials join the cascades
       host.system("post")?.warm?.();
-      this.shaders = { warmer: new SceneWarmer(r), objects: [...host.materials.proxies(), ...(this.o.objects ?? [])], target: host.system("post")?.target?.() ?? null, screen: false };
+      this.shaders = { warmer: this.warmer(level, "target"), objects: [...host.materials.proxies(), ...(this.o.objects ?? [])], target: host.system("post")?.target?.() ?? null, screen: false };
       return false;
     }
     const s = this.shaders, roots = { traverse: (f: (o: any) => void) => { host.scene.traverse(f); for (const o of s.objects) o.traverse(f); } };
@@ -224,12 +229,18 @@ export class Readiness {
     // With post-processing the scene is drawn into its target; the plain screen path is the fallback.
     if (s.target && !s.screen) {
       s.screen = true;
+      s.warmer = this.warmer(this.levels[0]!, "screen");
       return false;
     }
     this.shaders = null;
     this.levels.shift();
     if (!this.levels.length && host.level !== this.home) host.setLevel(this.home);
     return false;
+  }
+
+  /** What one gate compiled, the next does not look at again. */
+  private warmer(level: number, target: string): SceneWarmer {
+    return new SceneWarmer(this.host.backend.renderer, undefined, this.host.materials.compiled, `${level}|${target}|`);
   }
 
   /** Programs link in the driver's own threads: ask for each one's uniforms only when it is done. */
