@@ -1,0 +1,1225 @@
+{
+  "label": "m5-heightmap-no-workers",
+  "date": "2026-12-19T08:37:17.601Z",
+  "page": "dist/heightmap.html",
+  "query": "workers=off",
+  "three": "187",
+  "viewport": [
+    1280,
+    720
+  ],
+  "env": {
+    "browser": "Chromium 160.0.8195.19",
+    "headless": true,
+    "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)",
+    "cpu": "Apple M1 Max",
+    "cores": 10,
+    "platform": "darwin 24.6.0",
+    "node": "v25.9.0"
+  },
+  "adoptMs": 37.4,
+  "summary": {
+    "all": {
+      "frames": 1985,
+      "fps": 60,
+      "frameMs": {
+        "n": 1884,
+        "mean": 16.674,
+        "p50": 16.7,
+        "p95": 16.7,
+        "p99": 16.8,
+        "max": 33.3,
+        "min": 16.5
+      },
+      "framesOver50ms": 0,
+      "gameAloneMs": {
+        "n": 1985,
+        "mean": 0.236,
+        "p50": 0.1,
+        "p95": 0.6,
+        "p99": 2.2,
+        "max": 34.6,
+        "min": 0
+      },
+      "withOriginMs": {
+        "n": 1985,
+        "mean": 1.294,
+        "p50": 1.2,
+        "p95": 2.8,
+        "p99": 4,
+        "max": 6.2,
+        "min": 0.3
+      },
+      "hostFrameMs": {
+        "n": 1985,
+        "mean": 0.466,
+        "p50": 0.3,
+        "p95": 1.3,
+        "p99": 2.2,
+        "max": 4.1,
+        "min": 0.1
+      },
+      "groundCoverage": {
+        "gameAlone": {
+          "n": 100,
+          "mean": 0.906,
+          "p50": 0.899,
+          "p95": 0.974,
+          "p99": 0.976,
+          "max": 0.976,
+          "min": 0.857
+        },
+        "withOrigin": {
+          "n": 100,
+          "mean": 0.993,
+          "p50": 0.992,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 0.988
+        }
+      },
+      "nearGrass": {
+        "gameAlone": {
+          "n": 100,
+          "mean": 0.932,
+          "p50": 0.92,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 0.867
+        },
+        "withOrigin": {
+          "n": 100,
+          "mean": 1,
+          "p50": 1,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 1
+        }
+      },
+      "drawCalls": {
+        "n": 1985,
+        "mean": 179.935,
+        "p50": 211,
+        "p95": 227,
+        "p99": 228,
+        "max": 228,
+        "min": 56
+      },
+      "triangles": {
+        "n": 1985,
+        "mean": 1035080.537,
+        "p50": 983823,
+        "p95": 1196788,
+        "p99": 1205923,
+        "max": 1211897,
+        "min": 873586
+      }
+    },
+    "phases": {
+      "Walk": {
+        "frames": 481,
+        "fps": 59.9,
+        "frameMs": {
+          "n": 456,
+          "mean": 16.701,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 33.3,
+          "min": 16.6
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 481,
+          "mean": 0.27,
+          "p50": 0.2,
+          "p95": 0.3,
+          "p99": 2.3,
+          "max": 34.6,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 481,
+          "mean": 1.369,
+          "p50": 1.3,
+          "p95": 1.9,
+          "p99": 2.7,
+          "max": 6.2,
+          "min": 1
+        },
+        "hostFrameMs": {
+          "n": 481,
+          "mean": 0.356,
+          "p50": 0.3,
+          "p95": 0.8,
+          "p99": 1.3,
+          "max": 2.3,
+          "min": 0.1
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 25,
+            "mean": 0.881,
+            "p50": 0.867,
+            "p95": 0.93,
+            "p99": 0.933,
+            "max": 0.933,
+            "min": 0.863
+          },
+          "withOrigin": {
+            "n": 25,
+            "mean": 0.99,
+            "p50": 0.99,
+            "p95": 0.992,
+            "p99": 0.993,
+            "max": 0.993,
+            "min": 0.989
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 25,
+            "mean": 0.922,
+            "p50": 0.933,
+            "p95": 0.97,
+            "p99": 1,
+            "max": 1,
+            "min": 0.867
+          },
+          "withOrigin": {
+            "n": 25,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "drawCalls": {
+          "n": 481,
+          "mean": 223.198,
+          "p50": 224,
+          "p95": 227,
+          "p99": 228,
+          "max": 228,
+          "min": 213
+        },
+        "triangles": {
+          "n": 481,
+          "mean": 1094464.393,
+          "p50": 1094760,
+          "p95": 1181730,
+          "p99": 1182537,
+          "max": 1182537,
+          "min": 1016726
+        }
+      },
+      "Stop": {
+        "frames": 181,
+        "fps": 60,
+        "frameMs": {
+          "n": 171,
+          "mean": 16.665,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 16.8,
+          "min": 16.5
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 181,
+          "mean": 0.131,
+          "p50": 0.1,
+          "p95": 0.2,
+          "p99": 0.5,
+          "max": 0.6,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 181,
+          "mean": 1.272,
+          "p50": 1.2,
+          "p95": 1.4,
+          "p99": 3.9,
+          "max": 4.3,
+          "min": 1
+        },
+        "hostFrameMs": {
+          "n": 181,
+          "mean": 0.283,
+          "p50": 0.3,
+          "p95": 0.4,
+          "p99": 1.1,
+          "max": 1.5,
+          "min": 0.1
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 9,
+            "mean": 0.861,
+            "p50": 0.861,
+            "p95": 0.862,
+            "p99": 0.862,
+            "max": 0.862,
+            "min": 0.859
+          },
+          "withOrigin": {
+            "n": 9,
+            "mean": 0.989,
+            "p50": 0.989,
+            "p95": 0.99,
+            "p99": 0.99,
+            "max": 0.99,
+            "min": 0.988
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 9,
+            "mean": 0.907,
+            "p50": 0.907,
+            "p95": 0.907,
+            "p99": 0.907,
+            "max": 0.907,
+            "min": 0.907
+          },
+          "withOrigin": {
+            "n": 9,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "drawCalls": {
+          "n": 181,
+          "mean": 225.994,
+          "p50": 226,
+          "p95": 226,
+          "p99": 226,
+          "max": 226,
+          "min": 225
+        },
+        "triangles": {
+          "n": 181,
+          "mean": 1188293.807,
+          "p50": 1189049,
+          "p95": 1197049,
+          "p99": 1197049,
+          "max": 1197049,
+          "min": 1181049
+        }
+      },
+      "Gallop": {
+        "frames": 540,
+        "fps": 60,
+        "frameMs": {
+          "n": 513,
+          "mean": 16.664,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 16.8,
+          "min": 16.5
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 540,
+          "mean": 0.3,
+          "p50": 0.1,
+          "p95": 1.7,
+          "p99": 2.2,
+          "max": 12.2,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 540,
+          "mean": 1.434,
+          "p50": 1.3,
+          "p95": 2.1,
+          "p99": 3,
+          "max": 3.7,
+          "min": 0.7
+        },
+        "hostFrameMs": {
+          "n": 540,
+          "mean": 0.498,
+          "p50": 0.4,
+          "p95": 1,
+          "p99": 2,
+          "max": 2.5,
+          "min": 0.1
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 27,
+            "mean": 0.897,
+            "p50": 0.88,
+            "p95": 0.973,
+            "p99": 0.974,
+            "max": 0.974,
+            "min": 0.857
+          },
+          "withOrigin": {
+            "n": 27,
+            "mean": 0.991,
+            "p50": 0.991,
+            "p95": 0.995,
+            "p99": 0.996,
+            "max": 0.996,
+            "min": 0.988
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 27,
+            "mean": 0.932,
+            "p50": 0.933,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 0.867
+          },
+          "withOrigin": {
+            "n": 27,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "drawCalls": {
+          "n": 540,
+          "mean": 216.998,
+          "p50": 220,
+          "p95": 226,
+          "p99": 228,
+          "max": 228,
+          "min": 205
+        },
+        "triangles": {
+          "n": 540,
+          "mean": 1055168.27,
+          "p50": 1006883,
+          "p95": 1202940,
+          "p99": 1211342,
+          "max": 1211897,
+          "min": 968681
+        }
+      },
+      "Stop again": {
+        "frames": 181,
+        "fps": 60,
+        "frameMs": {
+          "n": 172,
+          "mean": 16.667,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 16.8,
+          "min": 16.5
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 181,
+          "mean": 0.181,
+          "p50": 0.1,
+          "p95": 0.4,
+          "p99": 0.9,
+          "max": 7.6,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 181,
+          "mean": 1.216,
+          "p50": 0.7,
+          "p95": 3.6,
+          "p99": 4.7,
+          "max": 4.7,
+          "min": 0.5
+        },
+        "hostFrameMs": {
+          "n": 181,
+          "mean": 0.376,
+          "p50": 0.2,
+          "p95": 1.1,
+          "p99": 1.7,
+          "max": 3.5,
+          "min": 0.1
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 9,
+            "mean": 0.975,
+            "p50": 0.975,
+            "p95": 0.976,
+            "p99": 0.976,
+            "max": 0.976,
+            "min": 0.973
+          },
+          "withOrigin": {
+            "n": 9,
+            "mean": 0.993,
+            "p50": 0.993,
+            "p95": 0.993,
+            "p99": 0.993,
+            "max": 0.993,
+            "min": 0.992
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 9,
+            "mean": 0.893,
+            "p50": 0.893,
+            "p95": 0.893,
+            "p99": 0.893,
+            "max": 0.893,
+            "min": 0.893
+          },
+          "withOrigin": {
+            "n": 9,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "drawCalls": {
+          "n": 181,
+          "mean": 209.149,
+          "p50": 210,
+          "p95": 210,
+          "p99": 210,
+          "max": 210,
+          "min": 56
+        },
+        "triangles": {
+          "n": 181,
+          "mean": 976937.823,
+          "p50": 977512,
+          "p95": 977512,
+          "p99": 977512,
+          "max": 977512,
+          "min": 873586
+        }
+      },
+      "Teleport": {
+        "frames": 241,
+        "fps": 60,
+        "frameMs": {
+          "n": 229,
+          "mean": 16.666,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 16.8,
+          "min": 16.5
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 241,
+          "mean": 0.15,
+          "p50": 0.1,
+          "p95": 0.5,
+          "p99": 0.7,
+          "max": 0.8,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 241,
+          "mean": 1.11,
+          "p50": 0.6,
+          "p95": 3.3,
+          "p99": 3.9,
+          "max": 4.5,
+          "min": 0.3
+        },
+        "hostFrameMs": {
+          "n": 241,
+          "mean": 0.554,
+          "p50": 0.3,
+          "p95": 1.7,
+          "p99": 2.2,
+          "max": 2.3,
+          "min": 0.1
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 12,
+            "mean": 0.956,
+            "p50": 0.956,
+            "p95": 0.958,
+            "p99": 0.958,
+            "max": 0.958,
+            "min": 0.953
+          },
+          "withOrigin": {
+            "n": 12,
+            "mean": 0.998,
+            "p50": 0.997,
+            "p95": 0.998,
+            "p99": 0.998,
+            "max": 0.998,
+            "min": 0.997
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 12,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          },
+          "withOrigin": {
+            "n": 12,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "drawCalls": {
+          "n": 241,
+          "mean": 90.191,
+          "p50": 92,
+          "p95": 92,
+          "p99": 92,
+          "max": 92,
+          "min": 56
+        },
+        "triangles": {
+          "n": 241,
+          "mean": 947379.44,
+          "p50": 951541,
+          "p95": 951541,
+          "p99": 951541,
+          "max": 951541,
+          "min": 873586
+        }
+      },
+      "Ride on": {
+        "frames": 361,
+        "fps": 60,
+        "frameMs": {
+          "n": 343,
+          "mean": 16.667,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 16.8,
+          "min": 16.5
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 361,
+          "mean": 0.232,
+          "p50": 0.1,
+          "p95": 1,
+          "p99": 4,
+          "max": 6.4,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 361,
+          "mean": 1.155,
+          "p50": 0.7,
+          "p95": 3.5,
+          "p99": 4.2,
+          "max": 5.3,
+          "min": 0.4
+        },
+        "hostFrameMs": {
+          "n": 361,
+          "mean": 0.642,
+          "p50": 0.3,
+          "p95": 2.1,
+          "p99": 3.7,
+          "max": 4.1,
+          "min": 0.1
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 18,
+            "mean": 0.909,
+            "p50": 0.908,
+            "p95": 0.944,
+            "p99": 0.944,
+            "max": 0.944,
+            "min": 0.868
+          },
+          "withOrigin": {
+            "n": 18,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 0.999
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 18,
+            "mean": 0.933,
+            "p50": 0.947,
+            "p95": 0.982,
+            "p99": 0.982,
+            "max": 0.982,
+            "min": 0.876
+          },
+          "withOrigin": {
+            "n": 18,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "drawCalls": {
+          "n": 361,
+          "mean": 89.022,
+          "p50": 88,
+          "p95": 94,
+          "p99": 95,
+          "max": 95,
+          "min": 82
+        },
+        "triangles": {
+          "n": 361,
+          "mean": 936790.183,
+          "p50": 933076,
+          "p95": 953557,
+          "p99": 953833,
+          "max": 953833,
+          "min": 920254
+        }
+      }
+    }
+  },
+  "systems": {
+    "terrain": {
+      "pixelsChangedBySwitch": 0.2106,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 5.5,
+      "off": "Switched off by the game."
+    },
+    "canopy": {
+      "pixelsChangedBySwitch": 0.0071,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 5.2,
+      "off": "Switched off by the game."
+    },
+    "meadow": {
+      "pixelsChangedBySwitch": 0.0281,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 0,
+      "off": "Switched off by the game."
+    },
+    "plants": {
+      "pixelsChangedBySwitch": 0.4835,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 1.2,
+      "off": "Switched off by the game."
+    },
+    "water": {
+      "pixelsChangedBySwitch": 0.0554,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 8.8,
+      "off": "Switched off by the game."
+    },
+    "characters": {
+      "pixelsChangedBySwitch": 0.0044,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 3.4,
+      "off": "Switched off by the game."
+    },
+    "sky": {
+      "pixelsChangedBySwitch": 0.9382,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 0.7,
+      "off": "Switched off by the game."
+    },
+    "weather": {
+      "pixelsChangedBySwitch": 0.7333,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 0.4,
+      "off": "Switched off by the game."
+    },
+    "shadows": {
+      "pixelsChangedBySwitch": 0.6701,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 0.4,
+      "off": "Switched off by the game."
+    },
+    "post": {
+      "pixelsChangedBySwitch": 0.6351,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 0.2,
+      "off": "Switched off by the game."
+    }
+  },
+  "levels": [
+    {
+      "name": "high",
+      "level": 0,
+      "calls": 185,
+      "triangles": 1024265
+    },
+    {
+      "name": "medium",
+      "level": 1,
+      "calls": 174,
+      "triangles": 820775
+    },
+    {
+      "name": "low",
+      "level": 2,
+      "calls": 162,
+      "triangles": 580011
+    },
+    {
+      "name": "essential",
+      "level": 4,
+      "calls": 140,
+      "triangles": 249350
+    }
+  ],
+  "host": {
+    "renderer": "The game's own WebGL 2 renderer (three r187).",
+    "three": "187",
+    "level": 0,
+    "quality": "high",
+    "budgetMs": 4,
+    "frames": 2105,
+    "framesOverBudget": 4,
+    "maxMs": 8.7,
+    "workers": 0,
+    "systems": {
+      "terrain": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 10.1,
+        "ms": 0.211,
+        "maxMs": 3.5,
+        "stats": {
+          "horizon": 1920,
+          "verticesBuilt": 967525,
+          "offThread": 0,
+          "uploads": 223
+        }
+      },
+      "canopy": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 7.3,
+        "ms": 0.024,
+        "maxMs": 2.1,
+        "stats": {
+          "horizon": 3840,
+          "verticesBuilt": 147875
+        }
+      },
+      "meadow": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 0.1,
+        "ms": 0.129,
+        "maxMs": 2.8,
+        "stats": {
+          "resident": 157,
+          "wanted": 141,
+          "queued": 0,
+          "inflight": 0,
+          "generatedThisUpdate": 0,
+          "generatedTotal": 582,
+          "evictedTotal": 425,
+          "coverage": 1,
+          "drawn": 19830,
+          "offThread": 0
+        }
+      },
+      "plants": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 3,
+        "ms": 0.236,
+        "maxMs": 1.7,
+        "stats": {
+          "resident": 386,
+          "wanted": 360,
+          "queued": 0,
+          "made": 0,
+          "madeTotal": 928,
+          "evictedTotal": 542,
+          "regrown": 0,
+          "coverage": 1,
+          "skipped": {
+            "excluded": 0,
+            "edited": 0,
+            "steep": 0
+          },
+          "offThread": 0,
+          "uploads": 1124
+        }
+      },
+      "water": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 9.8,
+        "ms": 0.001,
+        "maxMs": 0.1,
+        "stats": {
+          "bodies": 2,
+          "reflections": 1317,
+          "refractions": 1317,
+          "skipped": 788,
+          "culledReflect": 0,
+          "culledRefract": 199068
+        }
+      },
+      "characters": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 4.5,
+        "ms": 0.062,
+        "maxMs": 2,
+        "stats": {
+          "instances": 36,
+          "draws": 2,
+          "triangles": 21360,
+          "uploads": 1601,
+          "bytes": 2496,
+          "inside": 0
+        }
+      },
+      "sky": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 0.8,
+        "ms": 0.007,
+        "maxMs": 0.3,
+        "stats": {
+          "elevation": 49.2,
+          "cloud": 0
+        }
+      },
+      "weather": {
+        "on": false,
+        "reason": "Not switched on.",
+        "failed": false,
+        "buildMs": 0,
+        "ms": 0,
+        "maxMs": 0,
+        "stats": {}
+      },
+      "shadows": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 0.9,
+        "ms": 0.006,
+        "maxMs": 0.3,
+        "stats": {
+          "mode": "cascades",
+          "level": "4 cascades, 2048",
+          "cascades": 4,
+          "adopted": 55,
+          "unadopted": 0
+        }
+      },
+      "post": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 0.1,
+        "ms": 0,
+        "maxMs": 0.1,
+        "stats": {
+          "passes": 13,
+          "programs": 5
+        }
+      }
+    }
+  },
+  "log": [
+    {
+      "time": 0,
+      "system": "terrain",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "canopy",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "meadow",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "plants",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "water",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "characters",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "sky",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "shadows",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "post",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.1,
+      "system": "weather",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.11,
+      "system": "terrain",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 33.11,
+      "system": "terrain",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.12,
+      "system": "canopy",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 33.12,
+      "system": "canopy",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.12,
+      "system": "meadow",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 33.12,
+      "system": "meadow",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.13,
+      "system": "plants",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 33.13,
+      "system": "plants",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.14,
+      "system": "water",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 33.14,
+      "system": "water",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.14,
+      "system": "characters",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 33.14,
+      "system": "characters",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.15,
+      "system": "sky",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 33.15,
+      "system": "sky",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.15,
+      "system": "weather",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 33.15,
+      "system": "weather",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.16,
+      "system": "shadows",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 33.16,
+      "system": "shadows",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.17,
+      "system": "post",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 33.17,
+      "system": "post",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 33.17,
+      "system": "post",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 33.17,
+      "system": "shadows",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 33.17,
+      "system": "weather",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 33.17,
+      "system": "sky",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 33.17,
+      "system": "characters",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 33.17,
+      "system": "water",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 33.17,
+      "system": "plants",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 33.17,
+      "system": "meadow",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 33.17,
+      "system": "canopy",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 33.17,
+      "system": "terrain",
+      "on": false,
+      "reason": "The host was closed."
+    }
+  ],
+  "leftBehindAfterDispose": null,
+  "networkRequests": [],
+  "consoleMessages": []
+}
