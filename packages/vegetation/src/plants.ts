@@ -76,6 +76,8 @@ export interface PlantFieldOptions {
   sites?: (cx: number, cz: number) => readonly PlantSite[];
   /** The game's own density of "bush" and "fern", 0 to 1, in place of the forest field's. */
   species?: (name: string, x: number, z: number) => number;
+  /** Names a cell's numbers stand for: PLANT_KINDS, then the game's own kinds of tree. */
+  kinds?: readonly string[];
   /** Makes cells off the main thread (see packages/workers). Cells an edit touched are still made here. */
   builder?: PlantBuilder;
 }
@@ -95,7 +97,7 @@ export interface PlantSkips {
 }
 
 /** What one cell's plants depend on. */
-export type PlantRecipe = Required<Pick<PlantFieldOptions, "forest" | "height" | "cellSize" | "perCell">> & Pick<PlantFieldOptions, "ground" | "exclude" | "sites" | "species">;
+export type PlantRecipe = Required<Pick<PlantFieldOptions, "forest" | "height" | "cellSize" | "perCell">> & Pick<PlantFieldOptions, "ground" | "exclude" | "sites" | "species" | "kinds">;
 
 export interface PlantCell {
   key: string;
@@ -119,8 +121,8 @@ export function generatePlants(cx: number, cz: number, o: PlantRecipe): { plants
   const skipped = { excluded: 0, edited: 0, steep: 0 };
   // A game that places its own trees has decided on slope and exclusions already; only digs remove them.
   for (const t of o.sites?.(cx, cz) ?? []) {
-    const kind = PLANT_KINDS.indexOf(t.kind as PlantKind);
-    if (kind < 0) throw new Error(`Unknown plant kind "${t.kind}"; use one of ${PLANT_KINDS.join(", ")}.`);
+    const names: readonly string[] = o.kinds ?? PLANT_KINDS, kind = names.indexOf(t.kind);
+    if (kind < 0) throw new Error(`Unknown plant kind "${t.kind}"; use one of ${names.join(", ")}.`);
     const h = t.y ?? o.height(t.x, t.z), g = o.ground ? o.ground(t.x, t.z) : h;
     if (Math.abs(g - h) > 0.4) { skipped.edited++; continue; }
     out.push(kind, t.x, g - 0.15, t.z, t.scale, t.yaw ?? 0, t.phase ?? 0);
@@ -196,7 +198,7 @@ export class PlantField {
     this.o = {
       forest: options.forest, height: options.height, ground: options.ground, exclude: options.exclude,
       cellSize: this.cellSize, perCell: options.perCell ?? { trees: 18, bushes: 8, ferns: 20 },
-      sites: options.sites, species: options.species,
+      sites: options.sites, species: options.species, kinds: options.kinds,
     };
     this.builder = options.builder;
   }
@@ -206,7 +208,12 @@ export class PlantField {
   }
 
   generateCell(cx: number, cz: number): PlantCell {
-    return this.cell(cx, cz, generatePlants(cx, cz, this.o));
+    return this.cell(cx, cz, this.generate(cx, cz));
+  }
+
+  /** What grows in a cell. FloraField fills its cells another way. */
+  protected generate(cx: number, cz: number): { plants: Float32Array; count: number; skipped: PlantSkips } {
+    return generatePlants(cx, cz, this.o);
   }
 
   /** A worker knows neither the exclude function nor the digs: what they say is applied here. */
@@ -218,7 +225,7 @@ export class PlantField {
     for (let i = 0; i < r.count * PLANT_STRIDE; i += PLANT_STRIDE) {
       const x = p[i + 1]!, z = p[i + 3]!;
       // A game's own trees have their exclusions already.
-      if (exclude && !(sites && p[i]! < 2) && exclude(x, z)) { skipped.excluded++; continue; }
+      if (exclude && !(sites && (p[i]! < 2 || p[i]! > 3)) && exclude(x, z)) { skipped.excluded++; continue; }
       if (ground) {
         const g = ground(x, z);
         if (Math.abs(g - height(x, z)) > 0.4) { skipped.edited++; continue; }
@@ -372,7 +379,7 @@ export class PlantField {
  * coverage probe never see it.
  */
 /** `spec` may be a game's own forest density (0 to 1) in place of the forest field. */
-export function canopyShell(spec: ForestSpec | ((x: number, z: number, y: number) => number), height: (x: number, z: number) => number, exclude?: (x: number, z: number) => boolean, top = 11): {
+export function canopyShell(spec: ForestSpec | ((x: number, z: number, y: number) => number), height: (x: number, z: number) => number, exclude?: (x: number, z: number) => boolean, top = 11, sheds?: (x: number, z: number) => number, tint?: ((x: number, z: number) => readonly [number, number, number]) | null): {
   height: (x: number, z: number) => number;
   color: (x: number, y: number, z: number) => [number, number, number];
 } {
@@ -384,9 +391,14 @@ export function canopyShell(spec: ForestSpec | ((x: number, z: number, y: number
       return f < 0.08 ? h - 3 : h - 3 + (top + 3) * smooth(0.08, 0.55, f);
     },
     color: (x, _y, z) => {
-      // Linear RGB: dark conifer green to a lighter broadleaf green, varied per patch.
+      if (tint) return tint(x, z) as [number, number, number];
+      // Linear RGB, between the conifers' and the broadleaf trees' own colours by how many of each
+      // stand here, so the far forest is the near one's colour. The renderer reads the mix back
+      // from the ratio of red to green to know which part turns in autumn.
       const v = valueNoise(x / 40, z / 40, (typeof spec === "function" ? 0 : spec.seed) + 31);
-      return [0.025 + 0.03 * v, 0.07 + 0.05 * v, 0.03 + 0.015 * v];
+      const f = sheds ? clamp01(sheds(x, z)) : typeof spec === "function" ? 0.3 + 0.5 * v : 0.65 - 0.5 * smooth(0, 16, height(x, z));
+      const g = 0.066 + (0.14 - 0.066) * f, ratio = 0.022 / 0.066 + (0.067 / 0.14 - 0.022 / 0.066) * f, light = 0.9 + 0.2 * v;
+      return [g * ratio * light, g * light, (0.03 + 0.001 * f) * light];
     },
   };
 }

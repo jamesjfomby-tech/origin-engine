@@ -16,6 +16,8 @@ import { describe, serve } from "./main.ts";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const require = createRequire(import.meta.url);
 
+const species = (all: Record<string, number>[]) => (all.length ? Object.fromEntries(Object.keys(all[0]!).map((k) => [k, +(all.reduce((n, s) => n + s[k]!, 0) / all.length).toFixed(5)])) : null);
+
 export function summarizeHeightmap(raw: any) {
   const of = (frames: any[]) => {
     const gaps = frames.map((f) => f.gap).filter((g) => g !== null), pick = (k: string) => frames.map((f) => f[k]).filter((v) => v !== undefined && v !== null);
@@ -28,6 +30,8 @@ export function summarizeHeightmap(raw: any) {
       hostFrameMs: describe(pick("frame")),
       groundCoverage: { gameAlone: describe(pick("groundLeft")), withOrigin: describe(pick("groundRight")) },
       nearGrass: { gameAlone: describe(pick("grassLeft")), withOrigin: describe(pick("grassRight")) },
+      /** The meadow's other plants within 30 m, and each species' share of the pixels that show a surface. */
+      nearFlora: describe(pick("floraRight")), speciesShare: species(pick("species")),
       drawCalls: describe(pick("calls")), triangles: describe(pick("triangles")),
     };
   };
@@ -64,7 +68,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const result = {
         label, date: new Date().toISOString(), page: pagePath, query: arg("query"), three: raw.three, viewport: raw.viewport,
         env: { browser: `Chromium ${browser.version()}`, headless: true, gpu: raw.gpu, cpu: os.cpus()[0]?.model, cores: os.cpus().length, platform: `${os.platform()} ${os.release()}`, node: process.version },
-        adoptMs: raw.adoptMs, summary: summarizeHeightmap(raw), systems: raw.systems, levels: raw.levels, gates: raw.gates, host: raw.report, log: raw.log,
+        adoptMs: raw.adoptMs, summary: summarizeHeightmap(raw), systems: raw.systems, forest: raw.forest, levels: raw.levels, gates: raw.gates, host: raw.report, log: raw.log,
         leftBehindAfterDispose: leftBehind(raw.before, raw.after), networkRequests: requests,
         consoleMessages: [...new Set(errors.filter((e) => !/ReadPixels/.test(e)))],
       };
@@ -73,6 +77,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const s = result.summary.all;
       console.log(`${label}: ${s.fps} fps, frame P95 ${s.frameMs.p95} ms, over 50 ms ${s.framesOver50ms}; game alone P95 ${s.gameAloneMs.p95}/${s.gameAloneMs.max} ms, with Origin P95 ${s.withOriginMs.p95}/${s.withOriginMs.max} ms`);
       console.log(`  ground coverage min: alone ${s.groundCoverage.gameAlone.min}, with Origin ${s.groundCoverage.withOrigin.min}; near grass min ${s.nearGrass.gameAlone.min} / ${s.nearGrass.withOrigin.min}`);
+      if (raw.forest) console.log(`  forest 320-2000 m ${(raw.forest.forestShare.from320To2000m * 100).toFixed(1)}% of surfaces; far against near: ${Object.entries(raw.forest.seasons).map(([n, v]: any) => `${n} light x${v.lightRatio}, hue ${v.hueDistance}`).join("; ")}`);
       for (const [n, v] of Object.entries(raw.systems) as any) console.log(`  ${n}: ${(v.pixelsChangedBySwitch * 100).toFixed(1)}% of pixels (noise ${(v.pixelsChangedByNothing * 100).toFixed(1)}%), on again ${v.onAgain}`);
       console.log(`  jumps ${JSON.stringify(result.summary.jumps)}; compiles ${JSON.stringify(result.summary.compiles)}; gates ${JSON.stringify(raw.gates)}; levels ${raw.levels.map((l: any) => `${l.name} ${l.changeMs} ms +${l.newPrograms}`).join(", ")}`);
       console.log(`  left behind: ${result.leftBehindAfterDispose ?? "nothing"}; network ${requests.length}; messages ${result.consoleMessages.join(" | ").slice(0, 1500) || "none"}`);

@@ -6,7 +6,8 @@
  * three is reached through the backend, never imported.
  *
  *  - One instanced mesh per model: conifer and broadleaf trees (detailed and simple), bushes and
- *    ferns, six draw calls whatever the number of plants. Instance slots persist: a cell's plants
+ *    ferns, six draw calls whatever the number of plants, one more for each tree's distant picture
+ *    and three for each kind a game adds. Instance slots persist: a cell's plants
  *    keep their slots until the cell leaves, changes distance band or is regrown, so a frame
  *    rewrites only the cells that changed (counted in `stats.writes`).
  *  - Distance bands are chosen per cell with 8 m of hysteresis, so a cell on a boundary does not
@@ -17,7 +18,9 @@
  */
 import type { LadderView, ThreeBackend, ThreeWorld } from "./three.ts";
 import { rootOf } from "./three.ts";
+import { floraGeometries } from "./meadow.ts";
 import type { PlantLevel } from "./visual.ts";
+import { canopyMaterial, ForestLook, simplify, TreeImpostors, treeGeometry, treeMaterial, withLeaves, type TreeModel } from "./trees.ts";
 
 type Three = any;
 
@@ -39,6 +42,10 @@ export function plantBands(level: PlantLevel, d: number): [number, number, numbe
   const tree = (detailed: number, simple: number) => (d < level.detail ? detailed : d < level.trees ? simple : -1);
   return [tree(0, 1), tree(2, 3), d < level.bushes ? 4 : -1, d < level.ferns ? 5 : -1];
 }
+
+/** The models of one kind of tree, as numbers of meshes; far is -1 where there are no pictures. */
+type TreeSet = { near: number; simple: number; far: number };
+const treeBand = (t: TreeSet, level: PlantLevel, d: number) => (d >= level.trees ? -1 : d < level.detail ? t.near : t.far >= 0 && d >= (level.simple ?? Infinity) ? t.far : t.simple);
 
 /** Column-major 4×4: rotate about y by `yaw`, scale by `s`, translate. */
 export function plantMatrix(out: Float32Array, o: number, x: number, y: number, z: number, s: number, yaw: number): void {
@@ -88,6 +95,10 @@ class Slots {
 export interface PlantViewOptions {
   /** Mark trees to cast sun shadows (the shadow rig reads userData.casts). */
   casts?: boolean;
+  /** Models by name: "conifer" and "broadleaf" replace the built-in ones, any other name is a kind of the game's own. */
+  models?: Record<string, TreeModel>;
+  /** The season, shared with the canopy. */
+  look?: ForestLook;
   name?: string;
 }
 
@@ -97,6 +108,9 @@ export class PlantView {
   readonly time = { value: 0 };
   readonly stats = { writes: 0, released: 0, instances: [0, 0, 0, 0, 0, 0] as number[], uploads: 0 };
   readonly meshes: any[];
+  readonly look: ForestLook;
+  private trees = new Map<number, TreeSet>();
+  private pictures: TreeImpostors | null = null;
   private T: Three;
   private b: ThreeBackend;
   private source: PlantSource;
@@ -110,17 +124,40 @@ export class PlantView {
     const T = this.T;
     this.group = new T.Group();
     this.group.name = options.name ?? "plants";
-    const geos = plantGeometries(T);
-    const amp = [0.35, 0.35, 0.3, 0.3, 0.08, 0.14];
-    this.slots = geos.map((g, i) => {
-      const mesh = new T.InstancedMesh(g, this.material(amp[i]!, i === 5), 256);
-      mesh.name = PLANT_MODELS[i];
+    this.look = options.look ?? new ForestLook(T);
+    const given = options.models ?? {}, own: { name: string; geometry: any; amp: number; casts: boolean; material?: any }[] = [];
+    const built = plantGeometries(T), names = PLANT_MODELS as readonly string[], amp = [0.35, 0.35, 0.3, 0.3, 0.08, 0.14];
+    /** Detailed and simple geometry of a game's model. */
+    const pair = (m: TreeModel) => {
+      const near = m.geometry ? withLeaves(T, m.geometry, m.evergreen) : treeGeometry(T, m.form ?? { shape: "round" });
+      return [near, m.simple ? withLeaves(T, m.simple, m.evergreen) : m.geometry ? simplify(T, near) : treeGeometry(T, m.form ?? { shape: "round" }, 0)];
+    };
+    (["conifer", "broadleaf"] as const).forEach((k, i) => { if (given[k]) { built[i * 2].dispose(); built[i * 2 + 1].dispose(); [built[i * 2], built[i * 2 + 1]] = pair(given[k]!); } });
+    built.forEach((geometry, i) => own.push({ name: names[i]!, geometry, amp: amp[i]!, casts: i < 4 }));
+    this.trees.set(0, { near: 0, simple: 1, far: -1 });
+    this.trees.set(1, { near: 2, simple: 3, far: -1 });
+    const extra = Object.keys(given).filter((k) => k !== "conifer" && k !== "broadleaf");
+    extra.forEach((name, i) => {
+      const [near, simple] = pair(given[name]!);
+      this.trees.set(4 + i, { near: own.length, simple: own.length + 1, far: -1 });
+      own.push({ name, geometry: near, amp: 0.3, casts: true }, { name: `${name}, simple`, geometry: simple, amp: 0.3, casts: true });
+    });
+    // Pictures need a renderer to take them with; WebGPU and tests without one keep the simple models.
+    if (this.b.backend !== "webgpu" && this.b.renderer?.isWebGLRenderer) {
+      const sets = [...this.trees.values()];
+      this.pictures = new TreeImpostors(T, this.b.renderer, this.look, sets.map((t) => own[t.near]!.geometry));
+      sets.forEach((t, i) => { t.far = own.length; own.push({ name: `${own[t.near]!.name}, picture`, geometry: this.pictures!.geometry(), amp: 0, casts: false, material: this.pictures!.material(i) }); });
+    }
+    this.stats.instances = own.map(() => 0);
+    this.slots = own.map((o) => {
+      const mesh = new T.InstancedMesh(o.geometry, o.material ?? this.material(o.amp, /simple/.test(o.name)), 256);
+      mesh.name = o.name;
       mesh.count = 0;
       mesh.frustumCulled = false;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.instanceMatrix.array.fill(0);
       mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array(256 * 3), 3);
-      mesh.userData.casts = !!options.casts && i < 4;
+      mesh.userData.casts = !!options.casts && o.casts;
       this.group.add(mesh);
       return new Slots(mesh, T, 256);
     });
@@ -128,39 +165,19 @@ export class PlantView {
     rootOf(world).add(this.group);
   }
 
-  private material(amp: number, doubleSided: boolean): any {
+  private material(amp: number, simple: boolean): any {
     const T = this.T;
-    const side = doubleSided ? T.DoubleSide : T.FrontSide;
     if (this.b.backend === "webgpu") {
       const { positionLocal, positionGeometry, sin, vec3 } = T.TSL;
       const t = T.TSL.uniform(0);
       this.webgpuTimes.push(t);
       const h2 = positionGeometry.y.mul(positionGeometry.y);
       const w = sin(t.mul(1.3).add(positionLocal.x.mul(0.11)).add(positionLocal.z.mul(0.07))).mul(0.6).add(sin(t.mul(2.3).add(positionLocal.z.mul(0.3))).mul(0.15));
-      const m = new T.MeshLambertNodeMaterial({ vertexColors: true, side });
+      const m = new T.MeshLambertNodeMaterial({ vertexColors: true, side: T.DoubleSide });
       m.positionNode = positionLocal.add(vec3(w.mul(h2).mul(amp), 0, w.mul(h2).mul(amp * 0.5)));
       return m;
     }
-    const m = new T.MeshLambertMaterial({ vertexColors: true, side });
-    const time = this.time;
-    m.onBeforeCompile = (shader: any) => {
-      shader.uniforms.uTime = time;
-      shader.vertexShader = "uniform float uTime;\n" + shader.vertexShader.replace(
-        "#include <project_vertex>",
-        `vec4 mvPosition = vec4( transformed, 1.0 );
-#ifdef USE_INSTANCING
-  mvPosition = instanceMatrix * mvPosition;
-#endif
-  float hh = position.y * position.y;
-  float ww = sin(uTime * 1.3 + mvPosition.x * 0.11 + mvPosition.z * 0.07) * 0.6 + sin(uTime * 2.3 + mvPosition.z * 0.3) * 0.15;
-  mvPosition.x += ww * hh * ${amp.toFixed(3)};
-  mvPosition.z += ww * hh * ${(amp * 0.5).toFixed(3)};
-  mvPosition = modelViewMatrix * mvPosition;
-  gl_Position = projectionMatrix * mvPosition;`,
-      );
-    };
-    m.customProgramCacheKey = () => `plant-wind-${amp}`;
-    return m;
+    return treeMaterial(T, this.look, this.time, amp, simple);
   }
   private webgpuTimes: any[] = [];
 
@@ -186,6 +203,13 @@ export class PlantView {
     for (const t of this.webgpuTimes) t.value = seconds;
   }
 
+  /** Which mesh each kind uses at a distance: the four of the engine, then the game's own trees. */
+  private bands(level: PlantLevel, d: number): number[] {
+    const out: number[] = plantBands(level, d);
+    for (const [kind, t] of this.trees) out[kind] = treeBand(t, level, d);
+    return out;
+  }
+
   /**
    * Bring the instances up to date with the field around (x, z): new and regrown cells are
    * written, cells that left are released, cells that crossed a distance band move model.
@@ -205,11 +229,11 @@ export class PlantView {
     for (const cell of this.source.cells.values()) {
       const d = Math.hypot((cell.cx + 0.5) * s - x, (cell.cz + 0.5) * s - z);
       const prev = this.placed.get(cell.key);
-      let bands = plantBands(level, d);
+      let bands = this.bands(level, d);
       if (prev && prev.born === cell.born) {
         // Hysteresis: keep the old bands while 8 m either side would still give them.
-        const near = plantBands(level, Math.max(0, d - 8)), far = plantBands(level, d + 8);
-        bands = bands.map((b, k) => (prev.bands[k] === near[k] || prev.bands[k] === far[k] ? prev.bands[k]! : b)) as typeof bands;
+        const near = this.bands(level, Math.max(0, d - 8)), far = this.bands(level, d + 8);
+        bands = bands.map((b, k) => (prev.bands[k] === near[k] || prev.bands[k] === far[k] ? prev.bands[k]! : b));
         if (bands.every((b, k) => b === prev.bands[k])) continue;
       }
       if (prev) {
@@ -219,7 +243,7 @@ export class PlantView {
       const slots: [number, number][] = [];
       for (let i = 0; i < cell.count; i++) {
         const o = i * STRIDE;
-        const m = bands[cell.plants[o]! as 0 | 1 | 2 | 3];
+        const m = bands[cell.plants[o]!] ?? -1;
         if (m < 0) continue;
         const sl = this.slots[m]!;
         const at = sl.alloc();
@@ -237,6 +261,8 @@ export class PlantView {
     for (let m = 0; m < this.slots.length; m++) {
       const sl = this.slots[m]!;
       sl.mesh.count = this.warming ? Math.max(1, sl.high) : sl.high;
+      // A kind that grows nowhere near costs no draw.
+      sl.mesh.visible = sl.mesh.count > 0;
       this.stats.instances[m] = sl.high - sl.free.length;
       if (sl.dirty) {
         sl.mesh.instanceMatrix.needsUpdate = true;
@@ -254,72 +280,22 @@ export class PlantView {
     for (const m of this.meshes) {
       m.geometry.dispose();
       m.material.dispose();
+      m.dispose();
     }
+    this.pictures?.dispose();
   }
 }
 
 /** Unit models (1 m tall before the plant's scale), vertex-coloured, one geometry each. */
 export function plantGeometries(T: Three): any[] {
-  const part = (g: any, color: [number, number, number], dark = 0.55, transform?: (g: any) => void) => {
-    transform?.(g);
-    const ng = g.index ? g.toNonIndexed() : g;
-    const pos = ng.attributes.position;
-    let lo = Infinity, hi = -Infinity;
-    for (let i = 0; i < pos.count; i++) { lo = Math.min(lo, pos.getY(i)); hi = Math.max(hi, pos.getY(i)); }
-    const cols = new Float32Array(pos.count * 3);
-    for (let i = 0; i < pos.count; i++) {
-      const t = hi > lo ? (pos.getY(i) - lo) / (hi - lo) : 1;
-      const k = dark + (1 - dark) * t;
-      cols[i * 3] = color[0] * k; cols[i * 3 + 1] = color[1] * k; cols[i * 3 + 2] = color[2] * k;
-    }
-    ng.setAttribute("color", new T.BufferAttribute(cols, 3));
-    if (!ng.attributes.normal) ng.computeVertexNormals();
-    return ng;
-  };
-  const merge = (parts: any[]) => {
-    const n = parts.reduce((a, g) => a + g.attributes.position.count, 0);
-    const out = new T.BufferGeometry();
-    for (const name of ["position", "normal", "color"]) {
-      const arr = new Float32Array(n * 3);
-      let o = 0;
-      for (const g of parts) { arr.set(g.attributes[name].array, o); o += g.attributes[name].array.length; }
-      out.setAttribute(name, new T.BufferAttribute(arr, 3));
-    }
-    out.computeBoundingSphere();
-    return out;
-  };
-  const bark: [number, number, number] = [0.11, 0.06, 0.03];
-  const pine: [number, number, number] = [0.03, 0.09, 0.04];
-  const leaf: [number, number, number] = [0.07, 0.17, 0.04];
-  const bushC: [number, number, number] = [0.06, 0.13, 0.04];
-  const fernC: [number, number, number] = [0.08, 0.2, 0.05];
-  const at = (x: number, y: number, z: number, sx = 1, sy = 1, sz = 1) => (g: any) => { g.scale(sx, sy, sz); g.translate(x, y, z); };
-  const trunk = (r: number, h: number, seg: number) => part(new T.CylinderGeometry(r * 0.7, r, h, seg), bark, 0.7, at(0, h / 2, 0));
-  const conifer = merge([
-    trunk(0.03, 0.3, 7),
-    part(new T.ConeGeometry(0.27, 0.42, 10), pine, 0.5, at(0, 0.36, 0)),
-    part(new T.ConeGeometry(0.21, 0.36, 10), pine, 0.5, at(0, 0.6, 0)),
-    part(new T.ConeGeometry(0.14, 0.3, 10), pine, 0.5, at(0, 0.84, 0)),
-  ]);
-  const coniferSimple = merge([trunk(0.03, 0.2, 4), part(new T.ConeGeometry(0.26, 0.85, 6), pine, 0.5, at(0, 0.57, 0))]);
-  const broadleaf = merge([
-    trunk(0.04, 0.55, 7),
-    part(new T.IcosahedronGeometry(0.3, 1), leaf, 0.5, at(0, 0.68, 0, 1, 0.85, 1)),
-    part(new T.IcosahedronGeometry(0.2, 1), leaf, 0.55, at(0.14, 0.82, 0.06, 1, 0.8, 1)),
-  ]);
-  const broadleafSimple = merge([trunk(0.04, 0.5, 4), part(new T.IcosahedronGeometry(0.32, 0), leaf, 0.5, at(0, 0.68, 0, 1, 0.85, 1))]);
-  const bush = merge([part(new T.IcosahedronGeometry(0.5, 1), bushC, 0.45, at(0, 0.3, 0, 1, 0.65, 1))]);
-  const fronds = [];
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    fronds.push(part(new T.PlaneGeometry(0.22, 0.9), fernC, 0.4, (g: any) => {
-      g.translate(0, 0.45, 0);
-      g.rotateX(-0.9);
-      g.rotateY(a);
-    }));
-  }
-  const fern = merge(fronds);
-  return [conifer, coniferSimple, broadleaf, broadleafSimple, bush, fern];
+  const low = floraGeometries(T), leafy = (g: any) => withLeaves(T, g);
+  const out = [
+    treeGeometry(T, { shape: "conifer" }), treeGeometry(T, { shape: "conifer" }, 0),
+    treeGeometry(T, { shape: "round" }), treeGeometry(T, { shape: "round" }, 0),
+    leafy(low.bush), leafy(low.fern),
+  ];
+  for (const g of Object.values(low)) g.dispose();
+  return out;
 }
 
 /**
@@ -332,7 +308,7 @@ export class CanopyView {
   readonly view: LadderView;
   private hole: { material: any; setHole(square: [number, number, number, number] | null): void };
 
-  constructor(b: ThreeBackend, world: ThreeWorld, ladder: ConstructorParameters<typeof LadderView>[2]) {
+  constructor(b: ThreeBackend, world: ThreeWorld, ladder: ConstructorParameters<typeof LadderView>[2], look?: ForestLook) {
     const T = b.THREE;
     this.group = new T.Group();
     this.group.name = "canopy";
@@ -340,6 +316,7 @@ export class CanopyView {
     // Seen from under the canopy (the player stands in the forest, the shell's cut edge ahead),
     // the underside is the forest wall; culling it would show bare ground where trees are.
     this.hole.material.side = T.DoubleSide;
+    if (look && b.backend !== "webgpu") canopyMaterial(this.hole.material, look);
     this.view = b.ladderView(world, ladder, this.hole.material);
     for (const m of this.view.meshes) this.group.add(m); // out of world.ground
     rootOf(world).add(this.group);
@@ -446,6 +423,66 @@ export class VegetationProbe {
     m.clipIntersection = !!orig.clipIntersection;
     m.side = orig.side ?? this.T.FrontSide;
     return m;
+  }
+
+  /**
+   * Each given mesh's share of the pixels that show a surface, 0 to 1: the scene is drawn once in
+   * flat colours, everything in the way included, with the movement and fades its material has.
+   */
+  shares(world: ThreeWorld, camera: any, meshes: { name: string; mesh: any }[]): Record<string, number> {
+    const T = this.T, r = this.b.renderer, out: Record<string, number> = {};
+    if (!this.target) this.target = new T.WebGLRenderTarget(this.width, this.height, { depthBuffer: true });
+    const id = new Map(meshes.map((m, i) => [m.mesh, i + 1]));
+    const saved = { bg: world.scene.background, fog: world.scene.fog, sky: world.sky?.visible, target: r.getRenderTarget(), scissor: r.getScissorTest(), tone: r.toneMapping };
+    const swapped: [any, any][] = [], hidden: any[] = [], flat: any[] = [];
+    world.scene.background = new T.Color(0, 0, 0);
+    world.scene.fog = null;
+    r.toneMapping = 0;
+    if (world.sky) world.sky.visible = false;
+    world.scene.traverse((o: any) => {
+      if (o.userData.overlay && o.visible) { o.visible = false; hidden.push(o); }
+      if (!o.isMesh || o === world.sky || o.parent === world.sky || o.userData.overlay) return;
+      const n = id.get(o) ?? 0, orig = Array.isArray(o.material) ? o.material[0] : o.material;
+      const m = new T.MeshBasicMaterial({ color: new T.Color().setRGB(n ? 1 : 0, n / 32, 1), side: orig.side, clippingPlanes: orig.clippingPlanes, clipIntersection: orig.clipIntersection });
+      m.fog = false;
+      if (n) {
+        m.onBeforeCompile = (shader: any, renderer: any) => {
+          orig.onBeforeCompile.call(orig, shader, renderer);
+          // The colour is the answer: nothing may tint it.
+          shader.fragmentShader = shader.fragmentShader.replace(/#include <opaque_fragment>[\s\S]*$/, `gl_FragColor = vec4( 1., ${(n / 32).toFixed(5)}, 1., 1. );\n}`);
+        };
+        m.customProgramCacheKey = () => `share ${n} ${orig.customProgramCacheKey()}`;
+      }
+      flat.push(m);
+      swapped.push([o, o.material]);
+      o.material = m;
+    });
+    const auto = r.shadowMap?.autoUpdate;
+    if (r.shadowMap) r.shadowMap.autoUpdate = false;
+    r.setScissorTest(false);
+    r.setRenderTarget(this.target);
+    r.clear();
+    r.render(world.scene, camera);
+    const px = new Uint8Array(this.width * this.height * 4), count = new Map<number, number>();
+    r.readRenderTargetPixels(this.target, 0, 0, this.width, this.height, px);
+    let all = 0;
+    for (let p = 0; p < px.length; p += 4) {
+      if (px[p + 2]! < 128) continue;
+      all++;
+      if (px[p]! > 128) { const n = Math.round((px[p + 1]! / 255) * 32); count.set(n, (count.get(n) ?? 0) + 1); }
+    }
+    for (const [o, m] of swapped) o.material = m;
+    for (const m of flat) m.dispose();
+    for (const o of hidden) o.visible = true;
+    world.scene.background = saved.bg;
+    world.scene.fog = saved.fog;
+    r.toneMapping = saved.tone;
+    if (world.sky) world.sky.visible = saved.sky;
+    if (r.shadowMap) r.shadowMap.autoUpdate = auto;
+    r.setRenderTarget(saved.target);
+    r.setScissorTest(saved.scissor);
+    meshes.forEach((m, i) => (out[m.name] = all ? +((count.get(i + 1) ?? 0) / all).toFixed(5) : 0));
+    return out;
   }
 
   measure(world: ThreeWorld, camera: any, vegetation: any[], maxDist: number, bands: number[]): BandShare[] {

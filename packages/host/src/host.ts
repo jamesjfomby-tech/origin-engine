@@ -21,6 +21,7 @@
  *    first; each is told what is left, and each always gets to do its smallest step, so a busy
  *    frame delays detail and never starves the ground.
  */
+import { ForestLook } from "../../renderer/src/trees.ts";
 import type { WorldSpec } from "../../terrain/src/surface.ts";
 import { overcast, steadyWeather, weatherLook, type WeatherCycle, type WeatherKind, type WeatherLook, type WeatherState } from "../../lighting/src/weather.ts";
 import { skyAt, type SkyState } from "../../lighting/src/index.ts";
@@ -137,6 +138,8 @@ export class OriginHost {
   last: HostFrame;
   /** The game's own materials, for prepare() to compile ahead of use. */
   readonly materials: HostMaterials = new HostMaterials(this);
+  /** The season of the trees and the far forest: host.forest.set({ autumn: 1 }). */
+  readonly forest: ForestLook;
   private gates = new Set<Readiness>();
   private slots = new Map<HostSystemName, Slot>();
   private onSwitch?: HostOptions["onSwitch"];
@@ -154,6 +157,7 @@ export class OriginHost {
     if (!o.scene?.isScene) throw new Error("adopt() needs the game's scene.");
     if (!o.camera?.isCamera) throw new Error("adopt() needs the game's camera.");
     this.backend = ThreeBackend.adopt(T, o.renderer);
+    this.forest = new ForestLook(this.backend.THREE);
     this.scene = o.scene;
     this.camera = o.camera;
     this.surfaceRef = o.surface;

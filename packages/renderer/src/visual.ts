@@ -100,6 +100,8 @@ export interface PlantLevel extends EffectLevel {
   ferns: number;
   /** Trees nearer than this use the detailed model. */
   detail: number;
+  /** Beyond this a tree is a picture of itself, where the backend can make one; else the simple model goes on. */
+  simple?: number;
 }
 
 /**
@@ -108,10 +110,25 @@ export interface PlantLevel extends EffectLevel {
  * where the forest ends.
  */
 export const PLANT_LEVELS: PlantLevel[] = [
-  { name: "trees to 320 m, ferns", trees: 320, bushes: 140, ferns: 70, detail: 90 },
-  { name: "trees to 240 m, ferns", trees: 240, bushes: 110, ferns: 50, detail: 70 },
-  { name: "trees to 180 m", trees: 180, bushes: 80, ferns: 0, detail: 50 },
-  { name: "trees to 130 m", trees: 130, bushes: 50, ferns: 0, detail: 30 },
+  { name: "trees to 320 m, ferns", trees: 320, bushes: 140, ferns: 70, detail: 90, simple: 170 },
+  { name: "trees to 240 m, ferns", trees: 240, bushes: 110, ferns: 50, detail: 70, simple: 130 },
+  { name: "trees to 180 m", trees: 180, bushes: 80, ferns: 0, detail: 50, simple: 95 },
+  { name: "trees to 130 m", trees: 130, bushes: 50, ferns: 0, detail: 30, simple: 60 },
+];
+
+export interface FloraLevel extends EffectLevel {
+  /** Share of the meadow's plants drawn, 0 to 1. */
+  keep: number;
+  /** Their distances, as a share of the richest. */
+  reach: number;
+}
+
+/** Flowers, ferns, shrubs and litter, richest first. The film drew 35% of its meadow on phones. */
+export const FLORA_LEVELS: FloraLevel[] = [
+  { name: "every flower", keep: 1, reach: 1 },
+  { name: "80% of the flowers", keep: 0.8, reach: 0.9 },
+  { name: "55% of the flowers", keep: 0.55, reach: 0.75 },
+  { name: "35% of the flowers", keep: 0.35, reach: 0.6 },
 ];
 
 export interface CharacterLevel extends EffectLevel {

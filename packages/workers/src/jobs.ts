@@ -12,8 +12,9 @@
  */
 import { fillLadderRows, gridNormals } from "../../terrain/src/horizon.ts";
 import { gameSurface, makeSurface, type GameSurface, type ResolvedSurface, type WorldSpec } from "../../terrain/src/surface.ts";
-import { bladeMatrices, bladeTints, generateGrassBlades } from "../../vegetation/src/field.ts";
+import { bladeMatrices, bladeTints, generateGrassBlades, tuftInstances } from "../../vegetation/src/field.ts";
 import { canopyShell, generatePlants, type ForestSpec, type PlantSkips } from "../../vegetation/src/plants.ts";
+import { generateFlora, type FloraSpecies } from "../../vegetation/src/flora.ts";
 import { fieldFor, meshChunk } from "../../voxel/src/mesh.ts";
 import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
 import { bakeSurface, type BakedSurface, type SurfaceMaterial } from "../../materials/src/surfaces.ts";
@@ -46,6 +47,8 @@ export interface GrassJob {
   seed: number;
   /** Linear RGB tint palette for blades; when given, the job also returns instance data. */
   tints?: number[][];
+  /** Instance data for tufts in the ground's colour instead of single blades. */
+  tufts?: boolean;
 }
 
 /** One cell of trees, bushes and ferns. */
@@ -58,10 +61,24 @@ export interface PlantsJob {
   cellSize: number;
   forest: ForestSpec;
   perCell: { trees: number; bushes: number; ferns: number };
+  kinds?: readonly string[];
 }
 
-export interface PlantsResult {
-  kind: "plants";
+/** One cell of the meadow's other plants. */
+export interface FloraJob {
+  kind: "flora";
+  id: number;
+  surface: WorldSpec;
+  cx: number;
+  cz: number;
+  cellSize: number;
+  seed: number;
+  species: readonly FloraSpecies[];
+  names: readonly string[];
+}
+
+export interface PlantsResult<K extends "plants" | "flora" = "plants"> {
+  kind: K;
   id: number;
   cx: number;
   cz: number;
@@ -116,7 +133,7 @@ export interface SurfaceResult extends BakedSurface {
 }
 
 /** `shared`: answer in shared memory if possible. */
-export type GenerationJob = (LadderJob | LadderJob<"canopy"> | GrassJob | PlantsJob | VoxelJob | MaskJob | SurfaceJob) & { shared?: boolean };
+export type GenerationJob = (LadderJob | LadderJob<"canopy"> | GrassJob | PlantsJob | FloraJob | VoxelJob | MaskJob | SurfaceJob) & { shared?: boolean };
 
 export interface LadderResult<K extends LadderKind = LadderKind> {
   kind: K;
@@ -143,7 +160,7 @@ export interface GrassResult {
   ms: number;
 }
 
-export type GenerationResult = LadderResult<"ladder"> | LadderResult<"canopy"> | GrassResult | PlantsResult | VoxelResult | MaskResult | SurfaceResult;
+export type GenerationResult = LadderResult<"ladder"> | LadderResult<"canopy"> | GrassResult | PlantsResult | PlantsResult<"flora"> | VoxelResult | MaskResult | SurfaceResult;
 
 const surfaces = new Map<string, ResolvedSurface>();
 const games = new Map<string, ResolvedSurface>();
@@ -168,10 +185,15 @@ export function surfaceFor(spec: WorldSpec): ResolvedSurface {
   let s = surfaces.get(key);
   if (!s) {
     const made = makeSurface(spec);
-    s = { height: made.height, color: made.color, density: made.density, species: (name, x, z) => (name === "grass" ? made.density(x, z) : 0), trees: null };
+    s = { height: made.height, color: made.color, density: made.density, species: (name, x, z) => (name === "grass" ? made.density(x, z) : 0), trees: null, flora: null, sheds: false, canopy: null };
     surfaces.set(key, s);
   }
   return s;
+}
+
+/** How many of the trees at a place lose their leaves, if the game's density() says so for "deciduous". */
+export function shedding(s: ResolvedSurface, forest?: ForestSpec): ((x: number, z: number) => number) | undefined {
+  return forest || !s.sheds ? undefined : (x, z) => s.species("deciduous", x, z);
 }
 
 const clock = () => (globalThis.performance ? performance.now() : Date.now());
@@ -211,7 +233,7 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
   }
   const surface = surfaceFor(job.surface);
   if (job.kind === "ladder" || job.kind === "canopy") {
-    const drawn = job.kind === "ladder" ? surface : canopyShell(job.forest ?? ((x, z) => surface.species("tree", x, z)), surface.height);
+    const drawn = job.kind === "ladder" ? surface : canopyShell(job.forest ?? ((x, z) => surface.species("tree", x, z)), surface.height, undefined, undefined, shedding(surface, job.forest), job.forest ? null : surface.canopy);
     const stride = job.gridCells + 1;
     const count = stride * stride * 3;
     const grid = { cx: job.cx, cz: job.cz, positions: new Float32Array(count), colors: new Float32Array(count) };
@@ -234,16 +256,21 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
     const game = "game" in job.surface;
     const g = generatePlants(job.cx, job.cz, {
       forest: job.forest, height: surface.height, cellSize: job.cellSize, perCell: job.perCell,
-      sites: surface.trees ?? undefined, species: game ? surface.species : undefined,
+      sites: surface.trees ?? undefined, species: game ? surface.species : undefined, kinds: job.kinds,
     });
     return { result: { kind: "plants", id: job.id, cx: job.cx, cz: job.cz, ...g, ms: clock() - t0 }, transfer: [g.plants.buffer as ArrayBuffer] };
+  }
+  if (job.kind === "flora") {
+    const g = generateFlora(job.cx, job.cz, { cellSize: job.cellSize, seed: job.seed, species: job.species, names: job.names, height: surface.height, density: surface.density, sites: surface.flora });
+    return { result: { kind: "flora", id: job.id, cx: job.cx, cz: job.cz, ...g, ms: clock() - t0 }, transfer: [g.plants.buffer as ArrayBuffer] };
   }
   const { blades, count } = generateGrassBlades(job.cx, job.cz, job.cellSize, job.bladesPerCell, job.seed, surface.height, surface.density);
   const result: GrassResult = { kind: "grass", id: job.id, cx: job.cx, cz: job.cz, bladesPerCell: job.bladesPerCell, blades, count, ms: 0 };
   const transfer: ArrayBuffer[] = [blades.buffer as ArrayBuffer];
   if (job.tints) {
-    result.matrices = bladeMatrices(blades, count);
-    result.tints = bladeTints(blades, count, job.tints);
+    const made = job.tufts ? tuftInstances(blades, count, surface.color, job.tints) : { matrices: bladeMatrices(blades, count), tints: bladeTints(blades, count, job.tints) };
+    result.matrices = made.matrices;
+    result.tints = made.tints;
     transfer.push(result.matrices.buffer as ArrayBuffer, result.tints.buffer as ArrayBuffer);
   }
   result.ms = clock() - t0;

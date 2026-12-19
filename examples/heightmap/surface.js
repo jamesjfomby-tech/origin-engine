@@ -35,6 +35,7 @@ export function color(x, y, z) {
 }
 
 export function density(species, x, z) {
+  if (species === "deciduous") return leafy(x, z);
   const y = height(x, z);
   if (nearLake(x, z, y) || y > 60 || Math.abs(x - pathX(z)) < PATH_WIDTH + (species === "tree" ? 4 : 0)) return 0;
   const woods = ease(0.46, 0.62, noise(x / 130, z / 130, 9)) * (1 - ease(38, 58, y));
@@ -44,6 +45,10 @@ export function density(species, x, z) {
   return species === "fern" ? woods * 0.6 : 0;
 }
 
+// Groves of leafy trees on the low ground, pines above. Saying how many shed lets the far forest turn with the near one.
+export const sheds = true;
+const leafy = (x, z) => Math.min(1, Math.max(0, (22 - height(x, z)) / 14 + 0.7 * Math.sin(x * 0.011 + 1) * Math.cos(z * 0.013)));
+
 export const TREE_CELL = 32;
 export function trees(cx, cz) {
   const out = [];
@@ -51,7 +56,7 @@ export function trees(cx, cz) {
     const x = (cx + hash(cx * 31 + i, cz, 11)) * TREE_CELL, z = (cz + hash(cx, cz * 31 + i, 12)) * TREE_CELL;
     if (hash(cx * 17 + i, cz * 17 - i, 13) >= density("tree", x, z)) continue;
     const k = hash(cx - i, cz + i, 14), y = height(x, z);
-    out.push({ kind: y + k * 20 > 16 ? "conifer" : "broadleaf", x, y, z, scale: 7 + 6 * k, yaw: k * 6.28, phase: k * 9 });
+    out.push({ kind: hash(cx + i, cz - i, 15) < leafy(x, z) ? "broadleaf" : "conifer", x, y, z, scale: 7 + 6 * k, yaw: k * 6.28, phase: k * 9 });
   }
   return out;
 }
