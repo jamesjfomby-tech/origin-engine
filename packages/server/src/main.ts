@@ -6,6 +6,11 @@
  */
 import { FileStore } from "./journal.ts";
 import { RealmServer } from "./server.ts";
+import { configurePlatform } from "../../core/src/platform.ts";
+import { nodePlatform } from "../../platform/src/node.ts";
+
+// The server is an app's composition root: inner rings reach the host through this (spec 25.1).
+configurePlatform(nodePlatform());
 
 const argv = process.argv.slice(2);
 const arg = (name: string, d?: string) => {

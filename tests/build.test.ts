@@ -17,7 +17,7 @@ test("the browser kit builds without a bundler and exposes the engine", () => {
   const ladder = new K.HorizonLadder(0, 0, { height: K.sampleHeight, levels: 3, gridCells: 8 });
   assert.equal(ladder.covers(0, 0), true);
   for (const name of ["ThreeBackend", "CoverageProbe", "decideBackend", "makeSurface", "lightPlan"]) assert.ok(K[name], name);
-  for (const name of ["VoxelWorld", "TypicalVoxelStreamer", "VoxelCollision", "ZeroSettings", "Calibrator", "ZoneMemory", "EventReadiness", "RealmClient", "LocalRealm"]) assert.ok(K[name], name);
+  for (const name of ["VoxelWorld", "TypicalVoxelStreamer", "VoxelCollision", "ZeroSettings", "Calibrator", "ZoneMemory", "EventReadiness", "PreparationPacer", "RealmClient", "LocalRealm"]) assert.ok(K[name], name);
   const html = readFileSync("dist/showcase.html", "utf8");
   assert.ok(html.includes("OriginEngineKit") && !html.includes("../../dist/origin-engine.browser.js"));
 });
@@ -34,6 +34,16 @@ test("the single-file showcases embed three.js for both backends and load nothin
   for (const name of ["webgl2", "webgpu"]) {
     const src = readFileSync(`dist/three-${name}.js`, "utf8");
     assert.match(src.slice(0, 200), /three\.js 0\.\d+\.\d+, MIT/);
+  }
+});
+
+test("the voxel showcase carries the character models in the page, byte for byte", () => {
+  const html = readFileSync("dist/voxel.html", "utf8"), list = JSON.parse(readFileSync("packages/animation/models/models.json", "utf8")).models;
+  assert.ok(list.length >= 7);
+  for (const m of list) {
+    const data = new RegExp(`<script type="application/octet-stream" id="model-${m.name}">([A-Za-z0-9+/=]+)</script>`).exec(html);
+    assert.ok(data, m.name);
+    assert.ok(Buffer.from(data![1]!, "base64").equals(readFileSync(`packages/animation/models/${m.file}`)), m.name);
   }
 });
 

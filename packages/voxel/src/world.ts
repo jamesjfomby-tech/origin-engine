@@ -46,6 +46,21 @@ export interface VoxelBuilder {
   cancel?(keep: (job: VoxelChunkJob) => boolean): void;
 }
 
+/**
+ * Chunks built on an earlier visit (packages/cache). The world asks it first, for every chunk
+ * and whoever would build it; what it does not have is built as usual.
+ */
+export interface VoxelChunkStore {
+  /** Starts fetching a stored chunk. False, at once, when there is none. */
+  recall(job: VoxelChunkJob): boolean;
+  /** Fetched chunks, checked; stops after about `ms` of work and keeps the rest for the next call. */
+  collect(ms: number): VoxelChunkResult[];
+  /** Recalled chunks that turned out to be unusable: build them. */
+  missed(): VoxelChunkJob[];
+  /** Keeps a chunk that was just built. */
+  remember(job: VoxelChunkJob, mesh: ChunkMesh): void;
+}
+
 export interface VoxelWorldOptions {
   spec: VoxelSpec;
   levels?: number;
@@ -53,8 +68,14 @@ export interface VoxelWorldOptions {
   baseVoxel?: number;
   radius?: number;
   builder?: VoxelBuilder;
+  store?: VoxelChunkStore;
   /** Importance of a point (≥ 0, 1 = normal). Higher is built sooner. See AttentionMap. */
   attention?: (x: number, y: number, z: number) => number;
+  /**
+   * The clock (ms) that update() budgets and main-thread builds are measured against. Real
+   * time unless a test injects one, so a result does not depend on the machine (spec 25.3).
+   */
+  now?: () => number;
 }
 
 export interface VoxelBudget {
@@ -78,6 +99,19 @@ export interface VoxelChunk extends ChunkJobSpec {
   buildingVersion: number;
   requested: number; // edit version requested from the builder, or −1
   mainOnly: boolean;
+  /** Edit version the store was last asked for, and the one it is fetching (−1: none). */
+  asked: number;
+  recalling: number;
+  /** The job a worker is building, so its result is stored under exactly what it was made from. */
+  sent: VoxelChunkJob | null;
+  /** Edits this chunk does not show yet: [edit version, update count when it landed]. */
+  pendingEdits?: [number, number][];
+  /**
+   * A rebuilt mesh for a drawn chunk, held until every drawn chunk sharing its edits has one
+   * too, so an edit appears on all of them in the same frame (no seam between a new pit wall
+   * and a neighbour's old surface). `since` is the update it was staged in.
+   */
+  staged?: { mesh: ChunkMesh; version: number; since: number } | null;
 }
 
 export interface VoxelStats {
@@ -88,8 +122,17 @@ export interface VoxelStats {
   /** Level-0 chunks near the traveler whose area has no mesh at any level. */
   missingNear: number;
   stale: number;
+  /** Drawn chunks still showing a mesh from before an edit: what the player sees lag behind. */
+  staleVisible: number;
+  /** Updates since the oldest edit a drawn chunk does not show yet (0 when none). */
+  staleVisibleAge: number;
   builtMain: number;
   builtOffThread: number;
+  /** Chunks that came from the store instead of being built. */
+  recalled: number;
+  /** Edited meshes swapped in together, and swaps forced after waiting maxStageUpdates for a group. */
+  editSwaps: number;
+  forcedEditSwaps: number;
   inflight: number;
   lastMs: number;
 }
@@ -111,18 +154,30 @@ export class VoxelWorld {
   readonly baseVoxel: number;
   readonly radius: number;
   builder?: VoxelBuilder;
+  store?: VoxelChunkStore;
   attention?: (x: number, y: number, z: number) => number;
   readonly chunks = new Map<string, VoxelChunk>();
   edits: VoxelEdit[] = [];
   editVersion = 0;
-  readonly stats: VoxelStats = { desired: 0, ready: 0, visible: 0, uncovered: 0, missingNear: 0, stale: 0, builtMain: 0, builtOffThread: 0, inflight: 0, lastMs: 0 };
+  /** Calls to update(), the clock for edit lag. */
+  updates = 0;
+  /**
+   * Updates a staged edit mesh waits for the rest of its group before it is swapped in
+   * anyway (digging that never pauses would otherwise hold a group back for good).
+   */
+  maxStageUpdates = 180;
+  readonly stats: VoxelStats = { desired: 0, ready: 0, visible: 0, uncovered: 0, missingNear: 0, stale: 0, staleVisible: 0, staleVisibleAge: 0, builtMain: 0, builtOffThread: 0, recalled: 0, editSwaps: 0, forcedEditSwaps: 0, inflight: 0, lastMs: 0 };
   private field;
   private columnBounds = new Map<string, [number, number]>();
   private focus: Focus = { id: "traveler", x: 0, y: 0, z: 0 };
   private prepared = new Map<string, Focus>();
   private topRegion: [number, number] | null = null;
   private want = new Map<string, ChunkJobSpec>();
-  private wantSig = "";
+  /** What the wanted set was made from, as numbers: comparing them allocates nothing. */
+  private wantSig: number[] = [];
+  private nextSig: number[] = [];
+  /** The last update had nothing left to do: until something changes, neither has the next. */
+  private settled = false;
   private wantedColumns = new Set<string>();
   /**
    * Finest level drawn away from protected points (0 = all detail). Optional detail: a
@@ -133,6 +188,9 @@ export class VoxelWorld {
   protect: { x: number; z: number; r: number }[] = [];
   private dirty = true;
 
+  /** See VoxelWorldOptions.now. */
+  private now: () => number;
+
   constructor(options: VoxelWorldOptions) {
     this.spec = options.spec;
     this.levels = options.levels ?? 5;
@@ -140,6 +198,8 @@ export class VoxelWorld {
     this.baseVoxel = options.baseVoxel ?? 1;
     this.radius = options.radius ?? 2;
     this.builder = options.builder;
+    this.store = options.store;
+    this.now = options.now ?? clock;
     this.attention = options.attention;
     this.field = fieldFor(this.spec);
   }
@@ -296,6 +356,7 @@ export class VoxelWorld {
       ) {
         c.want = this.editVersion;
         c.building = null;
+        (c.pendingEdits ??= []).push([this.editVersion, this.updates]);
       }
     }
     return this.editVersion;
@@ -308,31 +369,124 @@ export class VoxelWorld {
     return { spec: this.spec, edits, version: c.want, level: c.level, cx: c.cx, cy: c.cy, cz: c.cz, cells: c.cells, voxel: c.voxel };
   }
 
-  private install(c: VoxelChunk, mesh: ChunkMesh, version: number): void {
-    if (version < c.version) return;
+  /** Returns true when the mesh on screen changed. */
+  private install(c: VoxelChunk, mesh: ChunkMesh, version: number): boolean {
+    if (version < c.version) return false;
+    // A drawn chunk catching up with an edit: hold the mesh until its edit group is ready.
+    if (c.mesh && c.visible && c.pendingEdits?.some((e) => e[0] <= version)) {
+      if (!c.staged || version >= c.staged.version) c.staged = { mesh, version, since: c.staged?.since ?? this.updates };
+      return false;
+    }
+    this.swapIn(c, mesh, version);
+    return true;
+  }
+
+  private swapIn(c: VoxelChunk, mesh: ChunkMesh, version: number): void {
     c.mesh = mesh;
     c.version = version;
     c.revision++;
+    if (c.pendingEdits) c.pendingEdits = c.pendingEdits.filter((e) => e[0] > version);
+    if (c.staged && c.staged.version <= version) c.staged = null;
+  }
+
+  /** The newest edit version a chunk has a mesh for, drawn or staged. */
+  private built(c: VoxelChunk): number {
+    return Math.max(c.version, c.staged?.version ?? -1);
+  }
+
+  /**
+   * Swap staged edit meshes in by group: a staged mesh goes in once every drawn, wanted chunk
+   * that also lacks one of the edits it shows has a mesh for that edit as well. Chunks that
+   * are no longer drawn need no group. Returns meshes swapped in.
+   */
+  private commitStaged(): number {
+    const staged = [...this.chunks.values()].filter((c) => c.staged);
+    if (!staged.length) return 0;
+    // Drawn chunks still missing an edit, by edit version.
+    const lacking = new Map<number, VoxelChunk[]>();
+    for (const c of this.chunks.values()) {
+      if (!c.visible || !c.desired || !c.mesh || !c.pendingEdits) continue;
+      for (const [v] of c.pendingEdits) {
+        let l = lacking.get(v);
+        if (!l) lacking.set(v, (l = []));
+        l.push(c);
+      }
+    }
+    let n = 0;
+    for (const c of staged) {
+      const st = c.staged!;
+      let ready = !c.visible;
+      if (!ready) {
+        ready = true;
+        for (const [v] of c.pendingEdits ?? []) {
+          if (v > st.version) continue;
+          if ((lacking.get(v) ?? []).some((o) => this.built(o) < v)) { ready = false; break; }
+        }
+      }
+      const forced = !ready && this.updates - st.since >= this.maxStageUpdates;
+      if (!ready && !forced) continue;
+      this.swapIn(c, st.mesh, st.version);
+      if (forced) this.stats.forcedEditSwaps++;
+      else this.stats.editSwaps++;
+      n++;
+    }
+    return n;
+  }
+
+  /** Writes what the wanted set depends on, and says whether it differs from last time. */
+  private signatureChanged(): boolean {
+    const a = this.nextSig, s0 = this.chunkSize(0);
+    let n = 0;
+    a[n++] = this.editVersion;
+    a[n++] = this.minLevel;
+    if (this.minLevel > 0) for (let i = 0; i < this.protect.length; i++) {
+      const p = this.protect[i]!;
+      a[n++] = Math.floor(p.x / s0); a[n++] = Math.floor(p.z / s0); a[n++] = p.r;
+    }
+    a[n++] = -0.5; // ends the protected points
+    n = this.signFocus(this.focus, a, n);
+    if (this.prepared.size) for (const f of this.prepared.values()) n = this.signFocus(f, a, n);
+    const b = this.wantSig;
+    let same = b.length === n;
+    for (let i = 0; same && i < n; i++) same = a[i] === b[i];
+    if (same) return false;
+    a.length = n;
+    this.wantSig = a;
+    this.nextSig = b;
+    return true;
+  }
+
+  private signFocus(f: Focus, a: number[], n: number): number {
+    for (let l = this.levels - 1; l > 0; l--) {
+      const s = this.chunkSize(l);
+      a[n++] = Math.floor(f.x / s); a[n++] = Math.floor(f.z / s);
+    }
+    if (this.levels === 1) { a[n++] = Math.floor(f.x / this.chunkSize(0)); a[n++] = Math.floor(f.z / this.chunkSize(0)); }
+    return n;
   }
 
   /** Advance streaming for a traveler at (x, y, z). Returns chunks whose mesh changed. */
   update(x: number, y: number, z: number, budget: VoxelBudget = { ms: 1.5 }): number {
-    const t0 = clock();
+    const t0 = this.now();
     const deadline = t0 + budget.ms;
-    this.focus = { id: "traveler", x, y, z };
+    this.updates++;
+    this.focus.x = x; this.focus.y = y; this.focus.z = z;
     const top = this.levels - 1;
 
     // 1. What every focus wants.
     // The wanted set changes only when a region moves, an edit lands or a preparation
     // starts or ends, so it is rebuilt only then.
+    const moved = this.signatureChanged();
+    if (this.settled && !moved && !this.dirty && !this.builder?.inflight) {
+      this.stats.inflight = 0;
+      this.stats.lastMs = this.now() - t0;
+      return 0;
+    }
+    this.settled = false;
     const foci = [this.focus, ...this.prepared.values()];
-    let sig = `${this.editVersion}|${this.minLevel}`;
-    if (this.minLevel > 0) for (const p of this.protect) sig += `|p${Math.floor(p.x / this.chunkSize(0))},${Math.floor(p.z / this.chunkSize(0))},${p.r}`;
-    for (const f of foci) for (let l = top; l >= 0; l--) sig += `|${this.region(l, f).join(",")}`;
     let dirty = this.dirty;
-    if (sig !== this.wantSig) {
+    if (moved) {
       dirty = true;
-      this.wantSig = sig;
       this.want = new Map();
       this.wantedColumns = new Set();
       for (let l = top; l >= 0; l--) for (const f of foci) this.wanted(l, f, this.want);
@@ -342,7 +496,7 @@ export class VoxelWorld {
     for (const [k, spec] of want) {
       let c = this.chunks.get(k);
       if (!c) {
-        c = { ...spec, key: k, mesh: null, version: -1, want: this.editVersion, revision: 0, desired: true, visible: false, building: null, buildingVersion: -1, requested: -1, mainOnly: false };
+        c = { ...spec, key: k, mesh: null, version: -1, want: this.editVersion, revision: 0, desired: true, visible: false, building: null, buildingVersion: -1, requested: -1, mainOnly: false, asked: -1, recalling: -1, sent: null };
         this.chunks.set(k, c);
       }
       c.desired = true;
@@ -350,15 +504,33 @@ export class VoxelWorld {
 
     // 2. Integrate finished off-thread builds; take back failed ones.
     let changed = 0;
+    if (this.store) {
+      for (const r of this.store.collect(budget.ms)) {
+        const c = this.chunks.get(chunkKey(r.level, r.cx, r.cy, r.cz));
+        if (!c) continue;
+        if (c.recalling === r.version) c.recalling = -1;
+        if (r.version >= c.version) {
+          if (this.install(c, r, r.version)) changed++;
+          this.stats.recalled++;
+        }
+      }
+      for (const j of this.store.missed()) {
+        const c = this.chunks.get(chunkKey(j.level, j.cx, j.cy, j.cz));
+        if (c && c.recalling === j.version) c.recalling = -1;
+      }
+    }
     if (this.builder) {
       for (const r of this.builder.collect()) {
         const c = this.chunks.get(chunkKey(r.level, r.cx, r.cy, r.cz));
         if (!c) continue;
         if (c.requested === r.version) c.requested = -1;
         if (r.version >= c.version) {
-          this.install(c, r, r.version);
+          if (c.sent?.version === r.version) {
+            this.store?.remember(c.sent, r);
+            c.sent = null;
+          }
+          if (this.install(c, r, r.version)) changed++;
           this.stats.builtOffThread++;
-          changed++;
         }
       }
       for (const j of this.builder.failed()) {
@@ -402,11 +574,13 @@ export class VoxelWorld {
       }
     }
 
-    // 5. Build: uncovered areas coarse-first, then nearest (weighted by attention), and
-    //    edited chunks near the traveler before far ones.
-    const todo: { c: VoxelChunk; p: number }[] = [];
+    // 5. Build: uncovered areas coarse-first; then drawn chunks still showing a pre-edit
+    //    mesh, nearest first (collision already has the edit, so a player standing in a fresh
+    //    pit would see the old surface from below, which draws nothing); then the rest,
+    //    nearest first, weighted by attention.
+    const todo: { c: VoxelChunk; p: number; edited: boolean }[] = [];
     for (const c of this.chunks.values()) {
-      if (!c.desired || (c.mesh && c.version >= c.want)) continue;
+      if (!c.desired || (c.mesh && this.built(c) >= c.want)) continue;
       const s = this.chunkSize(c.level);
       const mx = (c.cx + 0.5) * s, my = (c.cy + 0.5) * s, mz = (c.cz + 0.5) * s;
       let dist = Infinity;
@@ -417,42 +591,56 @@ export class VoxelWorld {
       // Build order ignores the impostor: voxel chunks with nothing coarser built go first.
       const uncovered = !c.mesh && !this.ancestorHasMesh(c);
       const weight = this.attention ? Math.max(0.05, this.attention(mx, my, mz)) : 1;
-      const p = uncovered ? -1e6 + (top - c.level) * 1e4 + dist : dist / weight + (c.mesh ? 0.5 : 0);
-      todo.push({ c, p });
+      const edited = !!c.mesh && c.visible;
+      const p = uncovered ? -1e6 + (top - c.level) * 1e4 + dist : edited ? -5e5 + dist : dist / weight + (c.mesh ? 0.5 : 0);
+      todo.push({ c, p, edited });
     }
     todo.sort((a, b) => a.p - b.p);
 
+    if (this.store) {
+      // Fetching is cheap and off this thread, so it is not held to the workers' cap.
+      for (const { c } of todo) {
+        if (c.asked === c.want || c.requested === c.want) continue;
+        c.asked = c.want;
+        if (this.store.recall(this.job(c))) c.recalling = c.want;
+      }
+    }
     const offThread = this.builder?.healthy ?? false;
     if (offThread) {
       const cap = budget.maxInFlight ?? 6;
       let inflight = this.builder!.inflight;
-      for (const { c, p } of todo) {
-        if (inflight >= cap) break;
-        if (c.mainOnly || c.requested === c.want) continue;
-        this.builder!.request(this.job(c), p);
+      for (const { c, p, edited } of todo) {
+        // Edited chunks on screen are few and each one is a visible error: they skip the cap.
+        if (inflight >= cap && !edited) continue;
+        if (c.mainOnly || c.requested === c.want || c.recalling === c.want) continue;
+        const job = this.job(c);
+        this.builder!.request(job, p);
+        c.sent = this.store ? job : null;
         c.requested = c.want;
         inflight++;
       }
     }
     for (const { c } of todo) {
-      if (offThread && !c.mainOnly) continue;
-      if (clock() >= deadline) break;
+      if ((offThread && !c.mainOnly) || c.recalling === c.want) continue;
+      if (this.now() >= deadline) break;
       if (!c.building || c.buildingVersion !== c.want) {
-        c.building = new ChunkMesher(this.field, c, this.job(c).edits);
+        c.building = new ChunkMesher(this.field, c, this.job(c).edits, this.now);
         c.buildingVersion = c.want;
       }
       if (c.building.step(deadline)) {
-        this.install(c, c.building.result!, c.buildingVersion);
+        this.store?.remember(this.job(c), c.building.result!);
+        if (this.install(c, c.building.result!, c.buildingVersion)) changed++;
         c.building = null;
         this.stats.builtMain++;
-        changed++;
       }
     }
+    changed += this.commitStaged();
 
     if (changed) dirty = true;
     this.dirty = false;
     if (!dirty) {
-      this.stats.lastMs = clock() - t0;
+      this.settled = todo.length === 0;
+      this.stats.lastMs = this.now() - t0;
       return 0;
     }
     // 6. Visibility: a chunk is hidden only when every child that holds surface is built
@@ -476,8 +664,17 @@ export class VoxelWorld {
         if (spec.level === this.minLevelNear(spec) && this.inRegion(spec.level, this.focus, spec.cx, spec.cz)) missingNear++;
       }
     }
-    for (const c of this.chunks.values()) if (c.visible) visible++;
-    Object.assign(this.stats, { desired: want.size, ready, visible, uncovered, missingNear, stale, inflight: this.builder?.inflight ?? 0, lastMs: clock() - t0 });
+    let staleVisible = 0, staleVisibleAge = 0;
+    for (const c of this.chunks.values()) {
+      if (!c.visible) continue;
+      visible++;
+      if (c.version < c.want) {
+        staleVisible++;
+        const oldest = c.pendingEdits?.[0];
+        if (oldest) staleVisibleAge = Math.max(staleVisibleAge, this.updates - oldest[1]);
+      }
+    }
+    Object.assign(this.stats, { desired: want.size, ready, visible, uncovered, missingNear, stale, staleVisible, staleVisibleAge, inflight: this.builder?.inflight ?? 0, lastMs: this.now() - t0 });
     return changed;
   }
 

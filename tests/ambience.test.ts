@@ -131,3 +131,38 @@ test("one-shots: digging, teleport and arrival schedule sounds", () => {
   a.trigger("arrive");
   assert.equal(a.stats.oneShots, 3);
 });
+
+test("snow crunches and water splashes underfoot, at a walk and at a gallop; dry ground does neither", () => {
+  const { ctx } = fakeContext();
+  const a = new Ambience({ context: () => ctx, random: seeded() });
+  a.start();
+  run(a, { speed: 5, altitude: 1.8, surface: "grass" }, 5);
+  assert.equal(a.stats.crunches + a.stats.splashes, 0);
+  const dry = a.stats.steps;
+  run(a, { speed: 5, altitude: 1.8, surface: "snow" }, 5);
+  assert.equal(a.stats.crunches, a.stats.steps - dry);
+  assert.ok(a.stats.crunches >= 8);
+  run(a, { speed: 24, altitude: 2.4, surface: "water" }, 5);
+  assert.equal(a.stats.splashes, a.stats.hoofbeats);
+  const before = { ...a.stats };
+  run(a, { speed: 0, altitude: 1.8, surface: "snow" }, 5);
+  run(a, { speed: 60, altitude: 90, surface: "snow" }, 5);
+  assert.equal(a.stats.crunches, before.crunches, "silent standing still and in the air");
+});
+
+test("each weather has its own sound: hail ticks, a downpour is louder than rain, snow is quiet, a blizzard howls", () => {
+  const rain = (weather: any) => layerLevels({ speed: 0, altitude: 1.8, weather }).rain;
+  assert.ok(rain("drizzle") < rain("rain") && rain("rain") < rain("storm") && rain("storm") < rain("downpour"));
+  assert.equal(rain("snow") + rain("blizzard") + rain("fog") + rain("clear"), 0);
+  const wind = (weather: any) => layerLevels({ speed: 0, altitude: 1.8, weather }).wind;
+  assert.ok(wind("blizzard") > wind("snow") + 0.3);
+  const { ctx } = fakeContext();
+  const a = new Ambience({ context: () => ctx, random: seeded() });
+  a.start();
+  run(a, { speed: 0, altitude: 1.8, weather: "hail" }, 4);
+  assert.ok(a.stats.hailHits > 90 && a.stats.hailHits < 110, `${a.stats.hailHits}`);
+  const hits = a.stats.hailHits;
+  run(a, { speed: 0, altitude: 1.8, weather: "snow" }, 4);
+  assert.equal(a.stats.hailHits, hits);
+  assert.equal(a.stats.thunders, 0);
+});

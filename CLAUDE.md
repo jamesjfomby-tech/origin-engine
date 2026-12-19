@@ -15,6 +15,9 @@ Read both before changing a slice.
   collision or committed progression is disqualified, however fast it is.
 - Works offline. Nothing at runtime may depend on a network service. The browser
   showcase embeds its libraries and loads nothing from a CDN.
+- Onion layers (spec section 25.1): imports point only inward, and only ring 3 adapters and ring 4
+  apps touch browser, Node or three.js. Inner rings reach the host through `platform()` from
+  `packages/core/src/platform.ts`. `tests/layers.test.ts` enforces this; give a new package a ring there.
 - Third-party code must carry a licence that allows commercial distribution (see the
   allow-list in `tests/security`).
 
@@ -73,15 +76,26 @@ by side with the baseline. Then:
 - `npm run build:browser`: writes `dist/origin-engine.browser.js`, `dist/showcase.html` and `dist/voxel.html`.
 - `npm run bench:browser -- --label name [--exec workers|main] [--ctl adaptive|rule|static] [--throttle [mid]] [--budget tight|medium|loose]`:
   runs the showcase in Chromium and writes `benchmarks/browser/<name>.json`.
-- `npm run bench:voxel -- --label name [--exec workers|main] [--warm] [--net bad] [--visits n]`: runs the
+- `npm run bench:voxel -- --label name [--exec workers|main] [--warm] [--net bad] [--weather cold] [--cache off] [--idle off] [--shared on] [--visits n]`: runs the
   voxel showcase over n visits (default 2) in one browser profile and writes
   `benchmarks/browser/<name>.json` (slice 36, 41–44 and, from the Together phase, slice 20
-  measurements; `--net bad` starts that phase on a 120±80 ms link with 8% loss).
+  measurements; `--net bad` starts that phase on a 120±80 ms link with 8% loss; `--weather cold` plays the
+  weather cycle's second lap: hail, sleet and snow).
+- `npm run bench:touch -- [--label touch]`: drives the voxel showcase as a touch phone in Chromium (real touch
+  events through the DevTools protocol) and writes `benchmarks/browser/<label>.json` (slice 38).
+- `npm run perf:gate -- --base a.json,b.json --head c.json,d.json [--expect-fail]`: the CI performance gate
+  (slice 50) on bench results made with `bench:browser -- --route short --viewport 640x360 --out dir`.
+  `.github/workflows/perf-gate.yml` runs it on every pull request, base against head on one runner, and checks
+  that two canaries (`perf:canary frame|coverage`) fail it. `perf:dashboard` builds the Pages dashboard.
+- Timing in tests (spec 25.3): inject a clock for adaptive decisions; a real cost check uses `budgetMs()` from
+  `tests/support/timing.ts`, and every real-clock read carries a `// timing:` note (`tests/timing-rules.test.ts`).
 - `npm run server -- [--port 8787] [--data dir] [--load-test]`: runs a realm server (slice 20);
   metrics at `/metrics`.
 - `npm run bench:load -- [--only raid,world-boss,capital-city,realm-1000] [--hold s]`: k6 load
   tests against the section 14 capacity targets; writes `benchmarks/load/`. Needs k6 on the
   PATH or `K6=/path/to/k6` (k6 is AGPL-3.0 and is not bundled).
+- `node --experimental-strip-types tools/load/deltas.ts --label name`: the same crowds in one process without k6 or
+  sockets, whole snapshots against deltas (slice 49); writes `benchmarks/load/<name>.json`.
 - `npm run bench:section14`: the controller comparison (static, rule, learner) on three
   device scenarios. Writes `benchmarks/browser/section14.json`; the next browser build uses
   the controller it kept.

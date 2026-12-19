@@ -4,12 +4,14 @@
  * The protocol assumes an unreliable link, so the same messages work over WebSocket, and
  * over a datagram transport where messages can be lost or reordered:
  *  - inputs carry the last few steps again, so a lost message loses nothing;
- *  - snapshots carry full state for the players in interest (no deltas to lose);
+ *  - snapshots carry full state for the players in interest, or, for a client that asks, what
+ *    changed since a snapshot it has confirmed (delta.ts);
  *  - edits, edit results and progression travel on a reliable channel: numbered messages,
  *    a cumulative ack, resend after a timeout, delivery in order.
  *
  * Control messages are JSON text. Snapshots, the bulk of the traffic, are binary.
  */
+import type { DeltaEntity, DeltaReader } from "./delta.ts";
 import type { PlayerState, StepInput } from "./sim.ts";
 import type { VoxelEdit, VoxelSpec } from "../../voxel/src/field.ts";
 
@@ -37,8 +39,9 @@ export type ClientReliable = { k: "edit"; id: number; op: VoxelEdit["op"]; x: nu
 export type WireEdit = [number, 0 | 1, number, number, number, number, number];
 
 export type ClientMessage =
-  | { t: "hello"; proto: number; name: string; token?: string; spawn?: [number, number] }
-  | { t: "in"; i: [number, number, number, 0 | 1, number][]; ack: number; ping: number }
+  | { t: "hello"; proto: number; name: string; token?: string; spawn?: [number, number]; /** 1: can read delta snapshots. */ d?: 0 | 1 }
+  /** `sn`: the newest snapshot held and a mask of the 32 before it (delta snapshots only). */
+  | { t: "in"; i: [number, number, number, 0 | 1, number][]; ack: number; ping: number; sn?: [number, number] }
   | { t: "rel"; r: number; m: ClientReliable }
   | { t: "ack"; ack: number }
   | { t: "bye" };
@@ -78,6 +81,8 @@ export const editFromWire = (w: WireEdit) => ({ seq: w[0], op: (w[1] ? "add" : "
  *   u32 id  f32 x  f32 y  f32 z  u8 yaw (256 steps)  u8 flags (bit0 digging, bit1 building)
  */
 export const SNAPSHOT_KIND = 1;
+/** Same header; the entities are the records of delta.ts. */
+export const DELTA_KIND = 2;
 export const HEADER_BYTES = 52;
 export const ENTITY_BYTES = 18;
 
@@ -96,7 +101,7 @@ export interface Snapshot {
   ack: number;
   ping: number;
   you: PlayerState;
-  entities: SnapshotEntity[];
+  entities: (SnapshotEntity | DeltaEntity)[];
 }
 
 /** Write one entity into a buffer (the server writes each player once per tick and copies it). */
@@ -109,8 +114,8 @@ export function writeEntity(view: DataView, at: number, e: SnapshotEntity): void
   view.setUint8(at + 17, e.flags & 255);
 }
 
-export function writeHeader(view: DataView, s: Omit<Snapshot, "entities">, count: number): void {
-  view.setUint8(0, SNAPSHOT_KIND);
+export function writeHeader(view: DataView, s: Omit<Snapshot, "entities">, count: number, kind = SNAPSHOT_KIND): void {
+  view.setUint8(0, kind);
   view.setUint8(1, s.you.ground ? 1 : 0);
   view.setUint16(2, count, true);
   view.setUint32(4, s.tick, true);
@@ -137,15 +142,19 @@ export function encodeSnapshot(s: Snapshot): Uint8Array {
   return buf;
 }
 
-export function decodeSnapshot(data: ArrayBuffer | Uint8Array): Snapshot | null {
+/** Reads a snapshot; a delta one needs the reader that holds this client's states. */
+export function decodeSnapshot(data: ArrayBuffer | Uint8Array, reader?: DeltaReader): Snapshot | null {
   const u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
   if (u8.byteLength < HEADER_BYTES) return null;
   const view = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
-  if (view.getUint8(0) !== SNAPSHOT_KIND) return null;
-  const count = view.getUint16(2, true);
-  if (u8.byteLength < HEADER_BYTES + count * ENTITY_BYTES) return null;
-  const entities: SnapshotEntity[] = [];
-  for (let i = 0; i < count; i++) {
+  const kind = view.getUint8(0), count = view.getUint16(2, true);
+  let entities: Snapshot["entities"] = [];
+  if (kind === DELTA_KIND) {
+    const read = reader?.read(view, HEADER_BYTES, count, view.getUint32(4, true));
+    if (!read) return null;
+    entities = read;
+  } else if (kind !== SNAPSHOT_KIND || u8.byteLength < HEADER_BYTES + count * ENTITY_BYTES) return null;
+  else for (let i = 0; i < count; i++) {
     const at = HEADER_BYTES + i * ENTITY_BYTES;
     entities.push({
       id: view.getUint32(at, true),

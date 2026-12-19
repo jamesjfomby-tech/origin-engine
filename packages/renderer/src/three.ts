@@ -271,17 +271,16 @@ export class ThreeBackend {
   }
 
   /** Draws a VoxelWorld's (or a baseline streamer's) chunk meshes. */
-  voxelView(world: ThreeWorld, source: { chunks: Map<string, VoxelChunkLike> }): VoxelView {
-    return new VoxelView(this, world, source);
+  voxelView(world: ThreeWorld, source: { chunks: Map<string, VoxelChunkLike> }, material?: any): VoxelView {
+    return new VoxelView(this, world, source, material);
   }
 
   /**
    * Ground material with a square hole: nothing inside [x0, z0, x1, z1] is drawn. The voxel
    * horizon impostor uses it so it is drawn only beyond the voxel levels. null: no hole.
    */
-  holedGroundMaterial(): { material: any; setHole(square: [number, number, number, number] | null): void } {
+  holedGroundMaterial(material: any = this.groundMaterial()): { material: any; setHole(square: [number, number, number, number] | null): void } {
     const T = this.THREE;
-    const material = this.groundMaterial();
     const planes = [new T.Plane(new T.Vector3(-1, 0, 0), 0), new T.Plane(new T.Vector3(1, 0, 0), 0), new T.Plane(new T.Vector3(0, 0, -1), 0), new T.Plane(new T.Vector3(0, 0, 1), 0)];
     material.clipIntersection = true;
     if ("localClippingEnabled" in this.renderer) this.renderer.localClippingEnabled = true;
@@ -521,7 +520,7 @@ export class ChunkView {
  */
 export interface VoxelChunkLike {
   key: string;
-  mesh: { positions: Float32Array; normals: Float32Array; colors: Float32Array; indices: Uint32Array; count: number } | null;
+  mesh: { positions: Float32Array; normals: Float32Array; colors: Float32Array; depths?: Float32Array; indices: Uint32Array; count: number } | null;
   revision: number;
   visible: boolean;
 }
@@ -536,13 +535,16 @@ export class VoxelView {
   private b: ThreeBackend;
   private source: { chunks: Map<string, VoxelChunkLike> };
   private meshes = new Map<string, any>();
-  private material: any;
+  readonly material: any;
   uploads = 0;
+  /** Shadow flags for chunk meshes, set on each new mesh (slice 47 sun shadows). */
+  castShadow = false;
+  receiveShadow = false;
 
-  constructor(b: ThreeBackend, world: ThreeWorld, source: { chunks: Map<string, VoxelChunkLike> }) {
+  constructor(b: ThreeBackend, world: ThreeWorld, source: { chunks: Map<string, VoxelChunkLike> }, material = b.groundMaterial()) {
     this.b = b;
     this.source = source;
-    this.material = b.groundMaterial();
+    this.material = material;
     this.group = new b.THREE.Group();
     world.ground.add(this.group);
   }
@@ -567,6 +569,8 @@ export class VoxelView {
         g.setAttribute("position", new T.BufferAttribute(c.mesh.positions, 3));
         g.setAttribute("normal", new T.BufferAttribute(c.mesh.normals, 3));
         g.setAttribute("color", new T.BufferAttribute(c.mesh.colors, 3));
+        // Only surface materials read it; a mesh without it reads as uncut ground.
+        if (c.mesh.depths && this.material.userData?.surfaced) g.setAttribute("aDepth", new T.BufferAttribute(c.mesh.depths, 1));
         g.setIndex(new T.BufferAttribute(c.mesh.indices, 1));
         g.computeBoundingSphere();
         if (m) {
@@ -574,6 +578,8 @@ export class VoxelView {
           m.geometry = g;
         } else {
           m = new T.Mesh(g, this.material);
+          m.castShadow = this.castShadow;
+          m.receiveShadow = this.receiveShadow;
           this.group.add(m);
           this.meshes.set(c.key, m);
         }
@@ -601,6 +607,19 @@ export class CoverageProbe {
   readonly planeY: number;
   readonly maxDistance: number;
   last = 1;
+  /** Where the last measurement's holes were: counts by image third (bottom, middle, top) and the mask size. */
+  lastHoles = { bottom: 0, middle: 0, top: 0, expected: 0, width: 0, height: 0 };
+  /**
+   * The last measurement's hole pixels as probe coordinates (x, y from the bottom-left, in
+   * pixels of the width × height mask), at most holePixelLimit of them, so a caller can tell
+   * where the holes were (for example, near a dig).
+   */
+  lastHolePixels: [number, number][] = [];
+  holePixelLimit = 2000;
+  /** Mask size in pixels (the height follows the camera's aspect). */
+  get size(): { width: number; height: number } {
+    return { width: this.width, height: this.height };
+  }
 
   /** Optional exact expectation: does a ray from the camera hit ground within maxDistance? */
   hits?: (ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, maxDistance: number) => boolean;
@@ -684,7 +703,7 @@ export class CoverageProbe {
       expectation = this.expectAsync(cam, this.width, this.height, this.maxDistance);
     } else {
       this.computeExpect(camera);
-      if (!this.expect.length) return (this.last = 1);
+      if (!this.expect.length) { this.lastHolePixels = []; return (this.last = 1); }
     }
     const r = this.b.renderer;
     const scene = world.scene;
@@ -693,6 +712,10 @@ export class CoverageProbe {
     scene.fog = null;
     if (world.sky) world.sky.visible = false;
     world.grass.visible = false;
+    // Only the ground is measured: things standing on it (players, animals, props) are hidden,
+    // so the ground behind them is checked instead of counting them as holes.
+    const hidden: any[] = [];
+    for (const o of scene.children) if (o !== world.ground && o.visible && !o.isLight) { o.visible = false; hidden.push(o); }
     // Every ground mesh is drawn plain white, keeping its own clipping (the voxel impostor
     // has a hole), so the mask shows exactly what the frame shows.
     const swapped: [any, any][] = [];
@@ -702,6 +725,9 @@ export class CoverageProbe {
       o.material = this.whiteFor(o.material);
     });
     r.setScissorTest(false);
+    // The mask is flat white: shadow maps are not needed for it, so they are not redrawn.
+    const shadowAuto = r.shadowMap?.autoUpdate;
+    if (r.shadowMap) r.shadowMap.autoUpdate = false;
     r.setRenderTarget(this.target);
     r.setViewport(0, 0, this.width, this.height);
     r.clear();
@@ -718,10 +744,12 @@ export class CoverageProbe {
       pixels = buf;
     }
     r.setRenderTarget(null);
+    if (r.shadowMap) r.shadowMap.autoUpdate = shadowAuto;
     scene.background = saved.bg;
     scene.fog = saved.fog;
     if (world.sky) world.sky.visible = saved.sky;
     world.grass.visible = saved.grass;
+    for (const o of hidden) o.visible = true;
     for (const [o, m] of swapped) o.material = m;
     if (pending) pixels = await pending;
     let expect = this.expect.slice();
@@ -729,19 +757,27 @@ export class CoverageProbe {
       const mask = await expectation;
       expect = [];
       for (let k = 0; k < mask.length; k++) if (mask[k]) expect.push(k);
-      if (!expect.length) return (this.last = 1);
+      if (!expect.length) { this.lastHolePixels = []; return (this.last = 1); }
     }
     const width = this.width;
     const height = this.height;
     // WebGPU rows run top to bottom and may be padded to 256 bytes.
     const rowBytes = pixels.length / height;
     let holes = 0;
+    const where = { bottom: 0, middle: 0, top: 0, expected: expect.length, width, height };
+    const at: [number, number][] = [];
     for (const k of expect) {
       const i = k % width;
       const j = (k / width) | 0;
       const row = flip ? height - 1 - j : j;
-      if (pixels[row * rowBytes + i * 4]! < 128) holes++;
+      if (pixels[row * rowBytes + i * 4]! < 128) {
+        holes++;
+        if (at.length < this.holePixelLimit) at.push([i, j]);
+        if (j < height / 3) where.bottom++; else if (j < (2 * height) / 3) where.middle++; else where.top++;
+      }
     }
+    this.lastHoles = where;
+    this.lastHolePixels = at;
     return (this.last = 1 - holes / expect.length);
   }
 }

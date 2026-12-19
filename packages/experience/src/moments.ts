@@ -11,6 +11,11 @@
  *    to stand on), shaders (warm-up), then budget (reserve headroom for arrival). Arrival
  *    is allowed only when every phase is done; a game may still force it, and that is
  *    recorded.
+ *  - PreparationPacer keeps a preparation on time. When the destination is built inside a
+ *    per-frame time budget (on the main thread) and its progress so far says it will not be
+ *    ready by the expected arrival, the budget grows, but only into the frame's measured
+ *    headroom, so the frame target still holds. Detail is never reduced to make the
+ *    deadline, and every change of budget is recorded with its reason.
  */
 
 export type Moment = "combat" | "exploration" | "crowd" | "raid" | "menu" | "cinematic" | "travel";
@@ -161,7 +166,8 @@ export class EventReadiness {
         this.set(id, "budget", t, "Headroom reserved for arrival.");
       } else if (s.phase === "budget") {
         s.readyAt = t;
-        this.set(id, "ready", t, `Ready ${Math.round(e.at - t)} ms before the expected arrival.`);
+        const early = Math.round(e.at - t);
+        this.set(id, "ready", t, early >= 0 ? `Ready ${early} ms before the expected arrival.` : `Ready ${-early} ms after the expected arrival.`);
       }
     }
   }
@@ -187,5 +193,108 @@ export class EventReadiness {
     this.set(id, "cancelled", t, "Cancelled.");
     this.hooks.release?.(s.event);
     this.events.delete(id);
+  }
+}
+
+export interface PaceInput {
+  /** Now, ms. */
+  t: number;
+  /** When the player is expected to arrive, ms. */
+  at: number;
+  /** Share of the destination built, 0–1. */
+  progress: number;
+  /** The usual per-frame build budget, ms. */
+  baseMs: number;
+  /** Frame time left over last frame, not counting this build's own time, ms (target minus other work). */
+  headroomMs: number;
+  /** Frame interval, ms. */
+  frameMs: number;
+}
+
+export interface PaceDecision {
+  t: number;
+  ms: number;
+  reason: string;
+}
+
+/**
+ * Sizes the per-frame build budget for one preparation so it is ready by its deadline.
+ *
+ * It measures how much progress each millisecond of budget has bought since progress first
+ * moved, and from that the budget needed per remaining frame. The budget is never below the
+ * usual one and never above the usual one plus the frame's headroom (less a safety margin),
+ * so a device with no spare time keeps its frame rate and simply waits at arrival.
+ */
+export class PreparationPacer {
+  /** Time kept back from the headroom for drawing and garbage collection, ms. */
+  readonly marginMs: number;
+  /** Ready this long before arrival, to leave frames for the collision, shader and budget phases. */
+  readonly leadMs: number;
+  readonly decisions: PaceDecision[] = [];
+  private p0 = -1;
+  private spent = 0;
+  private last = -1;
+  private lastMs = 0;
+  private raised = false;
+  /** Most budget granted in one frame, ms. */
+  peakMs = 0;
+  /** Budget granted beyond the usual one, ms in total. */
+  extraMs = 0;
+
+  constructor(options: { marginMs?: number; leadMs?: number } = {}) {
+    this.marginMs = options.marginMs ?? 4;
+    this.leadMs = options.leadMs ?? 250;
+  }
+
+  /** The budget for this frame. Call once per frame while the preparation is under way. */
+  budget(i: PaceInput): number {
+    const base = Math.max(0, i.baseMs);
+    let ms = base;
+    let reason = "";
+    if (!(i.progress < 1)) {
+      reason = "Destination built.";
+    } else if (this.p0 < 0) {
+      // Nothing measured yet: progress has not moved, so there is no rate to plan from.
+      if (this.last >= 0 && i.progress > this.last) {
+        // The budget that bought this first step counts toward the rate.
+        this.p0 = this.last;
+        this.spent = this.lastMs;
+      }
+      reason = "Measuring the build rate.";
+    } else {
+      const done = i.progress - this.p0;
+      const rate = this.spent > 0 ? done / this.spent : 0; // progress per budget ms
+      const frames = Math.max(1, (i.at - this.leadMs - i.t) / Math.max(1, i.frameMs));
+      const need = rate > 0 ? (1 - i.progress) / (rate * frames) : Infinity;
+      const cap = base + Math.max(0, i.headroomMs - this.marginMs);
+      if (need > base) {
+        ms = Math.min(cap, need * 1.2);
+        reason = ms >= need ? `Behind schedule: ${need.toFixed(1)} ms a frame needed to be ready on time.`
+          : `Behind schedule: ${need === Infinity ? "no progress yet" : need.toFixed(1) + " ms a frame needed"}, held to ${cap.toFixed(1)} ms by the frame's headroom.`;
+      } else reason = "On schedule.";
+      ms = Math.max(base, ms);
+    }
+    if (this.p0 >= 0) this.spent += ms;
+    this.last = i.progress;
+    this.lastMs = ms;
+    const raised = ms > base + 1e-9;
+    if (raised !== this.raised) {
+      this.raised = raised;
+      this.decisions.push({ t: i.t, ms: +ms.toFixed(2), reason: raised ? reason : `Back to ${base} ms: ${reason}` });
+    }
+    if (ms > this.peakMs) this.peakMs = ms;
+    this.extraMs += ms - base;
+    return ms;
+  }
+
+  /** Start over for the next preparation (decisions are kept). */
+  reset(): void {
+    this.p0 = -1;
+    this.spent = 0;
+    this.last = -1;
+    this.lastMs = 0;
+    this.raised = false;
+    this.peakMs = 0;
+    this.extraMs = 0;
   }
 }

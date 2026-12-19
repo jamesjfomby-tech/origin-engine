@@ -1,0 +1,123 @@
+# Performance gate (spec section 25.3, slice 50).
+#
+# Every pull request builds its base and its head and runs the short showcase route on each,
+# alternating base, head, base, head on the same runner, so runner speed cancels out. It fails
+# on a regression in P95 or P99 frame time, stalls, ground coverage or JS heap beyond
+# tools/perf-gate/limits.json. Then two canaries (the head with a deliberate frame-time
+# regression, and with dropped ground draws) must each fail the gate, or the gate itself is
+# broken and the job fails.
+#
+# On main, the result is appended to the perf-data branch and the showcase workflow is
+# re-run, which publishes the dashboard at <Pages URL>/perf/.
+#
+# The runner has no GPU: Chromium renders with SwiftShader, which is not a reference device.
+# The gate catches regressions between commits; reference numbers come from benchmarks/.
+name: Performance gate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: perf-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ROUTE: --route short --viewport 640x360
+  OUT: ${{ github.workspace }}/.gate/runs
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Install Playwright and Chromium (Apache-2.0; not a project dependency)
+        run: |
+          npm i --no-save playwright@1.66.0
+          npx playwright install --with-deps chromium
+      - name: Build the head
+        run: npm run build:browser
+      - name: Pick and build the base
+        id: base
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then BASE=${{ github.event.pull_request.base.sha }};
+          elif [ "${{ github.event_name }}" = "push" ] && [ "${{ github.event.before }}" != "0000000000000000000000000000000000000000" ]; then BASE=${{ github.event.before }};
+          else BASE=$(git rev-parse HEAD~1); fi
+          echo "sha=$BASE" >> "$GITHUB_OUTPUT"
+          git worktree add -q --detach .gate/base "$BASE"
+          # The base can be compared only if its showcase has the gate's short route.
+          if grep -q "route') === 'short'" .gate/base/examples/showcase/showcase.js; then
+            (cd .gate/base && npm ci --no-audit --no-fund && npm run build:browser)
+            echo "comparable=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "comparable=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Run the route, alternating base and head
+        run: |
+          mkdir -p "$OUT"
+          for i in 1 2; do
+            if [ "${{ steps.base.outputs.comparable }}" = "true" ]; then
+              npm run -s bench:browser -- $ROUTE --out "$OUT" --label base$i --page .gate/base/dist/showcase.html
+            fi
+            npm run -s bench:browser -- $ROUTE --out "$OUT" --label head$i
+          done
+      - name: Gate the head against the base
+        id: gate
+        run: |
+          if [ "${{ steps.base.outputs.comparable }}" = "true" ]; then
+            node --experimental-strip-types --no-warnings tools/perf-gate/gate.ts \
+              --base "$OUT/base1.json,$OUT/base2.json" --head "$OUT/head1.json,$OUT/head2.json" \
+              --summary "$GITHUB_STEP_SUMMARY" --json "$OUT/gate.json"
+          else
+            echo "### Performance gate: no comparable base" >> "$GITHUB_STEP_SUMMARY"
+            echo "The base (${{ steps.base.outputs.sha }}) predates the gate's short route, so there is nothing to compare with. This run measures the head and checks the canaries; the next change is gated against it." >> "$GITHUB_STEP_SUMMARY"
+            node --experimental-strip-types --no-warnings tools/perf-gate/gate.ts \
+              --base "$OUT/head1.json" --head "$OUT/head2.json" --title "Head against itself (no comparable base)" \
+              --summary "$GITHUB_STEP_SUMMARY" --json "$OUT/gate.json"
+          fi
+      - name: Canaries (each deliberate regression must fail the gate)
+        if: always() && steps.gate.outcome != 'skipped'
+        run: |
+          for k in frame coverage; do
+            node --experimental-strip-types --no-warnings tools/perf-gate/canary.ts $k dist/showcase.html dist/canary-$k.html
+            npm run -s bench:browser -- $ROUTE --out "$OUT" --label canary-$k --page dist/canary-$k.html
+            node --experimental-strip-types --no-warnings tools/perf-gate/gate.ts \
+              --base "$OUT/head1.json,$OUT/head2.json" --head "$OUT/canary-$k.json" --expect-fail \
+              --title "Canary: $k regression (must fail)" --summary "$GITHUB_STEP_SUMMARY"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: perf-gate-runs
+          path: .gate/runs
+      - name: Record the result on main and republish the dashboard
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git worktree add -q .gate/data origin/perf-data 2>/dev/null || { git worktree add -q --orphan -b perf-data .gate/data; }
+          node --experimental-strip-types --no-warnings tools/perf-gate/dashboard.ts \
+            --append .gate/data/history.json --gate "$OUT/gate.json" --head "$OUT/head2.json" --sha "${{ github.sha }}"
+          cd .gate/data
+          git add history.json
+          git commit -q -m "Gate result for ${{ github.sha }}"
+          git push -q origin HEAD:perf-data
+          gh workflow run showcase.yml --ref main

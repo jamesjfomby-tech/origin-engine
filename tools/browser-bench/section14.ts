@@ -1,9 +1,11 @@
 /**
  * The section 14 comparison, measured in the browser.
  *
- *   npm run bench:section14 [-- --exec workers] [--resume]
+ *   npm run bench:section14 [-- --exec workers] [--resume] [--prefix name-]
  *
  * --resume reuses runs whose JSON is already in benchmarks/browser (after an interruption).
+ * --prefix writes every file under a prefix (m1-s14-*.json, m1-section14.json), so a run on
+ * another machine is kept beside the decision the build uses instead of replacing it.
  *
  * Runs the showcase route with each grass controller (static baseline, deterministic rule
  * controller, adaptive learner) on three device scenarios: a normal device, a slow device
@@ -23,6 +25,8 @@ import { gateMachineLearning, type ControllerResult } from "../../packages/intel
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const base = parseArgs(process.argv.slice(2));
+const pi = process.argv.indexOf("--prefix");
+const prefix = pi >= 0 ? (process.argv[pi + 1] ?? "") : "";
 const SCENARIOS = [
   { name: "normal device", throttle: "off" },
   { name: "slow device", throttle: "on" },
@@ -35,7 +39,7 @@ let env: unknown = null;
 for (const sc of SCENARIOS) {
   results[sc.name] = {};
   for (const ctl of CONTROLLERS) {
-    const label = `s14-${sc.throttle}-${ctl}`;
+    const label = `${prefix}s14-${sc.throttle}-${ctl}`;
     const file = join(root, "benchmarks/browser", `${label}.json`);
     const r = process.argv.includes("--resume") && existsSync(file) ? JSON.parse(await readFile(file, "utf8")) : await run({ ...base, label, ctl, throttle: sc.throttle });
     env = r.env;
@@ -78,5 +82,5 @@ const out = {
   versusStatic: vsStatic,
   decision: { grass: decision },
 };
-await writeFile(join(root, "benchmarks/browser/section14.json"), JSON.stringify(out, null, 2) + "\n");
+await writeFile(join(root, "benchmarks/browser", `${prefix}section14.json`), JSON.stringify(out, null, 2) + "\n");
 console.log(`Decision for grass: ${decision.controller} (${decision.machineLearning ? "machine learning on" : "machine learning off"}). ${decision.reason}`);

@@ -64,3 +64,111 @@ export class LightingService implements EngineService {
     this.health = { status: "disposed" };
   }
 }
+
+/**
+ * Time of day (slice 47): where the sun is and what the sky, fog and lights look like at an
+ * hour. Colours are interpolated between night, twilight, golden hour and day by the sun's
+ * elevation. At night a moon becomes the key light. The total light on a lit surface never
+ * falls under half of golden hour's, so the scene stays readable (the rule weather follows).
+ */
+export interface SkyState {
+  hour: number;
+  /** Sun elevation in degrees (negative below the horizon). */
+  elevation: number;
+  /** Unit vector from the scene towards the key light (sun by day, moon by night). */
+  keyDirection: [number, number, number];
+  /** Unit vector towards the sun, for the sun disc (it may be below the horizon). */
+  sunDirection: [number, number, number];
+  key: { color: string; intensity: number; moon: boolean };
+  hemi: { sky: string; ground: string; intensity: number };
+  fog: string;
+  sky: { top: string; mid: string; horizon: string };
+  /** Light on a lit surface relative to golden hour (key + hemisphere). */
+  light: number;
+  /** Cloud cover, 0 to 1, when weather is on it (overcast() in weather.ts). Hides the sun's disc. */
+  cloud?: number;
+}
+
+interface SkyKey {
+  elevation: number;
+  key: [string, number];
+  hemi: [string, string, number];
+  fog: string;
+  sky: [string, string, string];
+}
+
+/** Golden hour matches the voxel showcase's original evening look. */
+const SKY_KEYS: SkyKey[] = [
+  { elevation: -12, key: ["#9db4ff", 1.4], hemi: ["#3a4a80", "#161a2a", 1.6], fog: "#1d2238", sky: ["#070a1c", "#151c3d", "#283058"] },
+  { elevation: -3, key: ["#c7a0d8", 1.4], hemi: ["#7a6aa8", "#2a2238", 1.9], fog: "#6a4c78", sky: ["#141032", "#4a2f66", "#c0708a"] },
+  { elevation: 8, key: ["#ffb27a", 2.8], hemi: ["#ffd2b0", "#3a2a4a", 2.6], fog: "#e39a7a", sky: ["#2a1d4d", "#a2588a", "#ffb08a"] },
+  { elevation: 30, key: ["#fff1dd", 3.2], hemi: ["#cfe3ff", "#4a4030", 2.2], fog: "#b9cde0", sky: ["#3d6fb6", "#86acd8", "#d6e4ee"] },
+];
+const GOLDEN = SKY_KEYS[2]!.key[1] + SKY_KEYS[2]!.hemi[2];
+
+function hex(h: string): [number, number, number] {
+  const v = parseInt(h.slice(1), 16);
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255];
+}
+function mixHex(a: string, b: string, t: number): string {
+  const x = hex(a), y = hex(b);
+  return "#" + x.map((v, i) => Math.round(v + (y[i]! - v) * t).toString(16).padStart(2, "0")).join("");
+}
+
+/** Sun elevation peaks at `peak` degrees at noon; the sun rises at 6 and sets at 18. */
+export function skyAt(hour: number, options: { peak?: number; azimuth?: number } = {}): SkyState {
+  const h = ((hour % 24) + 24) % 24;
+  const peak = options.peak ?? 62;
+  // The sun travels from east (+x) through south to west (−x); `azimuth` turns that path.
+  const a = ((h - 6) / 12) * Math.PI;
+  const elevation = Math.sin(a) * peak;
+  const el = (elevation * Math.PI) / 180;
+  const turn = options.azimuth ?? 0;
+  const across = Math.cos(a);
+  const sx = across * Math.cos(turn) - 0.45 * Math.sin(turn);
+  const sz = -0.45 * Math.cos(turn) - across * Math.sin(turn);
+  const flat = Math.hypot(sx, sz) || 1;
+  const sun: [number, number, number] = [(sx / flat) * Math.cos(el), Math.sin(el), (sz / flat) * Math.cos(el)];
+
+  let i = 0;
+  while (i < SKY_KEYS.length - 2 && elevation > SKY_KEYS[i + 1]!.elevation) i++;
+  const k0 = SKY_KEYS[i]!, k1 = SKY_KEYS[i + 1]!;
+  let t = (elevation - k0.elevation) / (k1.elevation - k0.elevation);
+  t = Math.max(0, Math.min(1, t));
+  t = t * t * (3 - 2 * t);
+  const lerp = (x: number, y: number) => x + (y - x) * t;
+
+  // The key light is the sun, held at least 4° up so shadows stay finite. Below the horizon
+  // it is the moon, opposite the sun and at least 25° up. Between −1° and −14° it swings from
+  // one to the other through the zenith, so shadows turn instead of jumping.
+  const f = Math.hypot(sun[0], sun[2]) || 1;
+  const at = (deg: number, sign: number): [number, number, number] => {
+    const r = (deg * Math.PI) / 180;
+    return [((sign * sun[0]) / f) * Math.cos(r), Math.sin(r), ((sign * sun[2]) / f) * Math.cos(r)];
+  };
+  const sunKey = at(Math.max(4, elevation), 1);
+  const moonKey = at(Math.max(25, -elevation), -1);
+  let w = Math.max(0, Math.min(1, (-1 - elevation) / 13));
+  w = w * w * (3 - 2 * w);
+  const up: [number, number, number] = [0, 1, 0];
+  const mixv = (p: [number, number, number], q: [number, number, number], u: number): [number, number, number] => {
+    const v: [number, number, number] = [p[0] + (q[0] - p[0]) * u, p[1] + (q[1] - p[1]) * u, p[2] + (q[2] - p[2]) * u];
+    const l = Math.hypot(...v) || 1;
+    return [v[0] / l, v[1] / l, v[2] / l];
+  };
+  const keyDirection = w <= 0 ? sunKey : w >= 1 ? moonKey : w < 0.5 ? mixv(sunKey, up, w * 2) : mixv(up, moonKey, w * 2 - 1);
+  const moon = w >= 0.5;
+  const keyIntensity = lerp(k0.key[1], k1.key[1]);
+  const hemiIntensity = lerp(k0.hemi[2], k1.hemi[2]);
+  return {
+    hour: h,
+    elevation,
+    keyDirection,
+    sunDirection: sun,
+    key: { color: mixHex(k0.key[0], k1.key[0], t), intensity: keyIntensity, moon },
+    hemi: { sky: mixHex(k0.hemi[0], k1.hemi[0], t), ground: mixHex(k0.hemi[1], k1.hemi[1], t), intensity: hemiIntensity },
+    fog: mixHex(k0.fog, k1.fog, t),
+    sky: { top: mixHex(k0.sky[0], k1.sky[0], t), mid: mixHex(k0.sky[1], k1.sky[1], t), horizon: mixHex(k0.sky[2], k1.sky[2], t) },
+    light: (keyIntensity + hemiIntensity) / GOLDEN,
+  };
+}

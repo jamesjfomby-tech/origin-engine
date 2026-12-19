@@ -94,10 +94,15 @@ test("surface-nets vertices sit on the surface, normals face out, and empty chun
 test("a chunk built in slabs across frames is identical to one built at once", () => {
   const job = { level: 1, cx: 3, cy: Math.floor(F.height(100, 0) / 32), cz: 0, cells: 16, voxel: 2 };
   const whole = meshChunk(SPEC, job, []);
-  const m = new ChunkMesher(fieldFor(SPEC), job, []);
+  // An injected clock that moves 1 ms per read, so the split does not depend on the machine (spec 25.3).
+  let t = 0;
+  const now = () => ++t;
+  const estimate = ChunkMesher.meshEstimateMs;
+  const m = new ChunkMesher(fieldFor(SPEC), job, [], now);
   let steps = 0;
-  while (!m.step(performance.now() + 0.01)) steps++;
-  assert.ok(steps > 2, "the build was spread over several steps");
+  while (!m.step(now() + 3)) steps++;
+  ChunkMesher.meshEstimateMs = estimate;
+  assert.ok(steps >= 6, `the build was spread over several steps (${steps})`);
   assert.deepEqual(m.result!.positions, whole.positions);
   assert.deepEqual(m.result!.indices, whole.indices);
 });
@@ -338,4 +343,146 @@ test("two voxel worlds sharing one worker pool each get only their own chunks", 
   assert.equal(b.stats.ready, b.stats.desired);
   for (const c of a.chunks.values()) assert.equal(c.mesh && c.mesh.count ? Math.round((c.mesh.positions[0]! - c.cx * c.cells * c.voxel) / c.voxel) >= -1 : true, true);
   for (const c of b.chunks.values()) if (c.mesh?.count) assert.ok(Math.abs(c.mesh.positions[0]! - c.cx * 32) <= 34, "a baseline chunk holds its own mesh");
+});
+
+// Folded quads near sharp edits: one triangle of the split faced inward and was culled,
+// leaving see-through holes beside a dug shaft and in a built ball (benchmarks showed
+// origin ground coverage 0.984 at the same frame of every visit). These are the tour's edits.
+test("meshes near stacked digs and a built ball have no inward-facing triangles that open holes", () => {
+  const edits = [
+    { x: -262.503, y: 8.013, z: -64.537, r: 2.6, op: "remove" },
+    { x: -262.514, y: 5.421, z: -64.682, r: 2.6, op: "remove" },
+    { x: -262.514, y: 2.827, z: -64.685, r: 2.6, op: "remove" },
+    { x: -262.724, y: 10.006, z: -67.678, r: 2.2, op: "add" },
+  ] as const;
+  let tris = 0, inward = 0;
+  for (const cy of [-1, 0]) {
+    const m = meshChunk(SPEC, { level: 0, cx: -17, cy, cz: -5, cells: 16, voxel: 1 }, edits as any);
+    const P = m.positions, N = m.normals, I = m.indices;
+    for (let t = 0; t < I.length; t += 3) {
+      const a = I[t]!, b = I[t + 1]!, c = I[t + 2]!;
+      const ux = P[b * 3]! - P[a * 3]!, uy = P[b * 3 + 1]! - P[a * 3 + 1]!, uz = P[b * 3 + 2]! - P[a * 3 + 2]!;
+      const wx = P[c * 3]! - P[a * 3]!, wy = P[c * 3 + 1]! - P[a * 3 + 1]!, wz = P[c * 3 + 2]! - P[a * 3 + 2]!;
+      const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+      const d = nx * (N[a * 3]! + N[b * 3]! + N[c * 3]!) + ny * (N[a * 3 + 1]! + N[b * 3 + 1]! + N[c * 3 + 1]!) + nz * (N[a * 3 + 2]! + N[b * 3 + 2]! + N[c * 3 + 2]!);
+      tris++;
+      if (d < 0) inward++;
+    }
+  }
+  assert.ok(tris > 1000);
+  // Before the fix: 17. What remains is one quad folded whichever way it is split; it is
+  // emitted both ways, so each half has a triangle that faces out.
+  assert.ok(inward <= 2, `${inward} inward-facing triangles`);
+});
+
+// The rebuild gap: collision has an edit at once, but a drawn chunk keeps its pre-edit mesh
+// until rebuilt. A player standing in a fresh pit sees that old surface from below, where it
+// draws nothing (benchmarks: 0.597 ground coverage with 7 drawn chunks still pre-edit, and
+// edits that took up to 226 frames to reach the screen while new terrain was queued ahead).
+test("drawn chunks waiting on an edit are requested first, even past the in-flight cap", () => {
+  const requests: { key: string; level: number; p: number }[] = [];
+  let outstanding: { job: any }[] = [];
+  const builder = {
+    healthy: true,
+    get inflight() { return outstanding.length; },
+    request(job: any, p: number) { requests.push({ key: `${job.level}:${job.cx}:${job.cy}:${job.cz}`, level: job.level, p }); outstanding.push({ job }); },
+    collect() {
+      const done = outstanding.map(({ job }) => ({ ...meshChunk(SPEC, job, job.edits), level: job.level, cx: job.cx, cy: job.cy, cz: job.cz, version: job.version }));
+      outstanding = [];
+      return done as any;
+    },
+    failed: () => [],
+  };
+  const w = new VoxelWorld({ spec: SPEC, levels: 3, radius: 2, builder });
+  const y = F.height(4, 4);
+  for (let i = 0; i < 400; i++) { w.update(4, y + 3, 4, { ms: 0, maxInFlight: 6 }); if (w.stats.ready === w.stats.desired) break; }
+  assert.equal(w.stats.ready, w.stats.desired, "settled");
+  // Move one level-1 chunk over: new fine chunks are wanted, already covered by coarser ones.
+  // Fill the cap with them without finishing any (the builder holds them).
+  const hold = builder.collect;
+  builder.collect = () => [];
+  w.update(40, y + 3, 4, { ms: 0, maxInFlight: 2 });
+  assert.ok(builder.inflight >= 2, "the cap is full of ordinary requests");
+  const before = requests.length;
+  w.edit({ x: 40, y, z: 4, r: 3, op: "remove" });
+  w.update(40, y + 3, 4, { ms: 0, maxInFlight: 2 });
+  const after = requests.slice(before);
+  const drawnStale = [...w.chunks.values()].filter((c) => c.visible && c.mesh && c.version < c.want);
+  assert.ok(drawnStale.length > 0, "the dig touches drawn chunks");
+  for (const c of drawnStale) assert.ok(after.some((r) => r.key === c.key), `drawn edited chunk ${c.key} requested despite the full cap`);
+  const ordinary = requests.slice(0, before).filter((r) => r.p > -1e5);
+  for (const r of after.filter((r) => drawnStale.some((c) => c.key === r.key))) {
+    assert.ok(ordinary.every((o) => r.p < o.p), "edited chunks queue ahead of ordinary chunks");
+    assert.ok(r.p > -1e6 + 3e4, "but behind ground nothing covers yet");
+  }
+  builder.collect = hold;
+  for (let i = 0; i < 50 && w.stats.staleVisible > 0; i++) w.update(40, y + 3, 4, { ms: 0, maxInFlight: 2 });
+  assert.equal(w.stats.staleVisible, 0, "the pit is drawn");
+});
+
+test("an edit across chunks appears on every drawn chunk in the same update, so no seam opens", () => {
+  // Built a slice at a time on the main thread (the order that showed a one-frame seam in the
+  // showcase with workers off), and again with a builder that returns one chunk per update.
+  const y = F.height(16, 4);
+  // An injected clock (0.01 ms per read), so each update does the same work on any machine
+  // (spec 25.3). On a slow CI runner the real clock let two staged swaps be forced.
+  let t = 0;
+  const now = () => (t += 0.01);
+  const estimate = ChunkMesher.meshEstimateMs;
+  const runs: [string, () => VoxelWorld][] = [
+    ["main thread", () => new VoxelWorld({ spec: SPEC, levels: 3, radius: 2, now })],
+    ["one result per update", () => {
+      let queue: any[] = [];
+      const builder = {
+        healthy: true,
+        get inflight() { return queue.length; },
+        request(job: any) { queue = queue.filter((j) => j.key !== `${job.level}:${job.cx}:${job.cy}:${job.cz}`); queue.push({ ...job, key: `${job.level}:${job.cx}:${job.cy}:${job.cz}` }); },
+        collect() { const j = queue.shift(); return j ? [{ ...meshChunk(SPEC, j, j.edits), level: j.level, cx: j.cx, cy: j.cy, cz: j.cz, version: j.version }] as any : []; },
+        failed: () => [],
+      };
+      return new VoxelWorld({ spec: SPEC, levels: 3, radius: 2, builder, now });
+    }],
+  ];
+  for (const [name, make] of runs) {
+    const w = make();
+    for (let i = 0; i < 2000 && !(w.stats.ready === w.stats.desired && w.stats.desired > 0 && w.stats.inflight === 0); i++) w.update(16, y + 3, 4, { ms: 2, maxInFlight: 6 });
+    // A pit on the boundary of two level-0 chunks (16 m apart at 1 m voxels).
+    const v = w.edit({ x: 16, y, z: 4, r: 2.6, op: "remove" });
+    const touched = [...w.chunks.values()].filter((c) => c.visible && c.want === v);
+    assert.ok(touched.length >= 2, `${name}: the dig touches several drawn chunks`);
+    let mixed = 0, updates = 0;
+    while (touched.some((c) => c.version < v) && updates < 2000) {
+      w.update(16, y + 3, 4, { ms: 0.2, maxInFlight: 6 });
+      updates++;
+      const drawn = touched.filter((c) => c.visible && c.desired);
+      const shown = new Set(drawn.map((c) => c.version >= v));
+      if (shown.size > 1) mixed++;
+    }
+    assert.ok(updates > 2, `${name}: the rebuild spans several updates (${updates})`);
+    assert.equal(mixed, 0, `${name}: never some drawn chunks with the pit and some without (forced ${w.stats.forcedEditSwaps}, updates ${updates})`);
+    assert.ok(touched.every((c) => c.version >= v), `${name}: the pit is drawn`);
+    assert.ok(w.stats.editSwaps >= 2 && w.stats.forcedEditSwaps === 0, `${name}: swapped together, none forced`);
+  }
+  ChunkMesher.meshEstimateMs = estimate;
+});
+
+test("staged edit meshes are swapped in anyway after maxStageUpdates, and counted", () => {
+  const w = new VoxelWorld({ spec: SPEC, levels: 3, radius: 2 });
+  const y = F.height(16, 4);
+  settleWorld(w, 16, y + 3, 4);
+  w.maxStageUpdates = 3;
+  const v = w.edit({ x: 16, y, z: 4, r: 2.6, op: "remove" });
+  const touched = [...w.chunks.values()].filter((c) => c.visible && c.want === v);
+  // Keep one of the group from ever building (as if it kept being edited).
+  const stuck = touched[0]!;
+  const real = (w as any).built.bind(w);
+  (w as any).built = (c: VoxelChunk) => (c === stuck ? -1 : real(c));
+  const origUpdate = w.update.bind(w);
+  for (let i = 0; i < 400 && touched.slice(1).some((c) => c.version < v); i++) {
+    stuck.want = stuck.version; // never asked to rebuild
+    origUpdate(16, y + 3, 4, { ms: 2 });
+    stuck.want = v;
+  }
+  assert.ok(touched.slice(1).every((c) => c.version >= v), "the rest of the group is drawn");
+  assert.ok(w.stats.forcedEditSwaps > 0, "and the forced swaps are counted");
 });

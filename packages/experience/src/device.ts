@@ -14,6 +14,7 @@
  * A detail ladder is the game's list of optional-detail levels, richest first. Level
  * changes never touch essential content (ground coverage, gameplay geometry).
  */
+import { platform } from "../../core/src/platform.ts";
 import { verifyText } from "../../intelligence/src/signing.ts";
 
 export interface DeviceSignals {
@@ -66,15 +67,15 @@ export function deviceClass(s: DeviceSignals): string {
   return `${formFactor(s)}-${performanceTier(s)}`;
 }
 
-/** Read the signals a browser offers. Missing APIs simply leave a field empty. */
+/** Read the signals the configured platform offers. Missing APIs simply leave a field empty. */
 export async function readSignals(gl?: { getExtension(n: string): any; getParameter(p: number): any } | null): Promise<DeviceSignals> {
-  const nav: any = (globalThis as any).navigator ?? {};
-  const scr: any = (globalThis as any).screen;
+  const nav: any = platform().navigator ?? {};
+  const scr = platform().screen;
   const out: DeviceSignals = {
     cores: nav.hardwareConcurrency,
     memoryGB: nav.deviceMemory,
     touch: (nav.maxTouchPoints ?? 0) > 0,
-    screen: scr ? { width: scr.width, height: scr.height, dpr: (globalThis as any).devicePixelRatio ?? 1 } : undefined,
+    screen: scr ? { width: scr.width, height: scr.height, dpr: scr.dpr } : undefined,
     charging: null,
     batteryLevel: null,
   };

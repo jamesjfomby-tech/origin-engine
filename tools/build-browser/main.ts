@@ -10,23 +10,47 @@
  *
  *   node --experimental-strip-types tools/build-browser/main.ts
  */
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname, resolve, relative } from "node:path";
+import { createHash } from "node:crypto";
 import { stripTypeScriptTypes } from "node:module";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const entries = [
+  // The host platform first: the kit installs browserPlatform() when it loads (spec 25.1).
+  "packages/core/src/platform.ts",
+  "packages/platform/src/browser.ts",
   "packages/terrain/src/index.ts",
   "packages/terrain/src/horizon.ts",
   "packages/terrain/src/surface.ts",
   "packages/webgpu/src/index.ts",
   "packages/renderer/src/three.ts",
+  "packages/renderer/src/visual.ts",
+  "packages/renderer/src/warm.ts",
+  "packages/experience/src/idle.ts",
+  "packages/renderer/src/look.ts",
+  "packages/renderer/src/post.ts",
+  "packages/renderer/src/water.ts",
+  "packages/renderer/src/weather.ts",
+  "packages/renderer/src/plants.ts",
+  "packages/vegetation/src/plants.ts",
+  "packages/water/src/index.ts",
+  "packages/water/src/flood.ts",
   "packages/lighting/src/index.ts",
+  "packages/lighting/src/weather.ts",
+  "packages/lighting/src/lights.ts",
+  "packages/renderer/src/lights.ts",
   "packages/voxel/src/field.ts",
   "packages/voxel/src/mesh.ts",
   "packages/voxel/src/world.ts",
   "packages/voxel/src/baseline.ts",
+  "packages/materials/src/surfaces.ts",
+  "packages/renderer/src/surfaces.ts",
+  "packages/observability/src/profiler.ts",
+  "packages/cache/src/entry.ts",
+  "packages/cache/src/cache.ts",
+  "packages/cache/src/stores.ts",
   "packages/workers/src/jobs.ts",
   "packages/workers/src/pool.ts",
   "packages/vegetation/src/field.ts",
@@ -46,6 +70,18 @@ const entries = [
   "packages/experience/src/zones.ts",
   "packages/experience/src/governor.ts",
   "packages/experience/src/ambience.ts",
+  "packages/experience/src/spatial.ts",
+  "packages/experience/src/input.ts",
+  "packages/experience/src/ui.ts",
+  "packages/experience/src/save.ts",
+  "packages/entities/src/world.ts",
+  "packages/animation/src/rigs.ts",
+  "packages/animation/src/characters.ts",
+  "packages/animation/src/gltf.ts",
+  "packages/animation/src/models.ts",
+  "packages/renderer/src/characters.ts",
+  "packages/animation/src/particles.ts",
+  "packages/renderer/src/particles.ts",
   "packages/networking/src/sim.ts",
   "packages/networking/src/protocol.ts",
   "packages/networking/src/client.ts",
@@ -58,6 +94,7 @@ const entries = [
 
 const order: string[] = [];
 const code = new Map<string, string>();
+const uses = new Map<string, string[]>();
 
 function load(file: string): void {
   if (code.has(file)) return;
@@ -77,12 +114,20 @@ function load(file: string): void {
     return `${kind} ${name}`;
   });
   if (/^export\s/m.test(src)) throw new Error(`Unsupported export form in ${relative(root, file)}`);
+  uses.set(file, deps);
   for (const dep of deps) load(dep);
   order.push(file);
   code.set(file, `__m[${JSON.stringify(relative(root, file))}] = (() => {\n${src}\nreturn { ${exported.join(", ")} };\n})();\n`);
 }
 
 for (const entry of entries) load(resolve(root, entry));
+
+// The world cache keeps what these modules make (slice 49). Their code, and everything they
+// import, names the cache: change any of it and every stored entry is stale.
+const makers = new Set<string>();
+const reach = (f: string): void => { if (!makers.has(f)) { makers.add(f); uses.get(f)!.forEach(reach); } };
+for (const f of ["packages/voxel/src/mesh.ts", "packages/materials/src/surfaces.ts", "packages/cache/src/entry.ts"]) reach(resolve(root, f));
+const generatorId = createHash("sha256").update([...makers].sort().map((f) => code.get(f)).join("\n")).digest("hex").slice(0, 16);
 
 const pkg = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
 // Section 14: the controller each workload uses is the one the browser comparison kept
@@ -97,8 +142,10 @@ const out = `/*! Origin Engine ${pkg.version} — browser kit. Apache-2.0. Built
 "use strict";
 const __m = {};
 ${order.map((f) => code.get(f)).join("\n")}
-const kit = { version: ${JSON.stringify(pkg.version)} };
+const kit = { version: ${JSON.stringify(pkg.version)}, generatorId: ${JSON.stringify(generatorId)} };
 for (const mod of Object.values(__m)) Object.assign(kit, mod);
+// The page and its workers reach the host only through this platform (spec section 25.1).
+kit.configurePlatform(kit.browserPlatform());
 kit.source = "(" + originEngineKit.toString() + ")();";
 kit.controllerDecision = ${JSON.stringify(decision)};
 globalThis.OriginEngineKit = kit;
@@ -129,8 +176,9 @@ async function threeScript(contents: string, globalName: string): Promise<string
   return `/*! three.js ${threeVersion}, MIT licence, (c) three.js authors. */\n${result.outputFiles[0]!.text}`;
 }
 const threeSources: Record<string, string> = {
-  webgl2: await threeScript("export * from 'three';", "THREE"),
-  webgpu: await threeScript("export * from 'three/webgpu'; export * as TSL from 'three/tsl';", "THREE_WEBGPU"),
+  // Cascaded shadow maps (slice 47) ship with three as an add-on under the same MIT licence.
+  webgl2: await threeScript("export * from 'three'; export { CSM } from 'three/addons/csm/CSM.js'; export { CSMShader } from 'three/addons/csm/CSMShader.js';", "THREE"),
+  webgpu: await threeScript("export * from 'three/webgpu'; export * as TSL from 'three/tsl'; export { ClusteredLighting } from 'three/addons/lighting/ClusteredLighting.js';", "THREE_WEBGPU"),
 };
 for (const [name, src] of Object.entries(threeSources)) writeFileSync(resolve(root, `dist/three-${name}.js`), src);
 
@@ -139,9 +187,13 @@ for (const [name, src] of Object.entries(threeSources)) writeFileSync(resolve(ro
 const tag = '<script src="../../dist/origin-engine.browser.js"></script>';
 const inert = (id: string, src: string) => `<script type="text/plain" id="${id}">${src.replace(/<\/(script)/gi, "<\\/$1")}</script>`;
 const embedded = Object.entries(threeSources).map(([name, src]) => inert(`src-three-${name}`, src)).join("\n");
+// Character models (slice 47), as data a page decodes itself: no request, so a saved copy works offline.
+const modelDir = resolve(root, "packages/animation/models");
+const models = readdirSync(modelDir).filter((f) => f.endsWith(".glb")).sort()
+  .map((f) => `<script type="application/octet-stream" id="model-${f.slice(0, -4)}">${readFileSync(resolve(modelDir, f)).toString("base64")}</script>`).join("\n");
 const pages = [
   { dir: "examples/showcase", app: "showcase.js", out: "dist/showcase.html" },
-  { dir: "examples/voxel", app: "voxel.js", out: "dist/voxel.html" },
+  { dir: "examples/voxel", app: "voxel.js", out: "dist/voxel.html", data: models },
 ];
 const sizes: string[] = [];
 for (const page of pages) {
@@ -150,7 +202,7 @@ for (const page of pages) {
   const appTag = `<script src="./${page.app}"></script>`;
   if (!html.includes(appTag)) throw new Error(`${page.dir}/index.html no longer loads ${page.app}`);
   const app = readFileSync(resolve(root, page.dir, page.app), "utf8");
-  const single = html.replace(tag, () => `<script>\n${out}</script>\n${embedded}`).replace(appTag, () => `<script>\n${app}</script>`);
+  const single = html.replace(tag, () => `<script>\n${out}</script>\n${embedded}${page.data ? `\n${page.data}` : ""}`).replace(appTag, () => `<script>\n${app}</script>`);
   if (/src="https?:/.test(single)) throw new Error(`${page.out} would load a script from the network`);
   writeFileSync(resolve(root, page.out), single);
   sizes.push(`${page.out} ${(single.length / 1024).toFixed(0)} KB`);

@@ -14,6 +14,7 @@ import { makeSurface, type SurfaceSpec } from "../../terrain/src/surface.ts";
 import { bladeMatrices, bladeTints, generateGrassBlades } from "../../vegetation/src/field.ts";
 import { fieldFor, meshChunk } from "../../voxel/src/mesh.ts";
 import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
+import { bakeSurface, type BakedSurface, type SurfaceMaterial } from "../../materials/src/surfaces.ts";
 import type { VoxelChunkJob, VoxelChunkResult } from "../../voxel/src/world.ts";
 
 export interface LadderJob {
@@ -70,7 +71,22 @@ export interface MaskResult {
   ms: number;
 }
 
-export type GenerationJob = LadderJob | GrassJob | VoxelJob | MaskJob;
+/** One material's textures at one size. */
+export interface SurfaceJob {
+  kind: "surface";
+  id: number;
+  material: SurfaceMaterial;
+  size: number;
+}
+
+export interface SurfaceResult extends BakedSurface {
+  kind: "surface";
+  id: number;
+  ms: number;
+}
+
+/** `shared`: answer in shared memory if possible. */
+export type GenerationJob = (LadderJob | GrassJob | VoxelJob | MaskJob | SurfaceJob) & { shared?: boolean };
 
 export interface LadderResult {
   kind: "ladder";
@@ -97,7 +113,7 @@ export interface GrassResult {
   ms: number;
 }
 
-export type GenerationResult = LadderResult | GrassResult | VoxelResult | MaskResult;
+export type GenerationResult = LadderResult | GrassResult | VoxelResult | MaskResult | SurfaceResult;
 
 const surfaces = new Map<string, ReturnType<typeof makeSurface>>();
 function surfaceFor(spec: SurfaceSpec) {
@@ -118,6 +134,10 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
     const mask = expectedGroundMask(editedHeight(fieldFor(job.spec), job.edits ?? []), job.camera, job.width, job.rows, job.maxDistance);
     return { result: { kind: "mask", id: job.id, mask, ms: clock() - t0 }, transfer: [mask.buffer as ArrayBuffer] };
   }
+  if (job.kind === "surface") {
+    const s = bakeSurface(job.material, job.size);
+    return { result: { kind: "surface", id: job.id, ...s, ms: clock() - t0 }, transfer: [s.albedo.buffer as ArrayBuffer, s.detail.buffer as ArrayBuffer] };
+  }
   if (job.kind === "voxel") {
     const m = meshChunk(job.spec, job, job.edits);
     const result: VoxelResult = {
@@ -133,11 +153,12 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
       positions: m.positions,
       normals: m.normals,
       colors: m.colors,
+      depths: m.depths,
       indices: m.indices,
       count: m.count,
       ms: clock() - t0,
     };
-    const transfer = [m.positions.buffer, m.normals.buffer, m.colors.buffer, m.indices.buffer] as ArrayBuffer[];
+    const transfer = [m.positions.buffer, m.normals.buffer, m.colors.buffer, m.depths.buffer, m.indices.buffer] as ArrayBuffer[];
     return { result, transfer };
   }
   const surface = surfaceFor(job.surface);
@@ -173,6 +194,29 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
 }
 
 /**
+ * The same result with its arrays in one block of shared memory, which both threads see, so
+ * nothing is handed over. Null where shared memory cannot be had: the result is transferred.
+ */
+export function shareResult(result: GenerationResult): GenerationResult | null {
+  const Shared = (globalThis as any).SharedArrayBuffer as typeof SharedArrayBuffer | undefined;
+  if (!Shared) return null;
+  const arrays = Object.entries(result).filter(([, v]) => ArrayBuffer.isView(v)) as [string, Float32Array | Uint32Array | Uint8Array][];
+  try {
+    const block = new Shared(arrays.reduce((n, [, a]) => n + ((a.byteLength + 7) & ~7), 0)), out: any = { ...result };
+    let at = 0;
+    for (const [name, a] of arrays) {
+      const view = new (a.constructor as Float32ArrayConstructor)(block as any, at, a.length);
+      view.set(a);
+      out[name] = view;
+      at += (a.byteLength + 7) & ~7;
+    }
+    return out;
+  } catch {
+    return null; // no room for another block
+  }
+}
+
+/**
  * Installs the job handler in a worker scope. The browser kit calls this when it is loaded
  * inside a Web Worker; Node tests call it on a worker_threads port.
  */
@@ -180,7 +224,9 @@ export function installWorker(scope: { onmessage: unknown; postMessage: (m: unkn
   scope.onmessage = (event: { data: GenerationJob }) => {
     try {
       const { result, transfer } = runJob(event.data);
-      scope.postMessage(result, transfer);
+      const shared = event.data.shared ? shareResult(result) : null;
+      if (shared) scope.postMessage(shared, []);
+      else scope.postMessage(result, transfer);
     } catch (error) {
       scope.postMessage({ kind: "error", id: event.data?.id, message: (error as Error).message }, []);
     }

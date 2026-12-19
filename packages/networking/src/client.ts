@@ -6,10 +6,13 @@
  *
  * Works with the browser WebSocket and Node's global WebSocket (Node 22+).
  */
+import { platform } from "../../core/src/platform.ts";
 import { SimTerrain, STEP_S, stepPlayer, type CommittedEdit, type PlayerState, type StepInput } from "./sim.ts";
+import { DeltaReader } from "./delta.ts";
 import {
   PROTOCOL,
   ReliableChannel,
+  DELTA_KIND,
   decodeSnapshot,
   editFromWire,
   emptyProgression,
@@ -41,8 +44,10 @@ export interface ClientOptions {
   token?: string;
   /** Spawn hint (only honoured by a server started for load tests). */
   spawn?: [number, number];
-  /** Socket factory; defaults to the global WebSocket. */
+  /** Socket factory; defaults to the configured platform's socket (a WebSocket in browsers and Node 22+). */
   socket?: (url: string) => SocketLike;
+  /** false: ask for whole snapshots (to compare, or for an old server). */
+  deltas?: boolean;
   /** Remote players are drawn this many ms behind the newest snapshot. */
   interpolationMs?: number;
   /** Reconnect automatically when the connection drops. */
@@ -115,6 +120,9 @@ export class RealmClient {
   private tentative: Tentative[] = [];
   private nextEditId = (Math.random() * 1e9) | 0;
   private serverTick = 0;
+  private reader = new DeltaReader();
+  /** The server sends deltas to this client (one that cannot sends whole snapshots). */
+  deltas = false;
   private lastPing = 0;
   private session = -1;
   private welcomeTick = -1;
@@ -134,11 +142,13 @@ export class RealmClient {
   connect(): void {
     this.stopped = false;
     this.setStatus("connecting");
-    const make = this.options.socket ?? ((url: string) => new (globalThis as unknown as { WebSocket: new (u: string) => SocketLike }).WebSocket(url));
+    const open = platform().socket;
+    const make = this.options.socket ?? (open ? (url: string) => open(url) as unknown as SocketLike : null);
+    if (!make) throw new Error("No socket on this platform: pass options.socket or configurePlatform({ socket }).");
     const ws = make(this.options.url);
     ws.binaryType = "arraybuffer";
     this.ws = ws;
-    const hello = () => this.send({ t: "hello", proto: PROTOCOL, name: this.options.name ?? "player", token: this.token, spawn: this.options.spawn });
+    const hello = () => this.send({ t: "hello", proto: PROTOCOL, name: this.options.name ?? "player", token: this.token, spawn: this.options.spawn, d: this.options.deltas === false ? 0 : 1 });
     ws.onopen = () => {
       hello();
       // On a lossy link the hello or the welcome can be lost: ask again until welcomed.
@@ -232,6 +242,7 @@ export class RealmClient {
     this.pending = [];
     this.seq = 0;
     this.channel = new ReliableChannel();
+    this.reader = new DeltaReader();
     this.progress = m.progress;
     this.backoff = 250;
     this.setStatus("online");
@@ -271,12 +282,18 @@ export class RealmClient {
     }
   }
 
-  private snapshot(buf: ArrayBuffer): void {
-    const s = decodeSnapshot(buf);
-    if (!s || !this.terrain || !this.state) return;
-    if (s.tick < this.serverTick) return; // older than one already applied (reordered link)
-    if (this.status !== "online" || s.tick <= this.welcomeTick) return; // from before this session
+  /** The in-page realm hands over a view, a socket a buffer. */
+  private snapshot(buf: ArrayBuffer | Uint8Array): void {
+    if (!this.terrain || !this.state || buf.byteLength < 8) return;
+    // The tick decides first: a delta reader must not take in what is not applied.
+    const head = buf instanceof Uint8Array ? new DataView(buf.buffer, buf.byteOffset, buf.byteLength) : new DataView(buf);
+    const tick = head.getUint32(4, true);
+    if (tick < this.serverTick) return; // older than one already applied (reordered link)
+    if (this.status !== "online" || tick <= this.welcomeTick) return; // from before this session
+    const s = decodeSnapshot(buf, this.reader);
+    if (!s) return;
     this.stats.snapshots++;
+    this.deltas = head.getUint8(0) === DELTA_KIND;
     const now = this.now();
     this.serverTick = s.tick;
     this.tickAt = now;
@@ -307,6 +324,9 @@ export class RealmClient {
     for (const e of s.entities) {
       let r = this.remotes.get(e.id);
       if (!r) this.remotes.set(e.id, (r = { samples: [], lastSeen: now }));
+      // It stood still and was left out: hold it there until it moved, or the move would be spread over the pause.
+      const last = r.samples[r.samples.length - 1], still = "still" in e ? e.still : 0;
+      if (last && still && last.t < s.tick - still) r.samples.push({ t: s.tick - still, e: last.e });
       r.samples.push({ t: s.tick, e });
       if (r.samples.length > 12) r.samples.shift();
       r.lastSeen = now;
@@ -337,12 +357,12 @@ export class RealmClient {
       this.pending.push(input);
       if (this.pending.length > 200) this.pending.shift();
       const recent = this.pending.slice(-4).map(encodeInput);
-      this.send({ t: "in", i: recent, ack: this.channel.ack, ping: this.now() });
+      this.send({ t: "in", i: recent, ack: this.channel.ack, ping: this.now(), ...(this.deltas ? { sn: this.reader.confirmation() } : {}) });
     }
     if (this.acc > STEP_S * 1000 * 5) this.acc = 0;
     // Forget players not heard of for 1.5 s (they left interest).
     const now = this.now();
-    for (const [id, r] of this.remotes) if (now - r.lastSeen > 1500) this.remotes.delete(id);
+    for (const [id, r] of this.remotes) if (now - r.lastSeen > 1500) { this.remotes.delete(id); this.reader.forget(id); }
   }
 
   /** Dig or build. Applied locally at once; rolled back if the server rejects it. */

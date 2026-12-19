@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- An empty inline icon: no favicon request, nothing fetched. -->
+<link rel="icon" href="data:,">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Origin Engine · voxel world, zero settings</title>
 <meta name="claude:search" content="A side-by-side 3D benchmark of a voxel game world. A camera walks, digs, gallops, teleports, fights and flies over the same diggable voxel terrain twice: on the left the usual single-detail chunk streaming, on the right Origin Engine's voxel clipmap with a horizon impostor. There is no settings menu: the engine calibrates during loading, adapts to the moment, hides each change behind camera motion and remembers each zone. Ground coverage is measured from rendered pixels.">
@@ -12,7 +14,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#140c1e;color:var(--in
 button{font:inherit;color:inherit;cursor:pointer}
 button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .half{position:fixed;pointer-events:none;padding:10px}
 .tag{display:inline-flex;gap:8px;align-items:center;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 10px;max-width:100%}
 .tag b{font-size:15px}
@@ -46,11 +48,29 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 #brain .chip{white-space:normal;text-align:right}
 #why{font-size:11.5px;color:var(--dim);margin-top:4px;max-height:76px;overflow:auto}
 #why div{border-top:1px solid var(--line);padding:2px 0}
-@media (max-width:760px),(orientation:portrait){.m b{font-size:16px}.tag .sub{display:none}}
+@media (max-width:760px),(orientation:portrait),(max-height:560px){.m b{font-size:16px}.tag .sub{display:none}}
 #moreBtn{display:none;align-items:center;flex:none}
 .head{display:flex;gap:8px;align-items:center;justify-content:space-between}
-#soundBtn{flex:none}
-@media (max-width:760px),(orientation:portrait){
+#soundBtn,#menuBtn{flex:none}
+/* UI layer (slice 38): the menu */
+[data-origin-ui]{position:fixed;inset:0;z-index:40;display:flex;align-items:center;justify-content:center;background:rgba(10,6,18,.5);padding:12px}
+[data-origin-ui][hidden]{display:none}
+.ui-panel{width:min(520px,100%);max-height:calc(100% - 24px);overflow:auto;background:rgba(14,10,24,.94);border:1px solid var(--line);border-radius:14px;padding:14px 16px;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.ui-panel h2{margin:0 0 8px;font-size:1.25em;color:var(--o)}
+.ui-label{margin:0 0 10px;font-size:.92em}.ui-label.dim{color:var(--dim)}.ui-label.warn{color:#ff7b6b}
+.ui-button,.ui-toggle,.ui-choice{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;text-align:left;margin:6px 0;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:rgba(255,255,255,.05);color:var(--ink);font:inherit;cursor:pointer}
+.ui-button small{color:var(--dim);font-size:.82em}
+.ui-button.small{width:auto;min-height:36px;margin:0;padding:6px 10px}
+.ui-button[disabled]{opacity:.4;cursor:default}
+.ui-toggle b,.ui-choice b{color:var(--o)}
+.ui-slider{display:flex;align-items:center;gap:10px;margin:6px 0;min-height:44px;padding:4px 12px;border:1px solid var(--line);border-radius:10px}
+.ui-slider span{flex:1}.ui-slider input{flex:1.4;accent-color:var(--o)}.ui-slider b{min-width:3.2em;text-align:right;color:var(--o)}
+.ui-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 0;border-bottom:1px solid var(--line)}
+.ui-row-text{flex:1 1 220px;display:flex;flex-direction:column}.ui-row-text small{color:var(--dim);font-size:.82em}
+[data-origin-ui] .focused{border-color:var(--o);box-shadow:0 0 0 2px rgba(95,240,208,.35)}
+[data-origin-ui] :focus-visible{outline:2px solid var(--o);outline-offset:2px}
+.ui-status{min-height:1.4em;margin:10px 0 0;color:#ffb86b;font-size:.9em}
+@media (max-width:760px),(orientation:portrait),(max-height:560px){
   #dock{grid-template-columns:minmax(0,1fr);gap:6px;width:calc(100% - 16px);bottom:max(8px,env(safe-area-inset-bottom))}
   #dock>.card{padding:8px 10px}
   #dock .head .lbl{display:none}
@@ -102,7 +122,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
 <div id="dock">
   <div class="card">
     <div class="head"><div class="lbl">Tour: the same path and the same per-frame budget for both sides</div></div>
-    <div class="head"><div id="phases"></div><button class="btn" id="soundBtn" type="button" aria-pressed="false">Sound</button><button class="btn" id="moreBtn" type="button" aria-expanded="false" aria-controls="more">Controls</button></div>
+    <div class="head"><div id="phases"></div><button class="btn" id="soundBtn" type="button" aria-pressed="false">Sound</button><button class="btn" id="menuBtn" type="button">Menu</button><button class="btn" id="moreBtn" type="button" aria-expanded="false" aria-controls="more">Controls</button></div>
     <div id="more">
     <div class="row">
       <button class="btn" id="dig" type="button">Dig here</button>
@@ -115,6 +135,7 @@ button:focus-visible{outline:2px solid var(--o);outline-offset:2px}
       <button class="btn" id="brainBtn" type="button" hidden>Decisions</button>
     </div>
     <div class="lbl" id="rnote" style="margin-top:6px"></div>
+    <div class="lbl" id="inputHint" style="margin-top:6px">Take control any time: WASD or a gamepad stick to move, arrows, Q/E or a drag to look, Shift to run, Space to fly up, F to dig, R to build, Esc for the menu (resume, controls, sound, look speed, or hand back to the tour); arrows or a stick move through it, Space, Enter or A chooses. On a phone, drag on the left half to move and the right half to look.</div>
     </div>
   </div>
   <div class="card" id="brain">

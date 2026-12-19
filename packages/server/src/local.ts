@@ -32,7 +32,7 @@ class LocalSocket implements SocketLike {
   send(data: string): void {
     if (this.readyState !== 1) return;
     this.realm.carry(() => {
-      if (this.readyState === 1 && this.conn) this.realm.host.message(this.conn, data, data.length, Date.now());
+      if (this.readyState === 1 && this.conn) this.realm.host.message(this.conn, data, data.length, this.realm.wall());
     });
   }
 
@@ -63,6 +63,13 @@ export class LocalRealm {
   readonly counters = { carried: 0, dropped: 0, cuts: 0, ticks: 0, tickMs: 0, lateTicks: 0, skippedTicks: 0 };
   /** Most ticks run in one pump when the page fell behind; beyond that, time is skipped (and counted). */
   maxCatchUp = 4;
+  /**
+   * The link's and the tick's clock (ms), and the wall clock the host stamps messages with.
+   * Real time by default; a test injects its own so the result does not depend on the
+   * machine's speed (spec section 25.3). The cost of a tick is always measured in real time.
+   */
+  clock: () => number = () => performance.now();
+  wall: () => number = () => Date.now();
 
   constructor(o: HostOptions, seed = 1) {
     this.host = new RealmHost(o);
@@ -82,7 +89,7 @@ export class LocalRealm {
   start(): void {
     if (this.running) return;
     this.running = true;
-    this.nextTick = performance.now() + 1000 / TICK_HZ;
+    this.nextTick = this.clock() + 1000 / TICK_HZ;
     this.schedule();
   }
 
@@ -94,7 +101,7 @@ export class LocalRealm {
   }
 
   /** Deliver every message that is due and run every tick that is due. Returns the ticks run. */
-  pump(now = performance.now()): number {
+  pump(now = this.clock()): number {
     const period = 1000 / TICK_HZ;
     let ticks = 0;
     for (;;) {
@@ -109,7 +116,7 @@ export class LocalRealm {
       }
       if (now - this.nextTick > period) this.counters.lateTicks++;
       const t0 = performance.now();
-      this.host.tick(Date.now());
+      this.host.tick(this.wall());
       this.counters.ticks++;
       this.counters.tickMs += performance.now() - t0;
       this.nextTick += period;
@@ -144,7 +151,7 @@ export class LocalRealm {
       this.timer = null;
       this.timerAt = Infinity;
       this.pump();
-    }, Math.max(0, at - performance.now()));
+    }, Math.max(0, at - this.clock()));
   }
 
   /** A socket for RealmClient's `socket` option. */
@@ -160,7 +167,7 @@ export class LocalRealm {
           sendBinary: (b) => s.deliver(b),
           close: () => this.cut(s),
         },
-        Date.now(),
+        this.wall(),
       );
       s.onopen?.({});
     });
@@ -178,7 +185,7 @@ export class LocalRealm {
   }
 
   private later(delayMs: number, fn: () => void): void {
-    this.queue.push({ at: performance.now() + delayMs, n: this.sent++, fn });
+    this.queue.push({ at: this.clock() + delayMs, n: this.sent++, fn });
     this.schedule();
   }
 
@@ -190,7 +197,7 @@ export class LocalRealm {
       if (s.readyState > 1) continue;
       s.readyState = 3;
       this.counters.cuts++;
-      if (s.conn) this.host.closed(s.conn, Date.now());
+      if (s.conn) this.host.closed(s.conn, this.wall());
       this.later(0, () => s.onclose?.({}));
     }
   }

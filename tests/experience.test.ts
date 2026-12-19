@@ -2,13 +2,14 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { Calibrator, defaultLevel, deviceClass, gpuTier, priorBody, startingProfile } from "../packages/experience/src/device.ts";
 import { AttentionMap, ChangeMasker, perceptualScore } from "../packages/experience/src/perceptual.ts";
-import { EventReadiness, MomentTracker } from "../packages/experience/src/moments.ts";
+import { EventReadiness, MomentTracker, PreparationPacer } from "../packages/experience/src/moments.ts";
 import { ThermalEstimator, ZoneMemory, gridZone, powerTarget } from "../packages/experience/src/zones.ts";
 import { ZeroSettings } from "../packages/experience/src/governor.ts";
 import { generateSigningKeys, signText } from "../packages/intelligence/src/signing.ts";
 import { VoxelWorld } from "../packages/voxel/src/world.ts";
 import { VoxelCollision, makeVoxelField } from "../packages/voxel/src/field.ts";
 
+import { budgetMs } from "./support/timing.ts";
 class MapStore {
   data = new Map<string, string>();
   getItem(k: string) {
@@ -167,6 +168,79 @@ test("a teleport is prepared through every readiness phase before arrival", () =
   assert.equal(w.stats.missingNear, 0, "nothing missing on the first frame there");
 });
 
+test("a destination ready after its expected arrival says so, not a negative lead", () => {
+  const gate = new EventReadiness({ prepare() {}, residency: () => 1, groundAt: () => 0 });
+  gate.schedule({ id: "late", kind: "teleport", x: 0, y: 0, z: 0, at: 1000 }, 0);
+  for (const t of [3000, 3016, 3032, 3048]) gate.tick(t);
+  const ready = gate.log.find((l) => l.phase === "ready")!;
+  assert.equal(ready.detail, "Ready 2048 ms after the expected arrival.");
+});
+
+test("the preparation pacer grows the build budget only as far as the deadline needs and the frame allows", () => {
+  // A build that completes 0.0005 of the destination per budget ms: 2,000 budget ms in all.
+  const run = (headroomMs: number, at: number) => {
+    const pace = new PreparationPacer();
+    let done = 0, t = 0, maxMs = 0;
+    const budgets: number[] = [];
+    while (done < 1 && t < 60000) {
+      const ms = pace.budget({ t, at, progress: done, baseMs: 1.2, headroomMs, frameMs: 16.7 });
+      budgets.push(ms);
+      maxMs = Math.max(maxMs, ms);
+      done = Math.min(1, done + ms * 0.0005);
+      t += 16.7;
+    }
+    pace.budget({ t, at, progress: done, baseMs: 1.2, headroomMs, frameMs: 16.7 }); // the frame it is built
+    return { t, maxMs, budgets, pace };
+  };
+  // At 1.2 ms a frame the build needs about 28 s.
+  const slow = run(0, 3000);
+  assert.ok(slow.t > 25000, `no headroom: the budget stays at 1.2 ms (${slow.t.toFixed(0)} ms)`);
+  assert.equal(slow.maxMs, 1.2, "never past the usual budget without headroom");
+  assert.equal(slow.pace.decisions.length, 0);
+
+  // With 13 ms of spare frame time (4 ms kept back), up to 10.2 ms a frame is allowed.
+  const fast = run(13, 15000);
+  assert.ok(fast.t <= 15000, `a reachable deadline is met (${fast.t.toFixed(0)} ms)`);
+  assert.ok(fast.maxMs <= 1.2 + 13 - 4 + 1e-9, "never past the headroom less the margin");
+  assert.ok(fast.maxMs < 5, `only what the deadline needs (${fast.maxMs.toFixed(2)} ms)`);
+  assert.match(fast.pace.decisions[0]!.reason, /Behind schedule/);
+
+  const tight = run(13, 3000);
+  assert.equal(tight.maxMs, 1.2 + 13 - 4, "an unreachable deadline gets the whole allowance");
+  assert.ok(tight.t < slow.t / 4, `and still arrives far sooner (${tight.t.toFixed(0)} vs ${slow.t.toFixed(0)} ms)`);
+  assert.match(tight.pace.decisions[0]!.reason, /held to 10.2 ms by the frame's headroom/);
+  assert.match(tight.pace.decisions.at(-1)!.reason, /^Back to 1.2 ms: Destination built/);
+
+  // An on-schedule build is left alone.
+  const easy = run(13, 60000);
+  assert.ok(easy.budgets.every((b) => b === 1.2));
+});
+
+test("a main-thread teleport build with a pacer is ready sooner on a real voxel world", () => {
+  const F = makeVoxelField({ seed: 7 });
+  const dest = { id: "tp", kind: "teleport", x: 700, y: F.height(700, 300) + 2, z: 300, at: 0 };
+  // Budget spent counts as time: each frame is 16 ms, the build may use ms of it.
+  const prepare = (pace: PreparationPacer | null, at: number) => {
+    const w = new VoxelWorld({ spec: { seed: 7 }, levels: 3, radius: 2 });
+    const e = { ...dest, at };
+    w.prepare("tp", e.x, e.y, e.z);
+    let frames = 0, spent = 0;
+    while (w.readiness(e.x, e.y, e.z) < 1 && frames < 20000) {
+      const ms = pace ? pace.budget({ t: frames * 16, at, progress: w.readiness(e.x, e.y, e.z), baseMs: 0.5, headroomMs: 12, frameMs: 16 }) : 0.5;
+      w.update(0, 40, 0, { ms });
+      spent += ms;
+      frames++;
+    }
+    return { frames, spent };
+  };
+  const base = prepare(null, 0);
+  const pace = new PreparationPacer();
+  const paced = prepare(pace, Math.round((base.frames * 16) / 3));
+  assert.ok(paced.frames < base.frames / 2, `paced build ready in ${paced.frames} frames vs ${base.frames}`);
+  assert.ok(pace.peakMs <= 0.5 + 12 - 4 + 1e-9);
+  assert.ok(pace.decisions.length >= 1);
+});
+
 test("zone memory is signed, bounded, refuses tampering, and sync is opt-in", async () => {
   const keys = await generateSigningKeys();
   const store = new MapStore();
@@ -250,7 +324,7 @@ test("a zone's settled level is remembered for the next visit", () => {
 test("heat is detected from fixed work slowing down, not from a heavier scene", async () => {
   const { referenceKernel } = await import("../packages/experience/src/zones.ts");
   const ms = referenceKernel();
-  assert.ok(ms > 0 && ms < 50);
+  assert.ok(ms > 0 && ms < budgetMs(50)); // a real cost: scaled like every budget (spec 25.3)
   const g = new ZeroSettings({ length: 5, start: 2, thermal: new ThermalEstimator(0.25, 5000) });
   let t = 0;
   // The scene gets twice as heavy; the reference kernel stays at 0.2 ms: not warm.

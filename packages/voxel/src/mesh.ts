@@ -24,6 +24,8 @@ export interface ChunkMesh {
   positions: Float32Array;
   normals: Float32Array;
   colors: Float32Array;
+  /** How far below the unedited ground each vertex is, m: what a cut lays bare. */
+  depths: Float32Array;
   indices: Uint32Array;
   /** Vertices. Zero for a chunk with no surface in it. */
   count: number;
@@ -69,7 +71,11 @@ export class ChunkMesher {
   sampleMs = 0;
   meshMs = 0;
 
-  constructor(field: VoxelField, job: ChunkJobSpec, edits: readonly VoxelEdit[]) {
+  /** The clock deadlines are read against (real time unless a test injects one). */
+  private now: () => number;
+
+  constructor(field: VoxelField, job: ChunkJobSpec, edits: readonly VoxelEdit[], now: () => number = clock) {
+    this.now = now;
     this.field = field;
     this.job = job;
     const [ox, oy, oz] = chunkOrigin(job);
@@ -90,7 +96,7 @@ export class ChunkMesher {
     const { n, d, h, job, field, edits } = this;
     const [ox, oy, oz] = chunkOrigin(job);
     const v = job.voxel;
-    const t0 = clock();
+    const t0 = this.now();
     if (this.k === 0) {
       for (let k = 0; k < n; k++) {
         for (let i = 0; i < n; i++) h[k * n + i] = field.height(ox + (i - 1) * v, oz + (k - 1) * v);
@@ -109,15 +115,15 @@ export class ChunkMesher {
           this.signs |= s > 0 ? 1 : 2;
         }
       }
-      if (clock() >= deadline) break;
+      if (this.now() >= deadline) break;
     }
-    this.sampleMs += clock() - t0;
+    this.sampleMs += this.now() - t0;
     if (this.k < n) return false;
     // Wait at most one call for a frame with room; a pass larger than the whole budget runs anyway.
-    if (deadline !== Infinity && clock() + ChunkMesher.meshEstimateMs > deadline && this.waits++ < 1) return false;
-    const t1 = clock();
-    this.result = this.signs === 3 ? this.mesh() : { positions: new Float32Array(0), normals: new Float32Array(0), colors: new Float32Array(0), indices: new Uint32Array(0), count: 0 };
-    this.meshMs = clock() - t1;
+    if (deadline !== Infinity && this.now() + ChunkMesher.meshEstimateMs > deadline && this.waits++ < 1) return false;
+    const t1 = this.now();
+    this.result = this.signs === 3 ? this.mesh() : { positions: new Float32Array(0), normals: new Float32Array(0), colors: new Float32Array(0), depths: new Float32Array(0), indices: new Uint32Array(0), count: 0 };
+    this.meshMs = this.now() - t1;
     if (this.signs === 3) ChunkMesher.meshEstimateMs = ChunkMesher.meshEstimateMs * 0.9 + this.meshMs * 0.1;
     return true;
   }
@@ -132,6 +138,7 @@ export class ChunkMesher {
     const pos: number[] = [];
     const nor: number[] = [];
     const col: number[] = [];
+    const deep: number[] = [];
     const corner = new Float32Array(8);
     for (let k = 0; k < cellsPerSide; k++) {
       for (let j = 0; j < cellsPerSide; j++) {
@@ -170,24 +177,47 @@ export class ChunkMesher {
           vertexOf[(k * cellsPerSide + j) * cellsPerSide + i] = pos.length / 3;
           pos.push(x, y, z);
           nor.push(-gx / gl, -gy / gl, -gz / gl);
-          const [r, g, b] = field.color(x, y, z, field.height(x, z));
+          const ground = field.height(x, z), [r, g, b] = field.color(x, y, z, ground);
           col.push(r, g, b);
+          deep.push(ground - y);
         }
       }
     }
     const idx: number[] = [];
     const cell = (i: number, j: number, k: number) => vertexOf[(k * cellsPerSide + j) * cellsPerSide + i]!;
+    // Face normal (unnormalised) of triangle i, j, k.
+    const tri = (i: number, j: number, k: number): [number, number, number] => {
+      const p = pos;
+      const ux = p[j * 3]! - p[i * 3]!, uy = p[j * 3 + 1]! - p[i * 3 + 1]!, uz = p[j * 3 + 2]! - p[i * 3 + 2]!;
+      const wx = p[k * 3]! - p[i * 3]!, wy = p[k * 3 + 1]! - p[i * 3 + 1]!, wz = p[k * 3 + 2]! - p[i * 3 + 2]!;
+      return [uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx];
+    };
+    const dot = (u: [number, number, number], w: [number, number, number]) => u[0] * w[0] + u[1] * w[1] + u[2] * w[2];
     const quad = (a: number, b: number, c: number, e: number, solidLow: boolean, axis: 0 | 1 | 2) => {
       if (a < 0 || b < 0 || c < 0 || e < 0) return;
-      // Wind so the face points from solid to air along the edge's axis.
-      const p = pos;
-      const ux = p[b * 3]! - p[a * 3]!, uy = p[b * 3 + 1]! - p[a * 3 + 1]!, uz = p[b * 3 + 2]! - p[a * 3 + 2]!;
-      const wx = p[c * 3]! - p[a * 3]!, wy = p[c * 3 + 1]! - p[a * 3 + 1]!, wz = p[c * 3 + 2]! - p[a * 3 + 2]!;
-      const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
-      const along = axis === 0 ? nx : axis === 1 ? ny : nz;
+      // Wind so the face points from solid to air along the edge's axis. The facing comes
+      // from the whole quad (both halves summed), not one triangle: near sharp edits the four
+      // vertices are far from planar and a single triangle can point the wrong way.
+      const t1 = tri(a, b, c), t2 = tri(a, c, e);
+      const along = t1[axis] + t2[axis];
       const flip = solidLow ? along < 0 : along > 0;
-      if (flip) idx.push(a, c, b, a, e, c);
-      else idx.push(a, b, c, a, c, e);
+      const [q0, q1, q2, q3] = flip ? [a, e, c, b] : [a, b, c, e];
+      // Split along the diagonal whose two triangles agree best with the quad's facing.
+      // The other split folds: one triangle faces inward and is culled, leaving a hole.
+      const sign = solidLow ? 1 : -1;
+      const want: [number, number, number] = [axis === 0 ? sign : 0, axis === 1 ? sign : 0, axis === 2 ? sign : 0];
+      const n = (i: number, j: number, k: number) => {
+        const t = tri(i, j, k);
+        const vx = nor[i * 3]! + nor[j * 3]! + nor[k * 3]!, vy = nor[i * 3 + 1]! + nor[j * 3 + 1]! + nor[k * 3 + 1]!, vz = nor[i * 3 + 2]! + nor[j * 3 + 2]! + nor[k * 3 + 2]!;
+        const l = Math.hypot(t[0], t[1], t[2]) || 1;
+        // Agreement with the surface's outward normal, falling back to the edge axis.
+        return (dot(t, [vx, vy, vz]) / (Math.hypot(vx, vy, vz) || 1) + 0.25 * dot(t, want)) / l;
+      };
+      const splitAC = Math.min(n(q0, q1, q2), n(q0, q2, q3));
+      const splitBD = Math.min(n(q0, q1, q3), n(q1, q2, q3));
+      if (Math.max(splitAC, splitBD) < 0) idx.push(q0, q1, q2, q0, q2, q3, q0, q1, q3, q1, q2, q3); // folded either way: both cover it
+      else if (splitBD > splitAC) idx.push(q0, q1, q3, q1, q2, q3);
+      else idx.push(q0, q1, q2, q0, q2, q3);
     };
     // Edges between samples (i, j, k) and the next sample along each axis. The four cells
     // around an edge share it; one quad joins their vertices.
@@ -219,6 +249,7 @@ export class ChunkMesher {
       positions: new Float32Array(pos),
       normals: new Float32Array(nor),
       colors: new Float32Array(col),
+      depths: new Float32Array(deep),
       indices: new Uint32Array(idx),
       count: pos.length / 3,
     };

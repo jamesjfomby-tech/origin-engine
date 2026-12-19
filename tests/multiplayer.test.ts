@@ -226,6 +226,7 @@ test("the file journal survives a torn final line and compaction, and replays to
 // ---------- over real sockets ----------
 
 async function drive(clients: RealmClient[], ms: number, intent: (c: RealmClient, i: number) => { mx: number; mz: number; jump?: boolean } = () => ({ mx: 0, mz: 0 })) {
+  // timing: real-io (real sockets and a real server run in real time; callers wait with until())
   const t0 = Date.now();
   let i = 0;
   let last = Date.now();
@@ -239,7 +240,7 @@ async function drive(clients: RealmClient[], ms: number, intent: (c: RealmClient
 }
 
 async function until(cond: () => boolean, ms: number, clients: RealmClient[] = []) {
-  const t0 = Date.now();
+  const t0 = Date.now(); // timing: deadline
   let last = Date.now();
   while (!cond()) {
     if (Date.now() - t0 > ms) return false;
@@ -428,20 +429,24 @@ test("the in-page realm keeps time when the page starves its timers: pump() deli
   const { LocalRealm } = await import("../packages/server/src/local.ts");
   const local = new LocalRealm({ spec: SPEC, allowSpawnHint: true, protectRadius: 0 }, 3);
   local.link = { latencyMs: 30, jitterMs: 10, loss: 0 };
+  // Virtual time (spec section 25.3): the realm, its link and the clients share one clock that
+  // moves 33 ms a frame, so the result is the same on a slow runner as on a fast machine.
+  let vt = 1000;
+  local.clock = () => vt;
+  local.wall = () => vt;
   local.start();
-  const clients = [0, 1, 2].map((i) => new RealmClient({ url: "local", name: `p${i}`, spawn: [700 + i * 4, 700], socket: local.socket }));
+  const clients = [0, 1, 2].map((i) => new RealmClient({ url: "local", name: `p${i}`, spawn: [700 + i * 4, 700], socket: local.socket, now: () => vt }));
   clients.forEach((c) => c.connect());
   // A page busy rendering: 33 ms frames that never yield, so no timer can fire. Only pump() runs the realm.
   const frames = 120;
-  const t0 = performance.now();
+  const t0 = vt;
   for (let f = 0; f < frames; f++) {
-    const w0 = performance.now();
-    while (performance.now() - w0 < 33) {}
+    vt += 33;
     local.pump();
     clients.forEach((c, i) => c.update(33, { mx: Math.cos(f / 20 + i), mz: Math.sin(f / 20) }));
     local.pump();
   }
-  const seconds = (performance.now() - t0) / 1000;
+  const seconds = (vt - t0) / 1000;
   assert.ok(clients.every((c) => c.status === "online"), "joined without a timer firing");
   const expected = seconds * 20;
   assert.ok(Math.abs(local.counters.ticks - expected) <= 3, `ticks ${local.counters.ticks}, expected ${expected.toFixed(1)}`);
@@ -455,7 +460,8 @@ test("the in-page realm keeps time when the page starves its timers: pump() deli
     assert.ok(rtt.length > 20 && rtt[rtt.length >> 1]! < 60 + 20 + 50 + 66, `RTT median ${rtt[rtt.length >> 1]}`);
   }
   clients.forEach((c) => c.close());
-  local.pump(performance.now() + 100);
+  vt += 100;
+  local.pump();
   local.stop();
 });
 

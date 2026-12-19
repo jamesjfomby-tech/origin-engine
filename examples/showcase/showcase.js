@@ -119,6 +119,8 @@ function applyWeather() {
 $('weatherSeg').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; weather = b.dataset.w; applyWeather(); };
 
 // ---------- tour ----------
+// ?route=short runs every phase at 40% of its length: the CI performance gate's route (spec 25.3).
+const ROUTE_SCALE = Q.get('route') === 'short' ? 0.4 : 1;
 const PHASES = [
   { name: 'Walk', dur: 10, speed: 7, alt: 1.8 },
   { name: 'Stop', dur: 7, speed: 0, alt: 1.8, stop: true },
@@ -126,7 +128,7 @@ const PHASES = [
   { name: 'Fly', dur: 13, speed: 95, alt: 150 },
   { name: 'Dive', dur: 7, speed: 60, alt: 3 },
   { name: 'Land', dur: 7, speed: 0, alt: 1.8, stop: true },
-];
+].map((p) => ({ ...p, dur: p.dur * ROUTE_SCALE }));
 const tour = { i: 0, t: 0, x: 0, z: 0, yaw: 0, alt: 1.8, speed: 0, paused: false, dist: 0, laps: 0 };
 $('phases').innerHTML = PHASES.map((p, i) => `<button type="button" data-i="${i}">${p.name}<i></i></button>`).join('');
 $('phases').onclick = (e) => { const b = e.target.closest('button'); if (!b || BENCH) return; tour.i = +b.dataset.i; tour.t = 0; startPhase(); };
@@ -236,7 +238,7 @@ function layout() {
 addEventListener('resize', layout);
 
 // ---------- benchmark record ----------
-const rec = { frameMs: [], streamMsL: [], streamMsR: [], learnerMs: [], groundL: [], groundR: [], grassL: [], grassR: [], fillL: [], fillR: [], phase: [], choices: {}, windows: [], detail: [], genMsR: [], handlerMsR: [], noiseMs: [] };
+const rec = { frameMs: [], streamMsL: [], streamMsR: [], learnerMs: [], groundL: [], groundR: [], grassL: [], grassR: [], fillL: [], fillR: [], phase: [], choices: {}, windows: [], detail: [], genMsR: [], handlerMsR: [], noiseMs: [], heapMB: [], workMs: [] };
 let lastFrameAt = 0;
 
 // ---------- main loop ----------
@@ -347,6 +349,9 @@ function loop(now) {
   if (frame % 6 === 0) hud();
 }
 function record(now, learnMs) {
+  // Main-thread work this frame: from the frame's start to now. A vsync cap hides added work
+  // in the interval between frames until it overflows the frame; this shows it at once.
+  rec.workMs.push(+(performance.now() - now).toFixed(2));
   if (lastFrameAt) rec.frameMs.push(now - lastFrameAt);
   lastFrameAt = now;
   rec.streamMsL.push(L.streamMs); rec.streamMsR.push(R.streamMs); rec.learnerMs.push(learnMs);
@@ -354,6 +359,8 @@ function record(now, learnMs) {
   if (tour.alt < 10) { rec.grassL.push(L.grassPct); rec.grassR.push(R.grassPct); }
   rec.choices[current] = (rec.choices[current] || 0) + 1;
   if (fullBlades > 0) rec.detail.push(+(lastVisible / fullBlades).toFixed(4));
+  // JS heap once a second where the browser reports it (Chromium's performance.memory).
+  if (frame % 60 === 0 && performance.memory) rec.heapMB.push(+(performance.memory.usedJSHeapSize / 1048576).toFixed(2));
   if (tour.laps >= 1) finish();
 }
 function finish() {
@@ -365,7 +372,7 @@ function finish() {
       ladderVerticesOffThread: R.ladder.verticesOffThread, ladderVerticesTotal: R.ladder.verticesBuilt, grassCellsOffThread: R.field.generatedOffThread },
     viewport: [W, Hh], userAgent: navigator.userAgent,
     renderer: rendererName(), frames: rec.frameMs.length, simulatedSeconds: clock,
-    controller: CTL, grassBudgetMs: GRASS_BUDGET_MS, throttleMode: Q.get('throttle') || 'off',
+    controller: CTL, grassBudgetMs: GRASS_BUDGET_MS, throttleMode: Q.get('throttle') || 'off', route: ROUTE_SCALE === 1 ? 'full' : 'short',
     rec, learnerEvents: learner.events.slice(-20), ruleEvents: controllers.rule.events.slice(-20),
     groundBlankSeconds: { typical: L.groundBlank, origin: R.groundBlank },
     grassBlankSeconds: { typical: L.grassBlank, origin: R.grassBlank },

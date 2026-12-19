@@ -1,0 +1,74 @@
+{
+  "label": "touch",
+  "when": "2026-12-17T05:44:29.956Z",
+  "browser": "Chromium 160.0.8195.19",
+  "renderer": "ANGLE Metal",
+  "host": "Apple M1 Max (darwin)",
+  "method": "Chromium touch emulation (844×390, mobile, touch screen); touches sent with the DevTools protocol Input.dispatchTouchEvent, not a physical screen.",
+  "passed": 8,
+  "of": 8,
+  "checks": [
+    {
+      "name": "a tap on Start starts the tour",
+      "pass": true,
+      "detail": {}
+    },
+    {
+      "name": "both touch points land on the canvas",
+      "pass": true,
+      "detail": {
+        "stick": "c",
+        "look": "c"
+      }
+    },
+    {
+      "name": "the left-half stick moves the player and gives touch control",
+      "pass": true,
+      "detail": {
+        "drive": true,
+        "device": "touch",
+        "moveZ": 0.8,
+        "movedM": 6.17
+      }
+    },
+    {
+      "name": "a second finger on the right half turns the view while the stick holds",
+      "pass": true,
+      "detail": {
+        "yawChange": 0.8,
+        "moveZ": 0.8
+      }
+    },
+    {
+      "name": "lifting the look finger leaves the stick held",
+      "pass": true,
+      "detail": {
+        "moveZ": 0.8
+      }
+    },
+    {
+      "name": "a cancelled touch releases the stick and the player stops",
+      "pass": true,
+      "detail": {
+        "moveZ": 0,
+        "driftM": 0
+      }
+    },
+    {
+      "name": "the panels leave most of a phone screen open for touch, either way up",
+      "pass": true,
+      "detail": {
+        "landscape": 0.87,
+        "portrait": 0.93
+      }
+    },
+    {
+      "name": "no console errors",
+      "pass": true,
+      "detail": {
+        "errors": []
+      }
+    }
+  ],
+  "errors": []
+}
