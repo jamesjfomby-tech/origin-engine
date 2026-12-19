@@ -143,7 +143,7 @@ export interface WaterSystem extends HostSystem {
 }
 export interface SkySystem extends HostSystem { view: SkyView }
 export interface WeatherSystem extends HostSystem { view: WeatherView }
-export interface LookSystem extends HostSystem { view: LookView; /** Give a material of the game's the surface of something built. */ wear(material: any, surface: string, amount?: number): void }
+export interface LookSystem extends HostSystem { view: LookView; /** Give a material of the game's the surface of something built. */ wear(material: any, surface: string | { pick: string }, amount?: number): void }
 export interface CharactersSystem extends HostSystem { view: CharacterView | null; baked: BakedCrowd | null }
 
 const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -451,7 +451,6 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
 
   look(host, world): LookSystem {
     const c = host.config.look!, view = new LookView(host.backend, world, c.zones, host.surface.height, { ...c, builder: host.pool?.surfaceBuilder() ?? null });
-    view.adopt();
     host.zones = view.zones;
     return {
       view,

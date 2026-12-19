@@ -22,6 +22,7 @@ import { MEADOW_FLORA, VegetationProbe } from "@origin-engine/browser/vegetation
 import * as ground from "./surface.js";
 import { createGame } from "./game.js";
 import { spawn } from "./spawn.js";
+import { BY_COLOUR } from "./village.js";
 
 configurePlatform(browserPlatform());
 const THREE = { ...THREE_CORE, CSM, CSMShader };
@@ -96,7 +97,7 @@ try {
   });
 } catch (e) { fail(e); throw e; }
 // The village's flat colours get a surface while the engine's look is on.
-const dress = () => { const look = host.system("look"); if (look) for (const [kind, m] of Object.entries(right.village.materials)) look.wear(m, kind); };
+const dress = () => { const look = host.system("look"); if (look) for (const [kind, m] of Object.entries(right.village.materials)) look.wear(m, kind === "mixed" ? BY_COLOUR : kind); };
 dress();
 const adoptMs = +(performance.now() - t0).toFixed(1);
 
@@ -443,7 +444,7 @@ async function bench() {
   const rec = { adoptMs, phases: {}, systems: {}, before };
   const frames = [];
   let last = null, killed = false;
-  if (Q.has("shot")) { if (Q.has("season")) { const [blossom, autumn, bare, snow] = Q.get("season").split(",").map(Number); host.forest.set({ blossom, autumn, bare, snow }); } if (Q.has("hour")) hour = +Q.get("hour"); if (Q.has("year")) host.setSeason(Q.get("year"), { now: true }); if (Q.has("weather")) host.set("weather", true); if (Q.has("at")) { [me.x, me.z, me.yaw] = Q.get("at").split(",").map(Number); } await settle(200); step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
+  if (Q.has("shot")) { if (Q.has("season")) { const [blossom, autumn, bare, snow] = Q.get("season").split(",").map(Number); host.forest.set({ blossom, autumn, bare, snow }); } if (Q.has("hour")) hour = +Q.get("hour"); if (Q.has("year")) host.setSeason(Q.get("year"), { now: true }); if (Q.has("weather")) host.set("weather", true); if (Q.has("at")) { [me.x, me.z, me.yaw] = Q.get("at").split(",").map(Number); } await settle(200); for (let i = 0; i < +(Q.get("run") ?? 0); i++) { clock += 1 / 60; drawRight(1 / 60); await new Promise(requestAnimationFrame); } step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
   await settle(120);
   while (gates.some((g) => !g.gate.ready)) await settle(1);
   for (;;) {

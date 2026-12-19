@@ -86,6 +86,7 @@ export class LightView {
   private checking = 3;
   private gpu: boolean;
   private gone = false;
+  private hooks = new WeakMap<any, { hook: any; key: any; mine: any }>();
 
   constructor(b: ThreeBackend, world: ThreeWorld, level: LightLevel, options: LightViewOptions = {}) {
     const T = b.THREE;
@@ -133,13 +134,15 @@ export class LightView {
     const view = this;
     material.onBeforeCompile = function (shader: any, renderer: any) {
       if (own) own.call(this, shader, renderer);
-      if (view.mode !== "clustered" || view.gone) return;
+      // A copy of a lit material brings this hook along and may be given another.
+      if (view.mode !== "clustered" || view.gone || shader.fragmentShader.includes(PARS)) return;
       Object.assign(shader.uniforms, view.uniforms);
       shader.fragmentShader = shader.fragmentShader
         .replace("#include <common>", `#include <common>\n${PARS}`)
         .replace("#include <lights_fragment_begin>", () => view.b.THREE.ShaderChunk.lights_fragment_begin.replace(THREE_POINT_LOOP, "#if 0") + LOOP);
     };
     material.customProgramCacheKey = () => `${ownKey ? ownKey.call(material) : own ? String(own) : ""}|lights-${view.gone ? "gone" : view.mode}`;
+    this.hooks.set(material, { hook: own, key: ownKey, mine: material.onBeforeCompile });
     material.needsUpdate = true;
     this.own.add(material);
   }
@@ -242,7 +245,15 @@ export class LightView {
     this.group.parent?.remove(this.group);
     // The game's materials get their own shader back.
     this.gone = true;
-    for (const m of this.own) m.needsUpdate = true;
+    for (const m of this.own) {
+      const was = this.hooks.get(m);
+      // Hooked again after us: our hook stays in the chain, doing nothing.
+      if (was && m.onBeforeCompile === was.mine) {
+        if (was.hook) m.onBeforeCompile = was.hook; else delete m.onBeforeCompile;
+        if (was.key) m.customProgramCacheKey = was.key; else delete m.customProgramCacheKey;
+      }
+      m.needsUpdate = true;
+    }
     for (const l of this.lamps) l.dispose();
     this.uniforms.tLights.value.dispose();
     this.uniforms.tLightGrid.value.dispose();

@@ -102,7 +102,7 @@ export class LookView {
   }
 
   /** Give a game's material the surface of something built: "stone", "wood", "shingles", … */
-  wear(material: any, surface: string, amount = 1): void {
+  wear(material: any, surface: string | { pick: string }, amount = 1): void {
     this.surfaces.wear(material, surface, amount);
   }
 

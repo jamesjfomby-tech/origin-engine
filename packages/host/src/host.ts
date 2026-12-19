@@ -225,6 +225,13 @@ export class OriginHost {
     const slot = this.slots.get(name);
     if (!slot) throw new Error(`There is no system called "${name}".`);
     if (slot.report.on === on || this.disposed) return slot.report.on;
+    // Small lights go into a material before the sun's shadows do: the shadows step aside for them.
+    if (name === "look" && this.config.look && this.on("shadows")) {
+      this.set("shadows", false, "Making room for the look.");
+      const now = this.set(name, on, reason);
+      this.set("shadows", true);
+      return now;
+    }
     if (!on) {
       this.takeDown(name, slot, reason, false);
       return false;
