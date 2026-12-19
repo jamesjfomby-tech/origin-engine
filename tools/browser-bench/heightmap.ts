@@ -68,7 +68,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const result = {
         label, date: new Date().toISOString(), page: pagePath, query: arg("query"), three: raw.three, viewport: raw.viewport,
         env: { browser: `Chromium ${browser.version()}`, headless: true, gpu: raw.gpu, cpu: os.cpus()[0]?.model, cores: os.cpus().length, platform: `${os.platform()} ${os.release()}`, node: process.version },
-        adoptMs: raw.adoptMs, summary: summarizeHeightmap(raw), systems: raw.systems, forest: raw.forest, beach: raw.beach, sky: raw.sky, levels: raw.levels, gates: raw.gates, host: raw.report, log: raw.log,
+        adoptMs: raw.adoptMs, summary: summarizeHeightmap(raw), systems: raw.systems, forest: raw.forest, beach: raw.beach, sky: raw.sky, crowd: raw.crowd, crossing: raw.crossing, sounds: raw.sounds, levels: raw.levels, gates: raw.gates, host: raw.report, log: raw.log,
         leftBehindAfterDispose: leftBehind(raw.before, raw.after), networkRequests: requests,
         consoleMessages: [...new Set(errors.filter((e) => !/ReadPixels/.test(e)))],
       };
@@ -82,6 +82,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
         console.log(`  beach: a wave on its way in ${f.filter((x: any) => x.crest > 0.1).length} of ${f.length} frames, runs up to ${Math.max(...f.map((x: any) => x.runUp))} m; height told against drawn: mean ${(f.reduce((a: number, x: any) => a + x.heightError.mean, 0) / f.length).toFixed(4)} m, worst ${Math.max(...f.map((x: any) => x.heightError.worst))} m; GPU ms ${JSON.stringify(raw.beach.gpuMs)}`);
       }
       if (raw.sky) console.log(`  sky: largest step between frames ${raw.sky.largestStep[0].levelsOf255} of 255 (median ${raw.sky.medianStep}), readability at least ${raw.sky.leastReadability}, rainbow ${raw.sky.brightestRainbow}; GPU ms ${JSON.stringify(raw.sky.gpuMs)}`);
+      if (raw.crowd) console.log(`  crowd: ${raw.crowd.animals} animals, ${Object.entries(raw.crowd.levels).map(([n, l]: any) => `${n} ${l.p50Ms}/${l.p95Ms} ms, ${l.draws} draws, GPU ${l.gpuMs} ms`).join("; ")}`);
+      for (const [n, c] of Object.entries(raw.crossing ?? {}) as any) console.log(`  herd from left to right (${n}, ${c.panning}, ${c.hooves} hooves), left/right each half second: ${c.halfSeconds.map((h: any) => `${h.left}/${h.right}`).join(" ")}`);
       if (raw.forest) console.log(`  forest 320-2000 m ${(raw.forest.forestShare.from320To2000m * 100).toFixed(1)}% of surfaces; far against near: ${Object.entries(raw.forest.seasons).map(([n, v]: any) => `${n} light x${v.lightRatio}, hue ${v.hueDistance}`).join("; ")}`);
       for (const [n, v] of Object.entries(raw.systems) as any) console.log(`  ${n}: ${(v.pixelsChangedBySwitch * 100).toFixed(1)}% of pixels (noise ${(v.pixelsChangedByNothing * 100).toFixed(1)}%), on again ${v.onAgain}`);
       console.log(`  jumps ${JSON.stringify(result.summary.jumps)}; compiles ${JSON.stringify(result.summary.compiles)}; gates ${JSON.stringify(raw.gates)}; levels ${raw.levels.map((l: any) => `${l.name} ${l.changeMs} ms +${l.newPrograms}`).join(", ")}`);

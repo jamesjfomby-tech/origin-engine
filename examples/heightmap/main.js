@@ -13,8 +13,10 @@ import { CSMShader } from "three/addons/csm/CSMShader.js";
 import { browserPlatform, configurePlatform } from "@origin-engine/browser";
 import { HOST_SYSTEMS, OriginHost } from "@origin-engine/browser/host";
 import { GenerationPool, registerSurface } from "@origin-engine/browser/workers";
-import { GRAZER, PERSON } from "@origin-engine/browser/characters";
-import { CoverageProbe, GpuTimer, SKY_LEVELS, WAVE_LEVELS } from "@origin-engine/browser/renderer";
+import { BakedCrowd, GRAZER, Herd, PERSON, bakeModel } from "@origin-engine/browser/characters";
+import { GameSounds, SpatialAudio, gameSounds } from "@origin-engine/browser/experience";
+import { COATS, createHorse } from "./horse.js";
+import { BAKED_LEVELS, CoverageProbe, GpuTimer, SKY_LEVELS, WAVE_LEVELS } from "@origin-engine/browser/renderer";
 import { steadyWeather } from "@origin-engine/browser/weather";
 import { MEADOW_FLORA, VegetationProbe } from "@origin-engine/browser/vegetation";
 import * as ground from "./surface.js";
@@ -45,6 +47,18 @@ function moveWalkers(t) {
   }
 }
 moveWalkers(0);
+// The game's horse, written down once, and a herd that runs past the route.
+const horse = createHorse(THREE), HORSE = bakeModel(THREE, horse.root, { name: "horse", clips: horse.clips, own: horse.own });
+const dry = (x, z) => ground.height(x, z) > ground.SEA + 1.5 && !ground.LAKES.some((l) => Math.hypot(x - l.at[0], z - l.at[1]) < 90) && Math.abs(ground.height(x + 2, z) - ground.height(x - 2, z)) < 2.4 && Math.abs(ground.height(x, z + 2) - ground.height(x, z - 2)) < 2.4;
+const herd = new Herd({ x: -10, z: -60, range: 150, count: 22, seed: 4, graze: 14, open: dry });
+const horses = herd.animals.map((a, i) => ({ id: `horse ${i}`, model: "horse", clip: "graze", x: 0, y: 0, z: 0, yaw: 0, speed: 0, scale: a.scale, color: COATS[Math.floor(a.coat * COATS.length)] }));
+function moveHerd(t) {
+  herd.at(t).forEach((a, i) => { const h = horses[i]; h.x = a.x; h.z = a.z; h.y = ground.height(a.x, a.z); h.yaw = a.yaw; h.speed = a.speed; h.clip = a.speed < 0.25 ? (i % 3 ? "graze" : "stand") : undefined; });
+}
+moveHerd(0);
+const wet = (x, z) => ground.height(x, z) < ground.SEA + 0.1;
+const audio = new SpatialAudio({ sounds: gameSounds(), occluded: (a, b) => hits(a.x, a.y, a.z, (b.x - a.x) / 60, (b.y + 1 - a.y) / 60, (b.z - a.z) / 60, 59) }), sounds = new GameSounds(audio, { ground: (x, z) => (wet(x, z) ? "water" : ground.height(x, z) < ground.SEA + 2 ? "sand" : "grass") });
+if (!BENCH) addEventListener("pointerdown", () => audio.start(), { once: true });
 const left = createGame(THREE, walkers), right = createGame(THREE, walkers);
 
 // ---------- what the engine is told ----------
@@ -73,7 +87,7 @@ try {
       }, plants: { cellSize: ground.TREE_CELL },
       water: { source: { cell: 8, extent: [-900, -1400, 900, 900], bodies: ground.LAKES.map(({ name, level, at }) => ({ name, level, at })) },
         bodies: [{ kind: "sea", level: ground.SEA }, { kind: "river", name: "Stream", level: 0, width: 7, flow: 1.6, path: ground.STREAM }] },
-      characters: { rigs: [PERSON, GRAZER], list: () => walkers, capacity: 64 },
+      characters: { rigs: [PERSON, GRAZER], list: () => walkers, models: [HORSE], crowd: () => horses, capacity: 64 },
       sky: {}, weather: { state: () => steadyWeather(fall, clock) }, shadows: {}, post: {},
     },
     on: Object.fromEntries(HOST_SYSTEMS.map((n) => [n, only ? only.includes(n) : n !== "weather"])),
@@ -135,6 +149,12 @@ function step(dt) {
   camera.rotation.set(-0.06, me.yaw, 0, "YXZ");
   camera.updateMatrixWorld();
   moveWalkers(clock);
+  moveHerd(clock);
+  const ears = { x: me.x, y: camera.position.y, z: me.z, yaw: me.yaw };
+  sounds.move(me.speed ? [{ id: "me", x: me.x, y: eye - 1.7, z: me.z, hooves: me.mounted }, ...walkers.map((w) => ({ id: w.id, x: w.x, y: w.y, z: w.z, hooves: w.rig === 1 }))] : walkers.map((w) => ({ id: w.id, x: w.x, y: w.y, z: w.z, hooves: w.rig === 1 })), ears, dt);
+  sounds.herd("wild", horses, { ...herd.middle, y: ground.height(herd.middle.x, herd.middle.z) + 1 }, ears, dt);
+  sounds.surf(host.system("water")?.waves?.surf?.(me.x, me.z) ?? null);
+  audio.update(ears, dt);
 }
 function drawLeft() {
   const a = performance.now();
@@ -318,6 +338,51 @@ async function skies() {
   deltas.sort((a, b) => b.d - a.d);
   return { frames: F, largestStep: deltas.slice(0, 5).map((x) => ({ frame: x.n, levelsOf255: +x.d.toFixed(2) })), medianStep: +deltas[deltas.length >> 1].d.toFixed(3), leastReadability: +readable.toFixed(3), brightestRainbow: rainbow, lightningFrames: flashes, gpuMs: gpu };
 }
+/** 300 horses of the game's own, at every level: what they cost the page and the GPU. */
+async function crowds() {
+  const view = host.system("characters")?.baked;
+  if (!view) return null;
+  [me.x, me.z, me.yaw] = [-60, 60, 0.5]; me.speed = 0; step(0);
+  const many = new BakedCrowd(host.backend, right, [HORSE], { capacity: 300 }), list = Array.from({ length: 300 }, (_, i) => ({ id: i, model: "horse", x: 0, y: 0, z: 0, yaw: 0, speed: i % 3 ? 12 : 1.5, color: COATS[i % COATS.length] }));
+  const out = { animals: 300, parts: HORSE.parts, triangles: { whole: HORSE.index.length / 3, simple: HORSE.simple / 3 }, levels: {} };
+  for (const l of BAKED_LEVELS) {
+    many.setLevel(l);
+    const ms = [];
+    for (let n = 0; n < 240; n++) {
+      list.forEach((h, i) => { const a = i * 2.4 + n * h.speed / 60 / (8 + i * 0.3), r = 8 + i * 0.3; h.x = me.x - Math.sin(me.yaw) * 50 + Math.cos(a) * r; h.z = me.z - Math.cos(me.yaw) * 50 + Math.sin(a) * r; h.y = ground.height(h.x, h.z); h.yaw = Math.atan2(-Math.sin(a), Math.cos(a)); });
+      const t = performance.now(); many.update(list, camera.position, 1 / 60, ground.height); ms.push(performance.now() - t);
+      if (n % 4 === 0) { drawRight(1 / 60); await new Promise(requestAnimationFrame); }
+    }
+    ms.sort((a, b) => a - b);
+    out.levels[l.name] = { p50Ms: +ms[120].toFixed(3), p95Ms: +ms[228].toFixed(3), draws: many.stats.draws, triangles: many.stats.triangles, detailed: many.stats.detailed };
+  }
+  const gpu = await gpuLevels(many.group, BAKED_LEVELS, (l) => { many.setLevel(l); many.update(list, camera.position, 0, ground.height); });
+  for (const [k, v] of Object.entries(gpu ?? {})) out.levels[k].gpuMs = v;
+  many.dispose();
+  return out;
+}
+/**
+ * What is heard when a herd crosses from left to right 15 m ahead, rendered by the browser's own audio
+ * to two channels: loudness of each in every tenth of a second, with each way of placing sound.
+ */
+async function crossing() {
+  const out = {};
+  for (const [name, less] of [["panner", []], ["stereo", ["createPanner"]], ["centred", ["createPanner", "createStereoPanner"]]]) {
+    const S = 8, ctx = new OfflineAudioContext(2, 24000 * S, 24000), ears = { x: 0, y: 1.6, z: 0, yaw: 0 };
+    for (const k of less) ctx[k] = undefined;
+    const mix = new SpatialAudio({ context: () => ctx, sounds: gameSounds(), voices: 24 }), heard = new GameSounds(mix);
+    mix.start();
+    const animals = Array.from({ length: 18 }, (_, i) => ({ dx: (i % 6) * 2.6 - 6.5, z: -15 - Math.floor(i / 6) * 2.5, x: 0, y: 0 }));
+    const move = (t) => { const x = -48 + 12 * t; for (const a of animals) a.x = x + a.dx; heard.herd("h", animals, { x, y: 0.8, z: -17.5, running: 1 }, ears, 1 / 50); mix.update(ears, 1 / 50); };
+    move(0);
+    for (let n = 1; n < S * 50; n++) ctx.suspend(n / 50).then(() => { move(n / 50); ctx.resume(); });
+    const buffer = await ctx.startRendering(), l = buffer.getChannelData(0), r = buffer.getChannelData(1), rows = [];
+    for (let i = 0; i < S * 2; i++) { let a = 0, b = 0; for (let k = i * 12000; k < (i + 1) * 12000; k++) { a += l[k] * l[k]; b += r[k] * r[k]; } rows.push({ left: +Math.sqrt(a / 12000).toFixed(4), right: +Math.sqrt(b / 12000).toFixed(4) }); }
+    out[name] = { panning: mix.stats.panning, hooves: heard.stats.hooves, halfSeconds: rows };
+    heard.dispose(); mix.dispose();
+  }
+  return out;
+}
 /** The right half's pixels, frozen in time. */
 function shot() {
   half(1); host.render();
@@ -361,6 +426,9 @@ async function bench() {
   rec.forest = forestSeasons();
   rec.beach = await beach();
   rec.sky = await skies();
+  rec.crowd = await crowds();
+  rec.crossing = await crossing();
+  rec.sounds = { ...sounds.stats, mix: { ...audio.stats } };
   rec.report = host.report();
   rec.log = host.log;
   // Quality changes, before the switches below take systems down (what they build again compiles again).

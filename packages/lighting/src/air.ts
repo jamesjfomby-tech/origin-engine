@@ -100,13 +100,15 @@ export class Air {
     };
     const dark = Math.min(1, Math.max(0, (4 - s.elevation) / 10)), open = s.hemi.intensity * (1 + (this.nightLight - 1) * dark);
     const total = s.key.intensity + s.hemi.intensity;
+    // More of the same blue would paint pale ground blue: what is added is nearer to white.
+    const pale = (color: string) => { const c = rgb(color), k = dark * Math.min(0.6, Math.max(0, this.nightLight - 1) * 0.45), l = c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722; return hex(c.map((v) => v + (l - v) * k)); };
     return {
       ...s,
       sky: { top: at(0, s.sky.top, cave), mid: at(1, s.sky.mid, cave), horizon: at(2, s.sky.horizon, cave) },
       fog: at(3, s.fog, cave),
       key: { ...s.key, color: at(4, s.key.color, 0), intensity: s.key.intensity * (1 - cave) },
       // Under the ground the sun does not reach; what is left is the least light the engine allows, times the game's own.
-      hemi: { sky: at(5, s.hemi.sky, cave * 0.3), ground: at(6, s.hemi.ground, cave * 0.3), intensity: open + (Math.min(total, 1.5) * this.caveLight - open) * cave },
+      hemi: { sky: pale(at(5, s.hemi.sky, cave * 0.3)), ground: at(6, s.hemi.ground, cave * 0.3), intensity: open + (Math.min(total, 1.5) * this.caveLight - open) * cave },
     };
   }
 
