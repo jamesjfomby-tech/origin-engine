@@ -23,6 +23,9 @@
  */
 import { ForestLook } from "../../renderer/src/trees.ts";
 import type { WorldSpec } from "../../terrain/src/surface.ts";
+import { seasonLook, seasonMix, seasonalWeather, SEASONS, type Season, type SeasonLook, type SeasonMix } from "../../lighting/src/season.ts";
+import { wetAll, wetUniforms } from "../../renderer/src/weather.ts";
+import { Air, blendSky } from "../../lighting/src/air.ts";
 import { overcast, steadyWeather, weatherLook, type WeatherCycle, type WeatherKind, type WeatherLook, type WeatherState } from "../../lighting/src/weather.ts";
 import { skyAt, type SkyState } from "../../lighting/src/index.ts";
 import { qualityNames, type QualityNames } from "../../experience/src/quality-names.ts";
@@ -30,7 +33,7 @@ import { surfaceFor } from "../../workers/src/jobs.ts";
 import type { GenerationPool } from "../../workers/src/pool.ts";
 import { ThreeBackend, type RenderStats, type ThreeWorld } from "../../renderer/src/three.ts";
 import { HostMaterials, Readiness, type PrepareOptions } from "./ready.ts";
-import { BUILDERS, type HostSystem, type SystemConfigs } from "./systems.ts";
+import { BUILDERS, type HostSystem, type MeadowSystem, type SystemConfigs, type TerrainSystem } from "./systems.ts";
 
 type Three = any;
 
@@ -108,6 +111,7 @@ interface Slot {
 }
 
 const clock = () => performance.now();
+const EASED = ["rain", "storm", "fog", "cloud", "snow", "hail", "pour", "gust"] as const, LEFT = ["wet", "cover", "flood"] as const;
 
 export class OriginHost {
   readonly THREE: Three;
@@ -140,6 +144,15 @@ export class OriginHost {
   readonly materials: HostMaterials = new HostMaterials(this);
   /** The season of the trees and the far forest: host.forest.set({ autumn: 1 }). */
   readonly forest: ForestLook;
+  /** What the place adds to the hour: the region's colours, a cave, the open sea. host.air.set({ cave: 1 }). */
+  readonly air = new Air();
+  /** The season, once the game has named one with setSeason(). */
+  season: { mix: SeasonMix; look: SeasonLook } | null = null;
+  /** 0 new moon, 0.5 full, 1 new again. */
+  moon = 0.5;
+  private seasonTo: SeasonMix | null = null;
+  private snowy = 0.6;
+  private skySet = false;
   private gates = new Set<Readiness>();
   private slots = new Map<HostSystemName, Slot>();
   private onSwitch?: HostOptions["onSwitch"];
@@ -220,6 +233,8 @@ export class OriginHost {
     try {
       slot.system = BUILDERS[name](this, this.worldFor(name, group));
       slot.system.level?.(this.level);
+      // Rain may begin later: what can get wet is made ready now, so the weather's first drop compiles nothing.
+      if (this.config.weather && this.backend.backend === "webgl2" && (name === "terrain" || name === "plants" || name === "canopy")) wetAll(group, wetUniforms(T, this.scene), () => (name === "terrain" ? "ground" : "foliage"));
     } catch (error) {
       this.takeDown(name, slot, `Could not start: ${(error as Error).message}`, true);
       return false;
@@ -327,22 +342,70 @@ export class OriginHost {
     return gate;
   }
 
+  /**
+   * The season of everything that shows one: leaves, grass, lying snow and which weather falls.
+   * A name, the point in the year from 0 to 1, or a mix. It drifts there over a few seconds;
+   * `now` is for a loading screen. `snowy` is how much snow lies in this place's deep winter.
+   */
+  setSeason(season: Season | number | Partial<SeasonMix>, options: { snowy?: number; now?: boolean } = {}): void {
+    this.seasonTo = seasonMix(season);
+    if (options.snowy !== undefined) this.snowy = Math.min(1, Math.max(0, options.snowy));
+    if (options.now || !this.season) this.turn(1);
+  }
+
+  private turn(k: number): void {
+    const to = this.seasonTo!, from = this.season?.mix ?? to, mix = { ...to };
+    for (const s of SEASONS) mix[s] = from[s] + (to[s] - from[s]) * k;
+    const look = seasonLook(mix, this.snowy);
+    this.season = { mix, look };
+    const lying = Math.max(look.cover, (this.weather?.state.cover ?? 0) * 0.9);
+    this.forest.set({ ...look.forest, snow: lying });
+    const meadow = this.system<MeadowSystem>("meadow")?.look;
+    if (!meadow) return;
+    meadow.tint(...look.meadow);
+    meadow.snow = lying;
+    meadow.growth = look.growth;
+  }
+
   /** The hour's light, under the weather when weather is on. Everything that shows the sky reads it. */
   private light(f: HostFrame): void {
     const s = this.config.sky, w = this.config.weather;
-    const clear = { fogNear: s?.fog?.near ?? 260, fogFar: s?.fog?.far ?? 2400 };
-    let sky = skyAt(f.hour, { peak: s?.peak, azimuth: s?.azimuth });
+    const dt = Math.max(0, f.dtMs) / 1000;
+    this.air.frame(dt);
+    if (this.seasonTo) this.turn(1 - Math.exp(-dt / 2.5));
+    // Haze begins to close where the built ground ends, and never nearer to cover a gap in it.
+    const built = this.system<TerrainSystem>("terrain")?.ladder.horizon() ?? Infinity;
+    const haze = this.air.haze(s?.fog?.near ?? 260, Math.min(s?.fog?.far ?? 2400, Math.max(600, built)), s?.cave ?? { near: 6, far: 110 });
+    const clear = { fogNear: haze.near, fogFar: haze.far };
+    let sky = this.air.apply(skyAt(f.hour, { peak: s?.peak, azimuth: s?.azimuth }));
     this.weather = null;
     if (w && this.on("weather")) {
-      const state = typeof w.state === "function" ? w.state(f.time) : typeof w.state === "string" ? steadyWeather(w.state as WeatherKind, f.time) : (w.state as WeatherCycle).at(f.time);
+      let state = typeof w.state === "function" ? w.state(f.time) : typeof w.state === "string" ? steadyWeather(w.state as WeatherKind, f.time) : (w.state as WeatherCycle).at(f.time);
+      if (typeof w.state === "function") state = this.calm(state, dt);
+      if (this.season) state = seasonalWeather(state, this.season.look);
       const look = weatherLook(state, clear);
       this.weather = { state, look };
       sky = overcast(sky, state, look);
     }
-    this.sky = sky;
+    // A game's clock may jump (the server's time, a spell, a new place): the light follows within a second.
+    this.sky = this.skySet && dt > 0 && dt < 1 ? blendSky(this.sky, sky, 1 - Math.exp(-dt / 0.3)) : sky;
+    this.skySet = true;
     this.own.fog.near = clear.fogNear;
     this.own.fog.far = clear.fogFar;
   }
+
+  /** A game's own weather may change from one frame to the next. What falls and covers the sky does so within seconds. */
+  private calm(to: WeatherState, dt: number): WeatherState {
+    const from = this.eased;
+    if (!from || !(dt < 1)) return (this.eased = { ...to });
+    const k = 1 - Math.exp(-dt / 1.2);
+    for (const n of EASED) from[n] += (to[n] - from[n]) * k;
+    // Ground soaks and whitens slower than rain starts.
+    const slow = 1 - Math.exp(-dt / 4);
+    for (const n of LEFT) from[n] += (to[n] - from[n]) * slow;
+    return { ...to, ...Object.fromEntries([...EASED, ...LEFT].map((n) => [n, from[n]])) };
+  }
+  private eased: WeatherState | null = null;
 
   /**
    * Draw the game's scene: shadows, reflections and post-processing around one render of it.

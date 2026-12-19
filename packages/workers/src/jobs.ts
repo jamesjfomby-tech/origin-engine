@@ -15,6 +15,7 @@ import { gameSurface, makeSurface, type GameSurface, type ResolvedSurface, type 
 import { bladeMatrices, bladeTints, generateGrassBlades, tuftInstances } from "../../vegetation/src/field.ts";
 import { canopyShell, generatePlants, type ForestSpec, type PlantSkips } from "../../vegetation/src/plants.ts";
 import { generateFlora, type FloraSpecies } from "../../vegetation/src/flora.ts";
+import { ShoreBuilder, type ShoreField } from "../../water/src/waves.ts";
 import { fieldFor, meshChunk } from "../../voxel/src/mesh.ts";
 import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
 import { bakeSurface, type BakedSurface, type SurfaceMaterial } from "../../materials/src/surfaces.ts";
@@ -88,6 +89,24 @@ export interface PlantsResult<K extends "plants" | "flora" = "plants"> {
   ms: number;
 }
 
+/** The sea's shore around a place. */
+export interface ShoreJob {
+  kind: "shore";
+  id: number;
+  surface: WorldSpec;
+  x0: number;
+  z0: number;
+  cell: number;
+  size: number;
+  level: number;
+}
+
+export interface ShoreResult extends ShoreField {
+  kind: "shore";
+  id: number;
+  ms: number;
+}
+
 export interface VoxelJob extends VoxelChunkJob {
   kind: "voxel";
   id: number;
@@ -133,7 +152,7 @@ export interface SurfaceResult extends BakedSurface {
 }
 
 /** `shared`: answer in shared memory if possible. */
-export type GenerationJob = (LadderJob | LadderJob<"canopy"> | GrassJob | PlantsJob | FloraJob | VoxelJob | MaskJob | SurfaceJob) & { shared?: boolean };
+export type GenerationJob = (LadderJob | LadderJob<"canopy"> | GrassJob | PlantsJob | FloraJob | ShoreJob | VoxelJob | MaskJob | SurfaceJob) & { shared?: boolean };
 
 export interface LadderResult<K extends LadderKind = LadderKind> {
   kind: K;
@@ -160,7 +179,7 @@ export interface GrassResult {
   ms: number;
 }
 
-export type GenerationResult = LadderResult<"ladder"> | LadderResult<"canopy"> | GrassResult | PlantsResult | PlantsResult<"flora"> | VoxelResult | MaskResult | SurfaceResult;
+export type GenerationResult = LadderResult<"ladder"> | LadderResult<"canopy"> | GrassResult | PlantsResult | PlantsResult<"flora"> | ShoreResult | VoxelResult | MaskResult | SurfaceResult;
 
 const surfaces = new Map<string, ResolvedSurface>();
 const games = new Map<string, ResolvedSurface>();
@@ -259,6 +278,12 @@ export function runJob(job: GenerationJob): { result: GenerationResult; transfer
       sites: surface.trees ?? undefined, species: game ? surface.species : undefined, kinds: job.kinds,
     });
     return { result: { kind: "plants", id: job.id, cx: job.cx, cz: job.cz, ...g, ms: clock() - t0 }, transfer: [g.plants.buffer as ArrayBuffer] };
+  }
+  if (job.kind === "shore") {
+    const b = new ShoreBuilder(surface.height, job);
+    b.step();
+    const { x0, z0, cell, size, level, data, half, shore } = b.field;
+    return { result: { kind: "shore", id: job.id, x0, z0, cell, size, level, data, half, shore, ms: clock() - t0 }, transfer: [data.buffer as ArrayBuffer, half.buffer as ArrayBuffer] };
   }
   if (job.kind === "flora") {
     const g = generateFlora(job.cx, job.cz, { cellSize: job.cellSize, seed: job.seed, species: job.species, names: job.names, height: surface.height, density: surface.density, sites: surface.flora });

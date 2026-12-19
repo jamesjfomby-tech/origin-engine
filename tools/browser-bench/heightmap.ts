@@ -68,7 +68,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const result = {
         label, date: new Date().toISOString(), page: pagePath, query: arg("query"), three: raw.three, viewport: raw.viewport,
         env: { browser: `Chromium ${browser.version()}`, headless: true, gpu: raw.gpu, cpu: os.cpus()[0]?.model, cores: os.cpus().length, platform: `${os.platform()} ${os.release()}`, node: process.version },
-        adoptMs: raw.adoptMs, summary: summarizeHeightmap(raw), systems: raw.systems, forest: raw.forest, levels: raw.levels, gates: raw.gates, host: raw.report, log: raw.log,
+        adoptMs: raw.adoptMs, summary: summarizeHeightmap(raw), systems: raw.systems, forest: raw.forest, beach: raw.beach, sky: raw.sky, levels: raw.levels, gates: raw.gates, host: raw.report, log: raw.log,
         leftBehindAfterDispose: leftBehind(raw.before, raw.after), networkRequests: requests,
         consoleMessages: [...new Set(errors.filter((e) => !/ReadPixels/.test(e)))],
       };
@@ -77,6 +77,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const s = result.summary.all;
       console.log(`${label}: ${s.fps} fps, frame P95 ${s.frameMs.p95} ms, over 50 ms ${s.framesOver50ms}; game alone P95 ${s.gameAloneMs.p95}/${s.gameAloneMs.max} ms, with Origin P95 ${s.withOriginMs.p95}/${s.withOriginMs.max} ms`);
       console.log(`  ground coverage min: alone ${s.groundCoverage.gameAlone.min}, with Origin ${s.groundCoverage.withOrigin.min}; near grass min ${s.nearGrass.gameAlone.min} / ${s.nearGrass.withOrigin.min}`);
+      if (raw.beach) {
+        const f = raw.beach.frames;
+        console.log(`  beach: a wave on its way in ${f.filter((x: any) => x.crest > 0.1).length} of ${f.length} frames, runs up to ${Math.max(...f.map((x: any) => x.runUp))} m; height told against drawn: mean ${(f.reduce((a: number, x: any) => a + x.heightError.mean, 0) / f.length).toFixed(4)} m, worst ${Math.max(...f.map((x: any) => x.heightError.worst))} m; GPU ms ${JSON.stringify(raw.beach.gpuMs)}`);
+      }
+      if (raw.sky) console.log(`  sky: largest step between frames ${raw.sky.largestStep[0].levelsOf255} of 255 (median ${raw.sky.medianStep}), readability at least ${raw.sky.leastReadability}, rainbow ${raw.sky.brightestRainbow}; GPU ms ${JSON.stringify(raw.sky.gpuMs)}`);
       if (raw.forest) console.log(`  forest 320-2000 m ${(raw.forest.forestShare.from320To2000m * 100).toFixed(1)}% of surfaces; far against near: ${Object.entries(raw.forest.seasons).map(([n, v]: any) => `${n} light x${v.lightRatio}, hue ${v.hueDistance}`).join("; ")}`);
       for (const [n, v] of Object.entries(raw.systems) as any) console.log(`  ${n}: ${(v.pixelsChangedBySwitch * 100).toFixed(1)}% of pixels (noise ${(v.pixelsChangedByNothing * 100).toFixed(1)}%), on again ${v.onAgain}`);
       console.log(`  jumps ${JSON.stringify(result.summary.jumps)}; compiles ${JSON.stringify(result.summary.compiles)}; gates ${JSON.stringify(raw.gates)}; levels ${raw.levels.map((l: any) => `${l.name} ${l.changeMs} ms +${l.newPrograms}`).join(", ")}`);

@@ -1,0 +1,2052 @@
+{
+  "label": "m5-sky",
+  "date": "2026-12-19T18:15:35.029Z",
+  "page": "dist/heightmap.html",
+  "query": "",
+  "three": "187",
+  "viewport": [
+    1280,
+    720
+  ],
+  "env": {
+    "browser": "Chromium 160.0.8195.19",
+    "headless": true,
+    "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M1 Max, Unspecified Version)",
+    "cpu": "Apple M1 Max",
+    "cores": 10,
+    "platform": "darwin 24.6.0",
+    "node": "v25.9.0"
+  },
+  "adoptMs": 66.4,
+  "summary": {
+    "all": {
+      "frames": 1985,
+      "fps": 60,
+      "frameMs": {
+        "n": 1883,
+        "mean": 16.666,
+        "p50": 16.7,
+        "p95": 16.7,
+        "p99": 16.8,
+        "max": 16.8,
+        "min": 16.5
+      },
+      "framesOver50ms": 0,
+      "gameAloneMs": {
+        "n": 1985,
+        "mean": 0.257,
+        "p50": 0.1,
+        "p95": 0.7,
+        "p99": 2.6,
+        "max": 21.9,
+        "min": 0
+      },
+      "withOriginMs": {
+        "n": 1985,
+        "mean": 1.385,
+        "p50": 1.5,
+        "p95": 2,
+        "p99": 3.6,
+        "max": 5,
+        "min": 0.5
+      },
+      "hostFrameMs": {
+        "n": 1985,
+        "mean": 0.444,
+        "p50": 0.4,
+        "p95": 0.8,
+        "p99": 1.7,
+        "max": 2.6,
+        "min": 0.1
+      },
+      "groundCoverage": {
+        "gameAlone": {
+          "n": 101,
+          "mean": 0.907,
+          "p50": 0.904,
+          "p95": 0.978,
+          "p99": 0.978,
+          "max": 0.979,
+          "min": 0.857
+        },
+        "withOrigin": {
+          "n": 101,
+          "mean": 0.993,
+          "p50": 0.992,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 0.988
+        }
+      },
+      "nearGrass": {
+        "gameAlone": {
+          "n": 101,
+          "mean": 0.933,
+          "p50": 0.933,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 0.867
+        },
+        "withOrigin": {
+          "n": 101,
+          "mean": 1,
+          "p50": 1,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 1
+        }
+      },
+      "nearFlora": {
+        "n": 101,
+        "mean": 1,
+        "p50": 1,
+        "p95": 1,
+        "p99": 1,
+        "max": 1,
+        "min": 1
+      },
+      "speciesShare": {
+        "sunflower": 0.00386,
+        "lupine": 0.00266,
+        "poppy": 0.00168,
+        "yarrow": 0.00103,
+        "fern": 0.00043,
+        "bush": 0.00124
+      },
+      "drawCalls": {
+        "n": 1985,
+        "mean": 166.706,
+        "p50": 197,
+        "p95": 212,
+        "p99": 212,
+        "max": 220,
+        "min": 64
+      },
+      "triangles": {
+        "n": 1985,
+        "mean": 2500335.763,
+        "p50": 2202158,
+        "p95": 3258857,
+        "p99": 3258857,
+        "max": 4368754,
+        "min": 1887848
+      }
+    },
+    "jumps": [
+      {
+        "ground": 0.997219325686479,
+        "nearGrass": 1,
+        "withOriginMs": 3.6,
+        "newPrograms": 0
+      }
+    ],
+    "compiles": {
+      "framesWithNewPrograms": 1,
+      "over8ms": 0
+    },
+    "phases": {
+      "Walk": {
+        "frames": 481,
+        "fps": 60,
+        "frameMs": {
+          "n": 456,
+          "mean": 16.667,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 16.8,
+          "min": 16.5
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 481,
+          "mean": 0.285,
+          "p50": 0.2,
+          "p95": 0.3,
+          "p99": 2.6,
+          "max": 21.9,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 481,
+          "mean": 1.591,
+          "p50": 1.6,
+          "p95": 1.8,
+          "p99": 2.1,
+          "max": 3.9,
+          "min": 1.2
+        },
+        "hostFrameMs": {
+          "n": 481,
+          "mean": 0.441,
+          "p50": 0.4,
+          "p95": 0.6,
+          "p99": 0.7,
+          "max": 1.4,
+          "min": 0.3
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 25,
+            "mean": 0.881,
+            "p50": 0.867,
+            "p95": 0.93,
+            "p99": 0.933,
+            "max": 0.933,
+            "min": 0.863
+          },
+          "withOrigin": {
+            "n": 25,
+            "mean": 0.99,
+            "p50": 0.989,
+            "p95": 0.992,
+            "p99": 0.992,
+            "max": 0.992,
+            "min": 0.988
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 25,
+            "mean": 0.922,
+            "p50": 0.933,
+            "p95": 0.97,
+            "p99": 1,
+            "max": 1,
+            "min": 0.867
+          },
+          "withOrigin": {
+            "n": 25,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "nearFlora": {
+          "n": 25,
+          "mean": 1,
+          "p50": 1,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 1
+        },
+        "speciesShare": {
+          "sunflower": 0.01411,
+          "lupine": 0.00467,
+          "poppy": 0.00421,
+          "yarrow": 0.00179,
+          "fern": 0.00019,
+          "bush": 0.0045
+        },
+        "drawCalls": {
+          "n": 481,
+          "mean": 197.11,
+          "p50": 198,
+          "p95": 201,
+          "p99": 202,
+          "max": 202,
+          "min": 187
+        },
+        "triangles": {
+          "n": 481,
+          "mean": 2091422.852,
+          "p50": 2119578,
+          "p95": 2201466,
+          "p99": 2230007,
+          "max": 2230975,
+          "min": 1887848
+        }
+      },
+      "Stop": {
+        "frames": 181,
+        "fps": 60,
+        "frameMs": {
+          "n": 171,
+          "mean": 16.665,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 16.8,
+          "min": 16.6
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 181,
+          "mean": 0.164,
+          "p50": 0.2,
+          "p95": 0.2,
+          "p99": 0.3,
+          "max": 0.5,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 181,
+          "mean": 1.474,
+          "p50": 1.5,
+          "p95": 1.6,
+          "p99": 2,
+          "max": 2.5,
+          "min": 1.2
+        },
+        "hostFrameMs": {
+          "n": 181,
+          "mean": 0.376,
+          "p50": 0.4,
+          "p95": 0.5,
+          "p99": 0.6,
+          "max": 1,
+          "min": 0.2
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 9,
+            "mean": 0.861,
+            "p50": 0.861,
+            "p95": 0.862,
+            "p99": 0.862,
+            "max": 0.862,
+            "min": 0.859
+          },
+          "withOrigin": {
+            "n": 9,
+            "mean": 0.989,
+            "p50": 0.989,
+            "p95": 0.99,
+            "p99": 0.99,
+            "max": 0.99,
+            "min": 0.988
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 9,
+            "mean": 0.907,
+            "p50": 0.907,
+            "p95": 0.907,
+            "p99": 0.907,
+            "max": 0.907,
+            "min": 0.907
+          },
+          "withOrigin": {
+            "n": 9,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "nearFlora": {
+          "n": 9,
+          "mean": 1,
+          "p50": 1,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 1
+        },
+        "speciesShare": {
+          "sunflower": 0.00002,
+          "lupine": 0.00643,
+          "poppy": 0.00292,
+          "yarrow": 0.00402,
+          "fern": 0.0008,
+          "bush": 0.00014
+        },
+        "drawCalls": {
+          "n": 181,
+          "mean": 199.994,
+          "p50": 200,
+          "p95": 200,
+          "p99": 200,
+          "max": 200,
+          "min": 199
+        },
+        "triangles": {
+          "n": 181,
+          "mean": 2202002.641,
+          "p50": 2202158,
+          "p95": 2203758,
+          "p99": 2203758,
+          "max": 2203758,
+          "min": 2200558
+        }
+      },
+      "Gallop": {
+        "frames": 540,
+        "fps": 60,
+        "frameMs": {
+          "n": 513,
+          "mean": 16.665,
+          "p50": 16.7,
+          "p95": 16.8,
+          "p99": 16.8,
+          "max": 16.8,
+          "min": 16.5
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 540,
+          "mean": 0.362,
+          "p50": 0.1,
+          "p95": 2,
+          "p99": 2.6,
+          "max": 13.4,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 540,
+          "mean": 1.555,
+          "p50": 1.6,
+          "p95": 1.8,
+          "p99": 1.9,
+          "max": 2,
+          "min": 1
+        },
+        "hostFrameMs": {
+          "n": 540,
+          "mean": 0.411,
+          "p50": 0.4,
+          "p95": 0.5,
+          "p99": 0.6,
+          "max": 1,
+          "min": 0.2
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 27,
+            "mean": 0.897,
+            "p50": 0.88,
+            "p95": 0.974,
+            "p99": 0.975,
+            "max": 0.975,
+            "min": 0.857
+          },
+          "withOrigin": {
+            "n": 27,
+            "mean": 0.991,
+            "p50": 0.991,
+            "p95": 0.996,
+            "p99": 0.996,
+            "max": 0.996,
+            "min": 0.988
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 27,
+            "mean": 0.932,
+            "p50": 0.933,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 0.867
+          },
+          "withOrigin": {
+            "n": 27,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "nearFlora": {
+          "n": 27,
+          "mean": 1,
+          "p50": 1,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 1
+        },
+        "speciesShare": {
+          "sunflower": 0.00059,
+          "lupine": 0.00293,
+          "poppy": 0.00136,
+          "yarrow": 0.00086,
+          "fern": 0.00117,
+          "bush": 0.0002
+        },
+        "drawCalls": {
+          "n": 540,
+          "mean": 197.07,
+          "p50": 197,
+          "p95": 201,
+          "p99": 202,
+          "max": 220,
+          "min": 191
+        },
+        "triangles": {
+          "n": 540,
+          "mean": 2026334.989,
+          "p50": 1938556,
+          "p95": 2229069,
+          "p99": 2248701,
+          "max": 3927503,
+          "min": 1895919
+        }
+      },
+      "Stop again": {
+        "frames": 181,
+        "fps": 60,
+        "frameMs": {
+          "n": 172,
+          "mean": 16.667,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 16.8,
+          "min": 16.6
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 181,
+          "mean": 0.165,
+          "p50": 0.1,
+          "p95": 0.2,
+          "p99": 0.3,
+          "max": 9.6,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 181,
+          "mean": 1.143,
+          "p50": 1.1,
+          "p95": 1.5,
+          "p99": 3.6,
+          "max": 4.1,
+          "min": 0.8
+        },
+        "hostFrameMs": {
+          "n": 181,
+          "mean": 0.467,
+          "p50": 0.4,
+          "p95": 0.7,
+          "p99": 1.6,
+          "max": 2.6,
+          "min": 0.3
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 10,
+            "mean": 0.976,
+            "p50": 0.978,
+            "p95": 0.979,
+            "p99": 0.979,
+            "max": 0.979,
+            "min": 0.958
+          },
+          "withOrigin": {
+            "n": 10,
+            "mean": 0.994,
+            "p50": 0.993,
+            "p95": 0.997,
+            "p99": 0.997,
+            "max": 0.997,
+            "min": 0.993
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 10,
+            "mean": 0.904,
+            "p50": 0.893,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 0.893
+          },
+          "withOrigin": {
+            "n": 10,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "nearFlora": {
+          "n": 10,
+          "mean": 1,
+          "p50": 1,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 1
+        },
+        "speciesShare": {
+          "sunflower": 0.00207,
+          "lupine": 0.00143,
+          "poppy": 0.00012,
+          "yarrow": 0,
+          "fern": 0,
+          "bush": 0.00057
+        },
+        "drawCalls": {
+          "n": 181,
+          "mean": 211.271,
+          "p50": 212,
+          "p95": 212,
+          "p99": 212,
+          "max": 212,
+          "min": 80
+        },
+        "triangles": {
+          "n": 181,
+          "mean": 3264989.028,
+          "p50": 3258857,
+          "p95": 3258857,
+          "p99": 3258857,
+          "max": 4368754,
+          "min": 3258857
+        }
+      },
+      "Teleport": {
+        "frames": 241,
+        "fps": 60,
+        "frameMs": {
+          "n": 228,
+          "mean": 16.665,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 16.8,
+          "min": 16.5
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 241,
+          "mean": 0.142,
+          "p50": 0.1,
+          "p95": 0.5,
+          "p99": 0.8,
+          "max": 0.9,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 241,
+          "mean": 1.171,
+          "p50": 0.8,
+          "p95": 3.7,
+          "p99": 4.6,
+          "max": 5,
+          "min": 0.5
+        },
+        "hostFrameMs": {
+          "n": 241,
+          "mean": 0.517,
+          "p50": 0.4,
+          "p95": 1.7,
+          "p99": 2.2,
+          "max": 2.6,
+          "min": 0.1
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 12,
+            "mean": 0.956,
+            "p50": 0.956,
+            "p95": 0.958,
+            "p99": 0.958,
+            "max": 0.958,
+            "min": 0.953
+          },
+          "withOrigin": {
+            "n": 12,
+            "mean": 0.998,
+            "p50": 0.997,
+            "p95": 0.998,
+            "p99": 0.998,
+            "max": 0.998,
+            "min": 0.997
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 12,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          },
+          "withOrigin": {
+            "n": 12,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "nearFlora": {
+          "n": 12,
+          "mean": 1,
+          "p50": 1,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 1
+        },
+        "speciesShare": {
+          "sunflower": 0,
+          "lupine": 0,
+          "poppy": 0,
+          "yarrow": 0,
+          "fern": 0,
+          "bush": 0
+        },
+        "drawCalls": {
+          "n": 241,
+          "mean": 92.992,
+          "p50": 94,
+          "p95": 94,
+          "p99": 94,
+          "max": 94,
+          "min": 64
+        },
+        "triangles": {
+          "n": 241,
+          "mean": 3122047.527,
+          "p50": 3125214,
+          "p95": 3125214,
+          "p99": 3125214,
+          "max": 3125214,
+          "min": 3031462
+        }
+      },
+      "Ride on": {
+        "frames": 361,
+        "fps": 60,
+        "frameMs": {
+          "n": 343,
+          "mean": 16.666,
+          "p50": 16.7,
+          "p95": 16.7,
+          "p99": 16.8,
+          "max": 16.8,
+          "min": 16.5
+        },
+        "framesOver50ms": 0,
+        "gameAloneMs": {
+          "n": 361,
+          "mean": 0.234,
+          "p50": 0.1,
+          "p95": 1.3,
+          "p99": 1.5,
+          "max": 7.6,
+          "min": 0
+        },
+        "withOriginMs": {
+          "n": 361,
+          "mean": 1.077,
+          "p50": 0.8,
+          "p95": 3.1,
+          "p99": 3.6,
+          "max": 4.1,
+          "min": 0.5
+        },
+        "hostFrameMs": {
+          "n": 361,
+          "mean": 0.469,
+          "p50": 0.4,
+          "p95": 1.3,
+          "p99": 1.8,
+          "max": 1.9,
+          "min": 0.2
+        },
+        "groundCoverage": {
+          "gameAlone": {
+            "n": 18,
+            "mean": 0.909,
+            "p50": 0.908,
+            "p95": 0.944,
+            "p99": 0.944,
+            "max": 0.944,
+            "min": 0.868
+          },
+          "withOrigin": {
+            "n": 18,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 0.999
+          }
+        },
+        "nearGrass": {
+          "gameAlone": {
+            "n": 18,
+            "mean": 0.933,
+            "p50": 0.947,
+            "p95": 0.982,
+            "p99": 0.982,
+            "max": 0.982,
+            "min": 0.876
+          },
+          "withOrigin": {
+            "n": 18,
+            "mean": 1,
+            "p50": 1,
+            "p95": 1,
+            "p99": 1,
+            "max": 1,
+            "min": 1
+          }
+        },
+        "nearFlora": {
+          "n": 18,
+          "mean": 1,
+          "p50": 1,
+          "p95": 1,
+          "p99": 1,
+          "max": 1,
+          "min": 1
+        },
+        "speciesShare": {
+          "sunflower": 0.00001,
+          "lupine": 0,
+          "poppy": 0,
+          "yarrow": 0,
+          "fern": 0,
+          "bush": 0
+        },
+        "drawCalls": {
+          "n": 361,
+          "mean": 90.95,
+          "p50": 90,
+          "p95": 96,
+          "p99": 97,
+          "max": 97,
+          "min": 83
+        },
+        "triangles": {
+          "n": 361,
+          "mean": 3105352.515,
+          "p50": 3100594,
+          "p95": 3127902,
+          "p99": 3128270,
+          "max": 3128270,
+          "min": 3079898
+        }
+      }
+    }
+  },
+  "systems": {
+    "terrain": {
+      "pixelsChangedBySwitch": 0.2369,
+      "pixelsChangedByNothing": 0.0001,
+      "onAgain": true,
+      "switchOnMs": 6.4,
+      "off": "Switched off by the game."
+    },
+    "canopy": {
+      "pixelsChangedBySwitch": 0.0004,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 8.7,
+      "off": "Switched off by the game."
+    },
+    "meadow": {
+      "pixelsChangedBySwitch": 0.0531,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 2.7,
+      "off": "Switched off by the game."
+    },
+    "plants": {
+      "pixelsChangedBySwitch": 0.8862,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 5.6,
+      "off": "Switched off by the game."
+    },
+    "water": {
+      "pixelsChangedBySwitch": 0.0633,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 13.5,
+      "off": "Switched off by the game."
+    },
+    "characters": {
+      "pixelsChangedBySwitch": 0.0075,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 3.5,
+      "off": "Switched off by the game."
+    },
+    "sky": {
+      "pixelsChangedBySwitch": 0.5875,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 0.4,
+      "off": "Switched off by the game."
+    },
+    "weather": {
+      "pixelsChangedBySwitch": 0.3329,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 1.5,
+      "off": "Switched off by the game."
+    },
+    "shadows": {
+      "pixelsChangedBySwitch": 0.1738,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 0.3,
+      "off": "Switched off by the game."
+    },
+    "post": {
+      "pixelsChangedBySwitch": 0.6613,
+      "pixelsChangedByNothing": 0,
+      "onAgain": true,
+      "switchOnMs": 0.1,
+      "off": "Switched off by the game."
+    }
+  },
+  "forest": {
+    "forestShare": {
+      "to320m": 0.3447,
+      "from320To2000m": 0.8126
+    },
+    "seasons": {
+      "summer": {
+        "near": {
+          "pixels": 21593,
+          "color": [
+            0.0181,
+            0.0564,
+            0.0202
+          ]
+        },
+        "far": {
+          "pixels": 27398,
+          "color": [
+            0.0157,
+            0.0517,
+            0.0246
+          ]
+        },
+        "lightRatio": 0.92,
+        "hueDistance": 0.067
+      },
+      "spring": {
+        "near": {
+          "pixels": 21593,
+          "color": [
+            0.0366,
+            0.0645,
+            0.0398
+          ]
+        },
+        "far": {
+          "pixels": 27398,
+          "color": [
+            0.0296,
+            0.0588,
+            0.0388
+          ]
+        },
+        "lightRatio": 0.9,
+        "hueDistance": 0.036
+      },
+      "autumn": {
+        "near": {
+          "pixels": 21593,
+          "color": [
+            0.0715,
+            0.0582,
+            0.018
+          ]
+        },
+        "far": {
+          "pixels": 27398,
+          "color": [
+            0.0383,
+            0.0526,
+            0.0216
+          ]
+        },
+        "lightRatio": 0.81,
+        "hueDistance": 0.176
+      },
+      "winter": {
+        "near": {
+          "pixels": 16509,
+          "color": [
+            0.0709,
+            0.1103,
+            0.1284
+          ]
+        },
+        "far": {
+          "pixels": 27398,
+          "color": [
+            0.0655,
+            0.1031,
+            0.1103
+          ]
+        },
+        "lightRatio": 0.93,
+        "hueDistance": 0.024
+      }
+    }
+  },
+  "beach": {
+    "seaState": 0.2,
+    "frames": [
+      {
+        "crest": 0.637,
+        "crestDistance": 20.3,
+        "runUp": 0.045,
+        "heightError": {
+          "mean": 0.0136,
+          "worst": 0.118
+        },
+        "points": 7774
+      },
+      {
+        "crest": 0.661,
+        "crestDistance": 20.3,
+        "runUp": 0.074,
+        "heightError": {
+          "mean": 0.0137,
+          "worst": 0.106
+        },
+        "points": 7783
+      },
+      {
+        "crest": 0.664,
+        "crestDistance": 20,
+        "runUp": 0.106,
+        "heightError": {
+          "mean": 0.0134,
+          "worst": 0.115
+        },
+        "points": 7790
+      },
+      {
+        "crest": 0.655,
+        "crestDistance": 19.7,
+        "runUp": 0.152,
+        "heightError": {
+          "mean": 0.0133,
+          "worst": 0.099
+        },
+        "points": 7807
+      },
+      {
+        "crest": 0.627,
+        "crestDistance": 19.3,
+        "runUp": 0.178,
+        "heightError": {
+          "mean": 0.0134,
+          "worst": 0.1
+        },
+        "points": 7817
+      },
+      {
+        "crest": 0.598,
+        "crestDistance": 19,
+        "runUp": 0.195,
+        "heightError": {
+          "mean": 0.0133,
+          "worst": 0.127
+        },
+        "points": 7829
+      },
+      {
+        "crest": 0.603,
+        "crestDistance": 30.2,
+        "runUp": 0.195,
+        "heightError": {
+          "mean": 0.0135,
+          "worst": 0.135
+        },
+        "points": 7838
+      },
+      {
+        "crest": 0.616,
+        "crestDistance": 30.2,
+        "runUp": 0.217,
+        "heightError": {
+          "mean": 0.0135,
+          "worst": 0.106
+        },
+        "points": 7845
+      },
+      {
+        "crest": 0.596,
+        "crestDistance": 29,
+        "runUp": 0.217,
+        "heightError": {
+          "mean": 0.0134,
+          "worst": 0.094
+        },
+        "points": 7849
+      },
+      {
+        "crest": 0.622,
+        "crestDistance": 29,
+        "runUp": 0.206,
+        "heightError": {
+          "mean": 0.0133,
+          "worst": 0.103
+        },
+        "points": 7850
+      },
+      {
+        "crest": 0.613,
+        "crestDistance": 29,
+        "runUp": 0.206,
+        "heightError": {
+          "mean": 0.0129,
+          "worst": 0.098
+        },
+        "points": 7849
+      },
+      {
+        "crest": 0.594,
+        "crestDistance": 28.7,
+        "runUp": 0.206,
+        "heightError": {
+          "mean": 0.0125,
+          "worst": 0.102
+        },
+        "points": 7843
+      },
+      {
+        "crest": 0.564,
+        "crestDistance": 28.4,
+        "runUp": 0.198,
+        "heightError": {
+          "mean": 0.0129,
+          "worst": 0.106
+        },
+        "points": 7834
+      },
+      {
+        "crest": 0.54,
+        "crestDistance": 15.4,
+        "runUp": 0.16,
+        "heightError": {
+          "mean": 0.0132,
+          "worst": 0.098
+        },
+        "points": 7825
+      },
+      {
+        "crest": 0.513,
+        "crestDistance": 15.4,
+        "runUp": 0.158,
+        "heightError": {
+          "mean": 0.0133,
+          "worst": 0.093
+        },
+        "points": 7818
+      },
+      {
+        "crest": 0.495,
+        "crestDistance": 14.6,
+        "runUp": 0.113,
+        "heightError": {
+          "mean": 0.0133,
+          "worst": 0.114
+        },
+        "points": 7804
+      },
+      {
+        "crest": 0.532,
+        "crestDistance": 27.1,
+        "runUp": 0.091,
+        "heightError": {
+          "mean": 0.0133,
+          "worst": 0.123
+        },
+        "points": 7795
+      },
+      {
+        "crest": 0.583,
+        "crestDistance": 27.1,
+        "runUp": 0.069,
+        "heightError": {
+          "mean": 0.0131,
+          "worst": 0.106
+        },
+        "points": 7786
+      },
+      {
+        "crest": 0.601,
+        "crestDistance": 26.3,
+        "runUp": 0.042,
+        "heightError": {
+          "mean": 0.0131,
+          "worst": 0.121
+        },
+        "points": 7776
+      },
+      {
+        "crest": 0.582,
+        "crestDistance": 25.4,
+        "runUp": 0.024,
+        "heightError": {
+          "mean": 0.0132,
+          "worst": 0.115
+        },
+        "points": 7772
+      },
+      {
+        "crest": 0.561,
+        "crestDistance": 25.4,
+        "runUp": 0.009,
+        "heightError": {
+          "mean": 0.0133,
+          "worst": 0.102
+        },
+        "points": 7766
+      },
+      {
+        "crest": 0.525,
+        "crestDistance": 22.1,
+        "runUp": 0.003,
+        "heightError": {
+          "mean": 0.0134,
+          "worst": 0.09
+        },
+        "points": 7764
+      },
+      {
+        "crest": 0.518,
+        "crestDistance": 21.8,
+        "runUp": 0.003,
+        "heightError": {
+          "mean": 0.0135,
+          "worst": 0.121
+        },
+        "points": 7764
+      },
+      {
+        "crest": 0.521,
+        "crestDistance": 21.8,
+        "runUp": 0.035,
+        "heightError": {
+          "mean": 0.0136,
+          "worst": 0.13
+        },
+        "points": 7771
+      },
+      {
+        "crest": 0.6,
+        "crestDistance": 20.9,
+        "runUp": 0.045,
+        "heightError": {
+          "mean": 0.0137,
+          "worst": 0.104
+        },
+        "points": 7774
+      },
+      {
+        "crest": 0.62,
+        "crestDistance": 20.9,
+        "runUp": 0.074,
+        "heightError": {
+          "mean": 0.0136,
+          "worst": 0.117
+        },
+        "points": 7783
+      },
+      {
+        "crest": 0.631,
+        "crestDistance": 20.9,
+        "runUp": 0.106,
+        "heightError": {
+          "mean": 0.0135,
+          "worst": 0.112
+        },
+        "points": 7790
+      },
+      {
+        "crest": 0.657,
+        "crestDistance": 19.4,
+        "runUp": 0.152,
+        "heightError": {
+          "mean": 0.0135,
+          "worst": 0.097
+        },
+        "points": 7807
+      },
+      {
+        "crest": 0.658,
+        "crestDistance": 19.8,
+        "runUp": 0.178,
+        "heightError": {
+          "mean": 0.0132,
+          "worst": 0.11
+        },
+        "points": 7817
+      },
+      {
+        "crest": 0.651,
+        "crestDistance": 19.4,
+        "runUp": 0.196,
+        "heightError": {
+          "mean": 0.0129,
+          "worst": 0.102
+        },
+        "points": 7829
+      },
+      {
+        "crest": 0.651,
+        "crestDistance": 19.1,
+        "runUp": 0.196,
+        "heightError": {
+          "mean": 0.0132,
+          "worst": 0.094
+        },
+        "points": 7838
+      },
+      {
+        "crest": 0.612,
+        "crestDistance": 18.6,
+        "runUp": 0.217,
+        "heightError": {
+          "mean": 0.0135,
+          "worst": 0.097
+        },
+        "points": 7845
+      },
+      {
+        "crest": 0.586,
+        "crestDistance": 18.3,
+        "runUp": 0.217,
+        "heightError": {
+          "mean": 0.0135,
+          "worst": 0.111
+        },
+        "points": 7849
+      },
+      {
+        "crest": 0.575,
+        "crestDistance": 29.8,
+        "runUp": 0.206,
+        "heightError": {
+          "mean": 0.0133,
+          "worst": 0.097
+        },
+        "points": 7850
+      },
+      {
+        "crest": 0.624,
+        "crestDistance": 29.5,
+        "runUp": 0.206,
+        "heightError": {
+          "mean": 0.013,
+          "worst": 0.106
+        },
+        "points": 7849
+      },
+      {
+        "crest": 0.627,
+        "crestDistance": 29.3,
+        "runUp": 0.206,
+        "heightError": {
+          "mean": 0.0127,
+          "worst": 0.118
+        },
+        "points": 7843
+      },
+      {
+        "crest": 0.608,
+        "crestDistance": 28.5,
+        "runUp": 0.198,
+        "heightError": {
+          "mean": 0.0127,
+          "worst": 0.125
+        },
+        "points": 7834
+      },
+      {
+        "crest": 0.612,
+        "crestDistance": 28.8,
+        "runUp": 0.16,
+        "heightError": {
+          "mean": 0.0128,
+          "worst": 0.112
+        },
+        "points": 7825
+      },
+      {
+        "crest": 0.591,
+        "crestDistance": 28.8,
+        "runUp": 0.158,
+        "heightError": {
+          "mean": 0.0131,
+          "worst": 0.116
+        },
+        "points": 7818
+      },
+      {
+        "crest": 0.551,
+        "crestDistance": 28.3,
+        "runUp": 0.113,
+        "heightError": {
+          "mean": 0.0131,
+          "worst": 0.121
+        },
+        "points": 7804
+      },
+      {
+        "crest": 0.503,
+        "crestDistance": 28,
+        "runUp": 0.091,
+        "heightError": {
+          "mean": 0.0131,
+          "worst": 0.105
+        },
+        "points": 7795
+      },
+      {
+        "crest": 0.559,
+        "crestDistance": 23.2,
+        "runUp": 0.069,
+        "heightError": {
+          "mean": 0.0133,
+          "worst": 0.104
+        },
+        "points": 7786
+      },
+      {
+        "crest": 0.591,
+        "crestDistance": 22.4,
+        "runUp": 0.042,
+        "heightError": {
+          "mean": 0.0134,
+          "worst": 0.117
+        },
+        "points": 7776
+      },
+      {
+        "crest": 0.601,
+        "crestDistance": 22.2,
+        "runUp": 0.024,
+        "heightError": {
+          "mean": 0.0135,
+          "worst": 0.111
+        },
+        "points": 7772
+      },
+      {
+        "crest": 0.602,
+        "crestDistance": 21.8,
+        "runUp": 0.009,
+        "heightError": {
+          "mean": 0.0133,
+          "worst": 0.111
+        },
+        "points": 7766
+      },
+      {
+        "crest": 0.583,
+        "crestDistance": 21.8,
+        "runUp": 0.003,
+        "heightError": {
+          "mean": 0.0133,
+          "worst": 0.111
+        },
+        "points": 7764
+      },
+      {
+        "crest": 0.545,
+        "crestDistance": 21.2,
+        "runUp": 0.003,
+        "heightError": {
+          "mean": 0.0131,
+          "worst": 0.113
+        },
+        "points": 7764
+      },
+      {
+        "crest": 0.533,
+        "crestDistance": 22.4,
+        "runUp": 0.035,
+        "heightError": {
+          "mean": 0.0132,
+          "worst": 0.095
+        },
+        "points": 7771
+      }
+    ],
+    "gpuMs": {
+      "five waves, foam, glints": 0.605,
+      "four waves, foam, glints": 0.556,
+      "three waves, foam": 0.397,
+      "two waves": 0.313,
+      "flat": 0.251
+    },
+    "stats": {
+      "fields": 6,
+      "offPage": 6,
+      "bodies": 1,
+      "vertices": 19201
+    }
+  },
+  "sky": {
+    "frames": 1500,
+    "largestStep": [
+      {
+        "frame": 1423,
+        "levelsOf255": 3.96
+      },
+      {
+        "frame": 832,
+        "levelsOf255": 3.77
+      },
+      {
+        "frame": 1375,
+        "levelsOf255": 3.76
+      },
+      {
+        "frame": 1424,
+        "levelsOf255": 3.67
+      },
+      {
+        "frame": 1376,
+        "levelsOf255": 3.63
+      }
+    ],
+    "medianStep": 0.631,
+    "leastReadability": 0.609,
+    "brightestRainbow": 0.2,
+    "lightningFrames": 0,
+    "gpuMs": {
+      "lit clouds, fine": 0.51,
+      "lit clouds": 0.473,
+      "soft clouds": 0.359,
+      "soft clouds, no stars": 0.331,
+      "gradient": 0.268
+    }
+  },
+  "levels": [
+    {
+      "changeMs": 3.4,
+      "newPrograms": 0,
+      "name": "high",
+      "level": 0,
+      "calls": 213,
+      "triangles": 5350593
+    },
+    {
+      "changeMs": 3.9,
+      "newPrograms": 0,
+      "name": "medium",
+      "level": 1,
+      "calls": 202,
+      "triangles": 4595021
+    },
+    {
+      "changeMs": 2.2,
+      "newPrograms": 0,
+      "name": "low",
+      "level": 2,
+      "calls": 191,
+      "triangles": 3832641
+    },
+    {
+      "changeMs": 1.3,
+      "newPrograms": 0,
+      "name": "essential",
+      "level": 4,
+      "calls": 168,
+      "triangles": 2192934
+    }
+  ],
+  "gates": [
+    {
+      "name": "loading screen",
+      "ready": true,
+      "late": [],
+      "ms": 2545,
+      "maxStepMs": 8.4
+    },
+    {
+      "name": "jump",
+      "ready": true,
+      "late": [],
+      "ms": 300,
+      "maxStepMs": 1.1
+    }
+  ],
+  "host": {
+    "renderer": "The game's own WebGL 2 renderer (three r187).",
+    "three": "187",
+    "level": 0,
+    "quality": "high",
+    "budgetMs": 4,
+    "frames": 3983,
+    "framesOverBudget": 29,
+    "maxMs": 9.2,
+    "workers": 4,
+    "systems": {
+      "terrain": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 11.9,
+        "ms": 0.009,
+        "maxMs": 0.7,
+        "stats": {
+          "horizon": 1920,
+          "surprised": 0,
+          "verticesBuilt": 1043575,
+          "offThread": 1018225,
+          "uploads": 241
+        }
+      },
+      "canopy": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 11.1,
+        "ms": 0.005,
+        "maxMs": 0.2,
+        "stats": {
+          "horizon": 3840,
+          "verticesBuilt": 198575,
+          "offThread": 181675
+        }
+      },
+      "meadow": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 3.5,
+        "ms": 0.197,
+        "maxMs": 1.6,
+        "stats": {
+          "resident": 139,
+          "wanted": 139,
+          "queued": 0,
+          "inflight": 0,
+          "generatedThisUpdate": 0,
+          "generatedTotal": 1003,
+          "evictedTotal": 864,
+          "coverage": 1,
+          "drawn": 84483,
+          "offThread": 1003,
+          "flora": {
+            "resident": 139,
+            "wanted": 139,
+            "queued": 0,
+            "made": 0,
+            "madeTotal": 1003,
+            "evictedTotal": 864,
+            "regrown": 0,
+            "coverage": 1,
+            "skipped": {
+              "excluded": 27419,
+              "edited": 0,
+              "steep": 0
+            },
+            "offThread": 1003,
+            "instances": {
+              "sunflower": 347,
+              "lupine": 416,
+              "poppy": 841,
+              "yarrow": 658,
+              "fern": 132,
+              "bush": 40
+            }
+          }
+        }
+      },
+      "plants": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 16.8,
+        "ms": 0.349,
+        "maxMs": 1.4,
+        "stats": {
+          "resident": 359,
+          "wanted": 359,
+          "queued": 0,
+          "made": 0,
+          "madeTotal": 2001,
+          "evictedTotal": 1642,
+          "regrown": 0,
+          "coverage": 1,
+          "skipped": {
+            "excluded": 0,
+            "edited": 0,
+            "steep": 0
+          },
+          "offThread": 2001,
+          "uploads": 1667
+        }
+      },
+      "water": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 15.6,
+        "ms": 0.014,
+        "maxMs": 1.3,
+        "stats": {
+          "bodies": 2,
+          "reflections": 1299,
+          "refractions": 1291,
+          "skipped": 2666,
+          "culledReflect": 0,
+          "culledRefract": 195482,
+          "waves": {
+            "fields": 7,
+            "offPage": 7,
+            "bodies": 1,
+            "vertices": 19201,
+            "state": 0.33
+          }
+        }
+      },
+      "characters": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 4.6,
+        "ms": 0.059,
+        "maxMs": 2.1,
+        "stats": {
+          "instances": 36,
+          "draws": 2,
+          "triangles": 21360,
+          "uploads": 1739,
+          "bytes": 2496,
+          "inside": 0
+        }
+      },
+      "sky": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 0.9,
+        "ms": 0.048,
+        "maxMs": 0.4,
+        "stats": {
+          "elevation": -8.8,
+          "cloud": 0.43,
+          "cave": 0.01,
+          "haze": 1396,
+          "rainbow": 0,
+          "stars": 0.48,
+          "flies": 90
+        }
+      },
+      "weather": {
+        "on": false,
+        "reason": "Switched off by the game.",
+        "failed": false,
+        "buildMs": 4.9,
+        "ms": 0.353,
+        "maxMs": 1.1,
+        "stats": {}
+      },
+      "shadows": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 1,
+        "ms": 0.006,
+        "maxMs": 0.6,
+        "stats": {
+          "mode": "cascades",
+          "level": "4 cascades, 2048",
+          "cascades": 4,
+          "adopted": 63,
+          "unadopted": 0
+        }
+      },
+      "post": {
+        "on": true,
+        "reason": "Switched on by the game.",
+        "failed": false,
+        "buildMs": 0.1,
+        "ms": 0.001,
+        "maxMs": 0.1,
+        "stats": {
+          "passes": 13,
+          "programs": 9
+        }
+      }
+    }
+  },
+  "log": [
+    {
+      "time": 0,
+      "system": "terrain",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "canopy",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "meadow",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "plants",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "water",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "characters",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "sky",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "shadows",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 0,
+      "system": "post",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 45.12,
+      "system": "weather",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.13,
+      "system": "weather",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 70.13,
+      "system": "weather",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.14,
+      "system": "terrain",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 70.14,
+      "system": "terrain",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.15,
+      "system": "canopy",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 70.15,
+      "system": "canopy",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.16,
+      "system": "meadow",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 70.16,
+      "system": "meadow",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.16,
+      "system": "plants",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 70.16,
+      "system": "plants",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.17,
+      "system": "water",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 70.17,
+      "system": "water",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.17,
+      "system": "characters",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 70.17,
+      "system": "characters",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.18,
+      "system": "sky",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 70.18,
+      "system": "sky",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.19,
+      "system": "weather",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 70.19,
+      "system": "weather",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.19,
+      "system": "shadows",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 70.19,
+      "system": "shadows",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.2,
+      "system": "post",
+      "on": false,
+      "reason": "Switched off by the game."
+    },
+    {
+      "time": 70.2,
+      "system": "post",
+      "on": true,
+      "reason": "Switched on by the game."
+    },
+    {
+      "time": 70.21,
+      "system": "post",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 70.21,
+      "system": "shadows",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 70.21,
+      "system": "weather",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 70.21,
+      "system": "sky",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 70.21,
+      "system": "characters",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 70.21,
+      "system": "water",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 70.21,
+      "system": "plants",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 70.21,
+      "system": "meadow",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 70.21,
+      "system": "canopy",
+      "on": false,
+      "reason": "The host was closed."
+    },
+    {
+      "time": 70.21,
+      "system": "terrain",
+      "on": false,
+      "reason": "The host was closed."
+    }
+  ],
+  "leftBehindAfterDispose": null,
+  "networkRequests": [],
+  "consoleMessages": []
+}

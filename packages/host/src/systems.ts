@@ -8,12 +8,15 @@ import { GrassField, tuftInstances } from "../../vegetation/src/field.ts";
 import { FloraField, type FloraSpecies } from "../../vegetation/src/flora.ts";
 import { canopyShell, PLANT_KINDS, PlantField, type ForestSpec } from "../../vegetation/src/plants.ts";
 import { WaterMap, type WaterSpec } from "../../water/src/index.ts";
-import { WEATHER_LEVELS, CHARACTER_LEVELS, FLORA_LEVELS, PLANT_LEVELS, POST_LEVELS, SHADOW_LEVELS, WATER_LEVELS, type EffectLevel, type PlantLevel } from "../../renderer/src/visual.ts";
+import { WEATHER_LEVELS, CHARACTER_LEVELS, FLORA_LEVELS, PLANT_LEVELS, POST_LEVELS, SHADOW_LEVELS, WATER_LEVELS, WAVE_LEVELS, SKY_LEVELS, type EffectLevel, type PlantLevel } from "../../renderer/src/visual.ts";
 import { CanopyView, PlantView } from "../../renderer/src/plants.ts";
 import type { TreeModel } from "../../renderer/src/trees.ts";
 import { shedding } from "../../workers/src/jobs.ts";
 import { FloraView, grassTufts, MeadowLook, type FloraModel } from "../../renderer/src/meadow.ts";
+import { WavesView } from "../../renderer/src/waves.ts";
+import type { WaterBodyInput } from "../../water/src/waves.ts";
 import { WaterView, type WaterSource, type WaterViewOptions } from "../../renderer/src/water.ts";
+import { SkyView } from "../../renderer/src/sky.ts";
 import { WeatherView } from "../../renderer/src/weather.ts";
 import { CharacterView } from "../../renderer/src/characters.ts";
 import { applySky, SunShadows } from "../../renderer/src/look.ts";
@@ -70,9 +73,30 @@ export interface SystemConfigs {
   plants?: { forest?: ForestSpec; radius?: number; cellSize?: number; perCell?: { trees: number; bushes: number; ferns: number }; exclude?: (x: number, z: number) => boolean; /** The ground with digs applied, where a game has them. */ ground?: (x: number, z: number) => number; /** Tree models by name: the engine's "conifer" and "broadleaf" replaced, or kinds of the game's own for its trees() to name. */ models?: Record<string, TreeModel> };
   /** The forest beyond the plant models: from the same forest field, or from the game's density of "tree". */
   canopy?: { forest?: ForestSpec; exclude?: (x: number, z: number) => boolean; levels?: number; baseSpacing?: number; /** Where it starts while the plants are off, m. */ from?: number };
-  water?: { source: WaterSource | WaterSpec } & Omit<WaterViewOptions, "nearDetail">;
+  /**
+   * `source`: still lakes and cascades that mirror the land. `bodies`: the sea, lakes, rivers and
+   * pools with waves (slice 62). A game may have both.
+   */
+  water?: {
+    source?: WaterSource | WaterSpec; bodies?: readonly WaterBodyInput[];
+    /** The waves' clock, ms. Give all players the server's and they see the same sea. Default: the host's. */
+    clock?: () => number;
+    /** 0 calm to 1 storm. Default: from the weather. */
+    sea?: () => number;
+    /** Where the swell travels, radians from +x towards +z. */
+    heading?: number;
+    shore?: { size: number; cell: number };
+  } & Omit<WaterViewOptions, "nearDetail">;
   /** Takes over the game's sun, sky light, fog and background until it is switched off. */
-  sky?: { peak?: number; azimuth?: number; radius?: number; disc?: string; fog?: { near: number; far: number } };
+  sky?: {
+    peak?: number; azimuth?: number; radius?: number; disc?: string;
+    /** Haze in clear weather. It is drawn in no further than the ground that is built. */
+    fog?: { near: number; far: number };
+    /** Haze deep in a cave, m. */
+    cave?: { near: number; far: number };
+    /** Fireflies at most; 0 for none. */
+    flies?: number;
+  };
   /** A kind of weather, a cycle, or the game's own state for a time in seconds. */
   weather?: { state: WeatherKind | WeatherCycle | ((time: number) => WeatherState); surface?: (x: number, z: number) => number };
   characters?: { rigs: readonly Rig[]; list: () => readonly CharacterInput[]; capacity?: number; ground?: (x: number, z: number) => number };
@@ -94,9 +118,18 @@ export interface MeadowSystem extends HostSystem {
 }
 export interface PlantsSystem extends HostSystem { field: PlantField; view: PlantView }
 export interface CanopySystem extends HostSystem { ladder: HorizonLadder; view: CanopyView }
-export interface WaterSystem extends HostSystem { map: WaterSource; view: WaterView }
+export interface WaterSystem extends HostSystem {
+  map: WaterSource | null;
+  view: WaterView | null;
+  waves: WavesView | null;
+  /** The surface over a place, waves and all, for boats, docks and swimmers; null where there is no water. */
+  heightAt(x: number, z: number, timeMs?: number): number | null;
+}
+export interface SkySystem extends HostSystem { view: SkyView }
 export interface WeatherSystem extends HostSystem { view: WeatherView }
 export interface CharactersSystem extends HostSystem { view: CharacterView }
+
+const smooth = (a: number, b: number, v: number) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
 
 /** A group's meshes take part in shadows: lit ones receive, marked ones cast. */
 function shade(group: any, on: boolean): void {
@@ -175,7 +208,7 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
     look.uniforms.mBlades!.value = field.radius;
     const given = Object.entries(c.species ?? {}), names = given.map(([n]) => n);
     // With a flora() of its own the game says where; the species then only say how they look.
-    const species: FloraSpecies[] = s.flora ? [] : given.filter(([, d]) => d.perCell && d.height).map(([name, { geometry: _g, material: _m, casts: _c, faceSun: _f, ...d }]) => ({ name, ...d }) as FloraSpecies);
+    const species: FloraSpecies[] = s.flora ? [] : given.filter(([, d]) => d.perCell && d.height).map(([name, { geometry: _g, material: _m, casts: _c, faceSun: _f, annual: _a, ...d }]) => ({ name, ...d }) as FloraSpecies);
     const recipe = { cellSize, seed, species, names };
     const flora = names.length && (s.flora || species.length)
       ? new FloraField({ ...recipe, height: s.height, density: s.density, sites: s.flora }, c.floraRadius ?? 96, host.pool?.floraBuilder(host.surfaceRef, recipe))
@@ -240,20 +273,34 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
   },
 
   water(host, world): WaterSystem {
-    const { source, ...options } = host.config.water!;
-    const map = "mesh" in source ? source : new WaterMap(host.surface.height, source);
-    const view = new WaterView(host.backend, world, map, { ...options, nearDetail: () => (["meadow", "plants", "characters"] as const).map((n) => host.group(n)).filter(Boolean) });
+    const { source, bodies, clock, sea, heading, shore, ...options } = host.config.water!;
+    if (!source && !bodies?.length) throw new Error("Water needs a source or bodies.");
+    const map = !source ? null : "mesh" in source ? source : new WaterMap(host.surface.height, source);
+    const view = map && new WaterView(host.backend, world, map, { ...options, nearDetail: () => (["meadow", "plants", "characters"] as const).map((n) => host.group(n)).filter(Boolean) });
+    const ground = () => { const out: any[] = []; host.group("terrain")?.traverse((o: any) => { if (o.isMesh) out.push(o); }); return out; };
+    const waves = bodies?.length ? new WavesView(host.backend, world, { bodies, height: host.surface.height, build: host.pool?.shoreBuilder(host.surfaceRef), shore, ground, shallow: options.shallow, deep: options.deep }) : null;
+    waves?.wetSand();
+    if (waves && heading !== undefined) waves.state.heading = heading;
+    const want = () => { const w = host.weather?.state; return sea?.() ?? (w ? Math.min(1, 0.15 + 0.85 * Math.max(w.storm, 0.85 * w.gust, 0.45 * w.rain)) : 0.2); };
+    if (waves) waves.state.state = want();
+    const now = (f: { time: number }) => (clock ? clock() / 1000 : f.time);
     return {
-      map, view,
-      get reason() { return view.mode === "plain" ? view.reason : undefined; },
-      frame(f) {
-        if (f.n % 6 === 0 || f.n < 3) view.setSky(host.sky);
-        if (host.weather) view.flood(host.weather.state.flood);
+      map, view, waves,
+      get reason() { return view?.mode === "plain" ? view.reason : waves?.mode === "plain" ? waves.reason : undefined; },
+      frame(f, ms) {
+        if (view && (f.n % 6 === 0 || f.n < 3)) view.setSky(host.sky);
+        if (view && host.weather) view.flood(host.weather.state.flood);
+        if (!waves) return;
+        // The sea takes its time: it rises and settles over half a minute.
+        waves.state.state += (want() - waves.state.state) * (1 - Math.exp(-Math.max(0, f.dtMs) / 9000));
+        waves.setSky(host.sky);
+        waves.update(f.x, f.z, now(f), Math.min(ms, 1));
       },
-      before: (rect, time) => void view.update(host.camera, rect, time),
-      level: (n) => view.setLevel(at(WATER_LEVELS, n)),
-      stats: () => ({ bodies: map.bodies.length, ...view.stats }),
-      dispose: () => view.dispose(),
+      before: (rect, time) => void view?.update(host.camera, rect, time),
+      heightAt: (x, z, timeMs) => waves?.heightAt(x, z, timeMs === undefined ? undefined : timeMs / 1000) ?? (map as WaterMap | null)?.levelAt?.(x, z) ?? null,
+      level: (n) => { view?.setLevel(at(WATER_LEVELS, n)); waves?.setLevel(at(WAVE_LEVELS, n)); },
+      stats: () => ({ bodies: map?.bodies.length ?? 0, ...view?.stats, ...(waves && { waves: { ...waves.stats, state: +waves.state.state.toFixed(2) } }) }),
+      dispose: () => { view?.dispose(); waves?.dispose(); },
     };
   },
 
@@ -274,7 +321,7 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
     };
   },
 
-  sky(host, world): HostSystem {
+  sky(host, world): SkySystem {
     const c = host.config.sky!, scene = host.scene, { sun, sky: hemi } = host.lights, own = host.own;
     const bg = scene.background, fog = scene.fog, T = host.THREE;
     const before = {
@@ -286,17 +333,28 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
     const back = sun.position.distanceTo(sun.target.position) || 600;
     const lent = [sun, hemi].filter((l) => !l.parent);
     for (const l of lent) world.root.add(l);
-    const dome = host.backend.skyDome({ top: "#3d6fb6", mid: "#86acd8", horizon: "#d6e4ee", radius: c.radius ?? Math.min(3500, host.camera.far * 0.9), disc: c.disc ?? "#fff6e0" });
-    dome.name = "sky dome";
-    world.root.add(dome);
-    host.dome = dome;
+    const view = new SkyView(host.backend, world, { radius: c.radius ?? Math.min(3500, host.camera.far * 0.9), disc: c.disc, flies: c.flies });
+    host.dome = view.dome;
+    const look = new T.Vector3(), low = new T.Color();
     if (!before.fog) scene.fog = own.fog;
     if (!before.bg) scene.background = new T.Color();
     const dir = new T.Vector3(), target = new T.Vector3();
     return {
+      view,
+      get reason() { return view.mode === "plain" ? view.reason : undefined; },
       frame(f) {
-        // The dome is repainted six times less often than it is drawn; the light below never lags.
-        if (f.n % 6 === 1) applySky(host.backend, { ...world, sky: dome, scene: { background: null } } as ThreeWorld, host.sky);
+        const s = host.sky, w = host.weather?.state, m = host.season?.mix;
+        applySky(host.backend, { ...world, sky: null, scene: { background: null } } as unknown as ThreeWorld, s);
+        // Towards a low sun the haze is the colour of its glow, as the dome's horizon is.
+        host.camera.getWorldDirection(look);
+        const d = s.sunDirection, toward = Math.max(0, (look.x * d[0] + look.z * d[2]) / (Math.hypot(look.x, look.z) * Math.hypot(d[0], d[2]) || 1));
+        const warm = smooth(26, 6, s.elevation) * smooth(-9, -1, s.elevation) * (1 - 0.85 * (s.cloud ?? 0)) * (1 - host.air.cave);
+        own.fog.color.lerp(low.set(s.key.color), 0.45 * warm * toward ** 5);
+        view.update(s, {
+          time: f.time, wind: w?.wind, rain: w?.rain, wet: w?.wet, flash: w?.flash, cave: host.air.cave, moon: host.moon,
+          flies: smooth(0, -6, s.elevation) * (1 - (s.cloud ?? 0)) * (m ? Math.min(1, m.summer + 0.5 * m.spring) : 1) * (w ? 1 - Math.min(1, w.rain + w.snow + w.cover) : 1),
+        });
+        view.placeFlies(f.x, f.z, host.surface.height, host.surface.density);
         own.hemi.intensity = host.sky.hemi.intensity;
         dir.copy(own.sun.position).normalize();
         sun.target.updateWorldMatrix?.(true, false);
@@ -314,9 +372,10 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
         }
         if (scene.background?.isColor) scene.background.copy(own.fog.color);
       },
-      stats: () => ({ elevation: +host.sky.elevation.toFixed(1), cloud: host.sky.cloud ?? 0 }),
+      level: (n) => view.setLevel(at(SKY_LEVELS, n)),
+      stats: () => ({ elevation: +host.sky.elevation.toFixed(1), cloud: +(host.sky.cloud ?? 0).toFixed(2), cave: +host.air.cave.toFixed(2), haze: Math.round(own.fog.far), ...view.stats }),
       dispose() {
-        dome.traverse((o: any) => { o.geometry?.dispose(); o.material?.dispose(); });
+        view.dispose();
         host.dome = null;
         for (const l of lent) l.parent?.remove(l);
         sun.color.copy(before.sun.color);
@@ -336,7 +395,7 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
   weather(host, world): WeatherSystem {
     const c = host.config.weather!;
     const top = c.surface ?? ((x: number, z: number) => {
-      const level = (host.system<WaterSystem>("water")?.map as WaterMap | undefined)?.levelAt?.(x, z), y = host.surface.height(x, z);
+      const level = host.system<WaterSystem>("water")?.heightAt(x, z), y = host.surface.height(x, z);
       return level === null || level === undefined ? y : Math.max(level, y);
     });
     const part = (o: any, name: HostSystemName) => { const g = host.group(name); for (let p = o; p && g; p = p.parent) if (p === g) return true; return false; };
@@ -345,12 +404,17 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
       surface: top,
       wet: (o) => (part(o, "terrain") ? "ground" : part(o, "plants") || part(o, "canopy") ? "foliage" : null),
     });
+    const known = new Map<string, any>();
     return {
       view,
       get reason() { return view.mode === "plain" ? view.reason : undefined; },
       frame(f) {
         const w = host.weather;
         if (!w) return;
+        for (const n of ["terrain", "plants", "canopy"] as const) {
+          const g = host.group(n);
+          if (g && known.get(n) !== g) { known.set(n, g); view.adopt(g); }
+        }
         view.update(host.camera, w.state, w.look, host.sky, f.time, host.viewport()[3] * (host.backend.renderer.getPixelRatio?.() ?? 1));
         // Lightning lifts the sky's light, if the sky is the host's to light.
         if (host.on("sky")) {
