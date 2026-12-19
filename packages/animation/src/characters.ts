@@ -294,7 +294,7 @@ export class Animator implements RigAnimator {
       R[k + 1] = legSwing[0]! * 0.35 + 0.35 * strike - 0.3 * wind - 0.25 * s.guard;
     }
     if (rig.arms) for (let i = 0; i < rig.arms.length; i++) {
-      const arm = rig.arms[i]!, side = i === 0 ? -1 : 1, u = arm.upper * 3, l = arm.lower * 3;
+      const arm: { upper: number; lower: number } = rig.arms[i]!, side = i === 0 ? -1 : 1, u = arm.upper * 3, l = arm.lower * 3;
       R[u] = legSwing[1 - i]! * (0.95 + 0.4 * g.run) + breath * 0.02;
       R[u + 2] = side * (0.07 + 0.03 * g.run);
       R[l] = 0.2 + 0.95 * g.run + 0.15 * Math.max(0, legSwing[1 - i]!);
