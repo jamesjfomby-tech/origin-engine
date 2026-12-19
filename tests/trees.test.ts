@@ -22,7 +22,7 @@ test("every form is about a metre high, stands on the ground, and is cheap; the 
       assert.ok([...g.attributes.normal.array, ...g.attributes.position.array, ...g.attributes.color.array].every(Number.isFinite), shape);
     }
     const a = near.attributes.position.count / 3, b = simple.attributes.position.count / 3;
-    assert.ok(a < 1300, `${shape}: ${a} triangles`);
+    assert.ok(a < 1500, `${shape}: ${a} triangles`);
     assert.ok(b < 340 && b < a * 0.4, `${shape}: simple ${b} of ${a}`);
     const leaves = new Set([...near.attributes.aLeaf.array].map((v: number) => Math.floor(v)));
     assert.deepEqual([...leaves].sort(), shape === "conifer" ? [0, 2] : [0, 1], `${shape}: bark and leaves`);

@@ -177,10 +177,10 @@ export function treeGeometry(T: Three, form: TreeForm, detail: 0 | 1 = 1): any {
       m.tri(p, q, s, c, 1 + 0.9 * rnd(i * 90 + t), at, [shade(p), shade(q), shade(s)]);
     }
     heart.dispose();
-    const sprays = fine ? 26 : 0;
+    const sprays = fine ? 44 : 0;
     for (let j = 0; j < sprays; j++) {
       const h = 1 - ((j + 0.5) / sprays) * 1.75, t = j * 2.39996 + i, rr = Math.sqrt(Math.max(0, 1 - h * h)), d: RGB = [Math.cos(t) * rr, h * squash, Math.sin(t) * rr];
-      const base: RGB = [at[0] + d[0] * size * 0.6, at[1] + d[1] * size * 0.6, at[2] + d[2] * size * 0.6], len = size * (0.62 + 0.3 * rnd(i * 31 + j)), w = size * 0.36;
+      const base: RGB = [at[0] + d[0] * size * 0.6, at[1] + d[1] * size * 0.6, at[2] + d[2] * size * 0.6], len = size * (0.5 + 0.28 * rnd(i * 31 + j)), w = size * 0.25;
       const fall = weep ? -1.5 * (0.6 + rnd(j)) : 0.12, dir: RGB = [d[0], d[1] + fall, d[2]], tip: RGB = [base[0] + dir[0] * len * (weep ? 0.7 : 1), Math.max(0.05, base[1] + dir[1] * len), base[2] + dir[2] * len * (weep ? 0.7 : 1)];
       const s: RGB = [-Math.sin(t) * w, (rnd(j * 3 + i) - 0.5) * w, Math.cos(t) * w], mx = (q: number): RGB => [(base[0] + tip[0]) / 2 + s[0] * q, (base[1] + tip[1]) / 2 + s[1] * q + size * 0.06, (base[2] + tip[2]) / 2 + s[2] * q];
       const bright = 0.85 + 0.5 * Math.max(0, h) + 0.15 * rnd(j + i * 7), id = 1 + 0.9 * rnd(i * 57 + j);
