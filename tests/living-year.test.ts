@@ -36,6 +36,17 @@ test("A night under a full moon is clearly brighter than one without, and none f
   for (let p = 0; p < 1; p += 1 / 30) for (let h = 0; h < 24; h += 0.25) assert.ok(skyAt(h, { moon: p }).light >= 0.5, `phase ${p}, hour ${h}`);
 });
 
+/** What reaches level ground, with the colour of the light counted as an eye does. */
+function seen(s: ReturnType<typeof skyAt>): number {
+  const lum = (c: string) => [0.2126, 0.7152, 0.0722].reduce((n, k, i) => n + k * (parseInt(c.slice(1 + i * 2, 3 + i * 2), 16) / 255) ** 2.2, 0);
+  return lum(s.key.color) * s.key.intensity * Math.max(0, s.keyDirection[1]) + lum(s.hemi.sky) * s.hemi.intensity;
+}
+test("The darkest night still lights the ground as a plain night does, and a full moon does more", () => {
+  const plain = seen(skyAt(0));
+  for (let p = 0; p < 1; p += 1 / 30) for (const h of [20, 22, 0, 2, 4]) assert.ok(seen(skyAt(h, { moon: p })) > plain * 0.95, `phase ${p.toFixed(2)} at ${h}: ${seen(skyAt(h, { moon: p })).toFixed(2)} against ${plain.toFixed(2)}`);
+  assert.ok(seen(skyAt(0, { moon: 0.5 })) > 1.4 * seen(skyAt(0, { moon: 0 })));
+});
+
 test("The light of the night turns without a jump through a whole cycle, and noon does not know the moon", () => {
   const unit = (v: readonly number[]) => Math.hypot(...v);
   // At dusk the light swings from the sun to the night through the zenith: 0.3 in three minutes, moon or none.

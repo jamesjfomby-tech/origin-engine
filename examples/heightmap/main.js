@@ -490,7 +490,7 @@ async function bench() {
   const rec = { adoptMs, phases: {}, systems: {}, before };
   const frames = [];
   let last = null, killed = false;
-  if (Q.has("shot")) { if (Q.has("season")) { const [blossom, autumn, bare, snow] = Q.get("season").split(",").map(Number); host.forest.set({ blossom, autumn, bare, snow }); } if (Q.has("hour")) hour = +Q.get("hour"); if (Q.has("year")) host.setSeason(Q.get("year"), { now: true }); if (Q.has("weather")) host.set("weather", true); if (Q.has("at")) { [me.x, me.z, me.yaw] = Q.get("at").split(",").map(Number); } await settle(200); for (let i = 0; i < +(Q.get("run") ?? 0); i++) { clock += 1 / 60; drawRight(1 / 60); await new Promise(requestAnimationFrame); } step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
+  if (Q.has("shot")) { if (Q.has("season")) { const [blossom, autumn, bare, snow] = Q.get("season").split(",").map(Number); host.forest.set({ blossom, autumn, bare, snow }); } if (Q.has("hour")) hour = +Q.get("hour"); if (Q.has("year")) host.setSeason(Number(Q.get("year")) || Q.get("year"), { now: true }); if (Q.has("moon")) host.moon = +Q.get("moon"); if (Q.has("weather")) host.set("weather", true); if (Q.has("at")) { [me.x, me.z, me.yaw] = Q.get("at").split(",").map(Number); } await settle(200); for (let i = 0; i < +(Q.get("run") ?? 0); i++) { clock += 1 / 60; drawRight(1 / 60); await new Promise(requestAnimationFrame); } step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
   await settle(120);
   while (gates.some((g) => !g.gate.ready)) await settle(1);
   for (;;) {

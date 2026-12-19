@@ -177,13 +177,16 @@ export function skyAt(hour: number, options: { peak?: number; azimuth?: number; 
     keyIntensity += (0.5 + 2.3 * m.light - keyIntensity) * w;
     hemiIntensity += (2.25 - 0.25 * m.light - hemiIntensity) * w;
   }
+  // Starlight: without a bright moon the night sky itself is a paler blue, so the ground keeps the light a
+  // plain night had. `light` counts intensities; what an eye sees is their colour too.
+  const star = m ? w * (1 - 0.75 * m.light * Math.min(1, Math.max(0, m.elevation / 40))) : 0;
   return {
     hour: h,
     elevation,
     keyDirection,
     sunDirection: sun,
     key: { color: mixHex(k0.key[0], k1.key[0], t), intensity: keyIntensity, moon },
-    hemi: { sky: mixHex(k0.hemi[0], k1.hemi[0], t), ground: mixHex(k0.hemi[1], k1.hemi[1], t), intensity: hemiIntensity },
+    hemi: { sky: mixHex(mixHex(k0.hemi[0], k1.hemi[0], t), "#7f97d6", star), ground: mixHex(mixHex(k0.hemi[1], k1.hemi[1], t), "#46527a", star), intensity: hemiIntensity },
     fog: mixHex(k0.fog, k1.fog, t),
     sky: { top: mixHex(k0.sky[0], k1.sky[0], t), mid: mixHex(k0.sky[1], k1.sky[1], t), horizon: mixHex(k0.sky[2], k1.sky[2], t) },
     light: (keyIntensity + hemiIntensity) / GOLDEN,
