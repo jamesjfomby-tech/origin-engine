@@ -15,6 +15,7 @@ import { HOST_SYSTEMS, OriginHost } from "@origin-engine/browser/host";
 import { GenerationPool, registerSurface } from "@origin-engine/browser/workers";
 import { GRAZER, PERSON } from "@origin-engine/browser/characters";
 import { CoverageProbe } from "@origin-engine/browser/renderer";
+import { MEADOW_FLORA, VegetationProbe } from "@origin-engine/browser/vegetation";
 import * as ground from "./surface.js";
 import { createGame } from "./game.js";
 import { spawn } from "./spawn.js";
@@ -64,7 +65,11 @@ try {
     THREE, renderer, scene: right.scene, camera, surface, pool, budgetMs: 4, quality: ["high", "medium", "low", "essential"],
     lights: { sun: right.sun, sky: right.sky },
     systems: {
-      terrain: {}, canopy: {}, meadow: { radius: 96, bladesPerCell: 900 }, plants: { cellSize: ground.TREE_CELL },
+      terrain: {}, canopy: {}, meadow: {
+        radius: 96, bladesPerCell: 900,
+        // The film's flowers, each where it likes to grow. The sunflowers turn with the sun.
+        species: Object.fromEntries(MEADOW_FLORA.map(({ name, ...grows }) => [name, { ...grows, faceSun: name === "sunflower", casts: name === "sunflower" || name === "bush" }])),
+      }, plants: { cellSize: ground.TREE_CELL },
       water: { source: { cell: 8, extent: [-900, -1400, 900, 900], bodies: ground.LAKES.map(({ name, level, at }) => ({ name, level, at })) } },
       characters: { rigs: [PERSON, GRAZER], list: () => walkers, capacity: 64 },
       sky: {}, weather: { state: "rain" }, shadows: {}, post: {},
@@ -165,6 +170,55 @@ async function coverage(g, groundGroup) {
   renderer.setRenderTarget(null); renderer.setViewport(vp); renderer.setScissor(sc); renderer.setScissorTest(true);
   return v;
 }
+const plants = new VegetationProbe(host.backend, 480, 270);
+/** Share of the picture each species of the meadow has, from pixels. */
+function speciesShares() {
+  const view = host.system("meadow")?.floraView;
+  if (!view) return null;
+  const vp = renderer.getViewport(new THREE.Vector4()), sc = renderer.getScissor(new THREE.Vector4());
+  const v = plants.shares({ scene: right.scene, sky: host.dome }, camera, [...view.meshes.map((mesh) => ({ name: mesh.name, mesh }))]);
+  renderer.setRenderTarget(null); renderer.setViewport(vp); renderer.setScissor(sc); renderer.setScissorTest(true);
+  return v;
+}
+const SEASONS = { summer: {}, spring: { blossom: 0.5 }, autumn: { autumn: 1 }, winter: { bare: 1, snow: 0.6 } };
+/**
+ * The forest from 40 m up in each season: the mean colour of the trees against that of the far
+ * canopy, both lit by the scene's own light with nothing else drawn, and the forest's share of
+ * the surfaces seen between 320 m and 2 km.
+ */
+function forestSeasons() {
+  const near = host.group("plants"), far = host.group("canopy");
+  if (!near || !far) return null;
+  const vp = renderer.getViewport(new THREE.Vector4()), sc = renderer.getScissor(new THREE.Vector4()), size = [480, 270];
+  const target = new THREE.WebGLRenderTarget(...size, { type: THREE.FloatType }), cam = camera.clone(), out = {};
+  cam.aspect = size[0] / size[1]; cam.updateProjectionMatrix(); cam.position.set(me.x, ground.height(me.x, me.z) + 40, me.z); cam.rotation.set(-0.12, me.yaw, 0, "YXZ"); cam.updateMatrixWorld();
+  const world = { scene: right.scene, sky: host.dome };
+  const bands = plants.measure(world, cam, [near, far], 2048, [0, 320, 2000]);
+  const kept = { bg: right.scene.background, fog: right.scene.fog, tone: renderer.toneMapping, alpha: renderer.getClearAlpha(), auto: renderer.shadowMap.autoUpdate }, hidden = [];
+  renderer.shadowMap.autoUpdate = false;
+  renderer.setScissorTest(false);
+  right.scene.background = null; right.scene.fog = null; renderer.toneMapping = THREE.NoToneMapping; renderer.setClearAlpha(0);
+  const mean = (only) => {
+    for (const c of right.scene.children) if (c !== only && !c.isLight && c.visible) { c.visible = false; hidden.push(c); }
+    renderer.setRenderTarget(target); renderer.clear(); renderer.render(right.scene, cam);
+    const px = new Float32Array(size[0] * size[1] * 4), sum = [0, 0, 0]; let n = 0;
+    renderer.readRenderTargetPixels(target, 0, 0, ...size, px);
+    for (let i = 0; i < px.length; i += 4) if (px[i + 3] > 0.5) { n++; for (let k = 0; k < 3; k++) sum[k] += px[i + k]; }
+    for (const c of hidden.splice(0)) c.visible = true;
+    return { pixels: n, color: sum.map((v) => +(v / Math.max(1, n)).toFixed(4)) };
+  };
+  for (const [name, season] of Object.entries(SEASONS)) {
+    host.forest.set({ blossom: 0, autumn: 0, bare: 0, snow: 0, ...season });
+    const a = mean(near), b = mean(far), light = (c) => c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722, hue = (c) => { const l = c[0] + c[1] + c[2] || 1; return c.map((v) => v / l); };
+    const ha = hue(a.color), hb = hue(b.color);
+    out[name] = { near: a, far: b, lightRatio: +(light(b.color) / light(a.color)).toFixed(2), hueDistance: +Math.hypot(...ha.map((v, i) => v - hb[i])).toFixed(3) };
+  }
+  host.forest.set(SEASONS.summer); host.forest.set({ blossom: 0, autumn: 0, bare: 0, snow: 0 });
+  right.scene.background = kept.bg; right.scene.fog = kept.fog; renderer.toneMapping = kept.tone; renderer.setClearAlpha(kept.alpha); renderer.shadowMap.autoUpdate = kept.auto;
+  target.dispose();
+  renderer.setRenderTarget(null); renderer.setViewport(vp); renderer.setScissor(sc); renderer.setScissorTest(true);
+  return { forestShare: { to320m: bands[0].share, from320To2000m: bands[1].share }, seasons: out };
+}
 const gl = renderer.getContext();
 /** The right half's pixels, frozen in time. */
 function shot() {
@@ -180,7 +234,7 @@ async function bench() {
   const rec = { adoptMs, phases: {}, systems: {}, before };
   const frames = [];
   let last = null, killed = false;
-  if (Q.has("shot")) { await settle(120); step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
+  if (Q.has("shot")) { if (Q.has("season")) { const [blossom, autumn, bare, snow] = Q.get("season").split(",").map(Number); host.forest.set({ blossom, autumn, bare, snow }); } if (Q.has("at")) { [me.x, me.z, me.yaw] = Q.get("at").split(",").map(Number); } await settle(200); step(0); drawLeft(); drawRight(0.0001); window.__originBench = { ready: true }; return; }
   await settle(120);
   while (gates.some((g) => !g.gate.ready)) await settle(1);
   for (;;) {
@@ -196,12 +250,17 @@ async function bench() {
       f.groundRight = await coverage(right, host.group("terrain") ?? right.own.terrain);
       f.grassLeft = 1 - left.grassMissing(me.x, me.z);
       f.grassRight = host.system("meadow")?.field.coverage(me.x, me.z, 30) ?? null;
+      f.floraRight = host.system("meadow")?.flora?.coverage(me.x, me.z, 30) ?? null;
+      f.species = speciesShares();
       last = null; // reading pixels is not the game's frame
     }
     frames.push(f);
     if (route.i === ROUTE.length - 1 && route.t >= p.s) break;
   }
   rec.frames = frames;
+  [me.x, me.z, me.yaw] = [-240, -20, 0]; me.speed = 0; step(0);
+  await settle(150); // a wood of both kinds
+  rec.forest = forestSeasons();
   rec.report = host.report();
   rec.log = host.log;
   // Quality changes, before the switches below take systems down (what they build again compiles again).

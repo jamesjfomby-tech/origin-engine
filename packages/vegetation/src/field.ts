@@ -363,3 +363,22 @@ export class GrassField {
     }
   }
 }
+
+/**
+ * Instances for tufts in place of single blades (slice 58): each "blade" of a cell is a small clump,
+ * 0.3 to 0.6 m high, in the colour of the ground it stands on, so a meadow has no seam where its
+ * blades end. Built by a worker or by the page, the same either way.
+ */
+export function tuftInstances(
+  blades: Float32Array, count: number, color: (x: number, y: number, z: number) => [number, number, number], palette: readonly (readonly number[])[],
+): { matrices: Float32Array; tints: Float32Array } {
+  const m = new Float32Array(count * 16), t = new Float32Array(count * 3), n = palette.length;
+  for (let i = 0; i < count; i++) {
+    const b = i * 5, x = blades[b]!, y = blades[b + 1]!, z = blades[b + 2]!, k = (blades[b + 3]! - 0.6) / 0.8, turn = blades[b + 4]! * 5.7;
+    const w = 0.72 + 0.45 * k, h = 0.26 + 0.3 * k * k + 0.05 * Math.sin(x * 0.23 + z * 0.17), c = Math.cos(turn) * w, s = Math.sin(turn) * w, o = i * 16;
+    m[o] = c; m[o + 2] = -s; m[o + 5] = h; m[o + 8] = s; m[o + 10] = c; m[o + 12] = x; m[o + 13] = y - 0.02; m[o + 14] = z; m[o + 15] = 1;
+    const g = color(x, y, z), p = palette[Math.min(n - 1, Math.floor(k * n))]!, light = 1.5 + 0.35 * k;
+    for (let j = 0; j < 3; j++) t[i * 3 + j] = g[j]! * light * 0.72 + p[j]! * 0.28;
+  }
+  return { matrices: m, tints: t };
+}

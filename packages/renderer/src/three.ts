@@ -334,8 +334,9 @@ export class ThreeBackend {
     };
   }
 
-  grassView(world: ThreeWorld, source: { cells: Map<string, GrassCell>; radius?: number }): GrassView {
-    return new GrassView(this, world, source, this.bladeGeometry, this.grassMaterial);
+  /** `style`: other blades than the built-in ones, such as the host's tufts (meadow.ts). */
+  grassView(world: ThreeWorld, source: { cells: Map<string, GrassCell>; radius?: number }, style: GrassStyle = {}): GrassView {
+    return new GrassView(this, world, source, style.blade ?? this.bladeGeometry, style.material ?? this.grassMaterial, style);
   }
 
   terrainMeshView(world: ThreeWorld): TerrainMeshView {
@@ -399,6 +400,15 @@ export class LadderView {
   }
 }
 
+export interface GrassStyle {
+  blade?: any;
+  material?: any;
+  /** A cheaper blade for cells beyond a distance, m. */
+  far?: { blade: any; beyond: number };
+  /** Instance data for a cell made on the page; a worker's cells bring their own. */
+  instances?: (cell: GrassCell) => { matrices: Float32Array; tints: Float32Array };
+}
+
 export class GrassView {
   readonly meshes = new Map<string, any>();
   private b: ThreeBackend;
@@ -406,12 +416,14 @@ export class GrassView {
   private source: { cells: Map<string, GrassCell>; radius?: number };
   private blade: any;
   private material: any;
+  private style: GrassStyle;
   created = 0;
   /** Blades the last sync would draw at full density (the thinning-independent load). */
   lastFull = 0;
 
-  constructor(b: ThreeBackend, world: ThreeWorld, source: { cells: Map<string, GrassCell>; radius?: number }, blade: any, material: any) {
+  constructor(b: ThreeBackend, world: ThreeWorld, source: { cells: Map<string, GrassCell>; radius?: number }, blade: any, material: any, style: GrassStyle = {}) {
     this.b = b;
+    this.style = style;
     this.world = world;
     this.source = source;
     this.blade = blade;
@@ -444,8 +456,9 @@ export class GrassView {
       let m = this.meshes.get(key);
       if (!m) {
         m = new T.InstancedMesh(this.blade, this.material, c.count);
-        const matrices = c.matrices ?? bladeMatrices(c.blades, c.count);
-        const tints = c.tints ?? bladeTints(c.blades, c.count, this.b.tintPalette);
+        const made = c.matrices && c.tints ? null : this.style.instances?.(c);
+        const matrices = c.matrices ?? made?.matrices ?? bladeMatrices(c.blades, c.count);
+        const tints = c.tints ?? made?.tints ?? bladeTints(c.blades, c.count, this.b.tintPalette);
         m.instanceMatrix = new T.InstancedBufferAttribute(matrices, 16);
         m.instanceColor = new T.InstancedBufferAttribute(tints, 3);
         m.userData.born = c.born;
@@ -459,6 +472,12 @@ export class GrassView {
       const dz = (c.cz + 0.5) * cellSize - pz;
       m.visible = dx * dx + dz * dz <= far2;
       if (!m.visible) continue;
+      const far = this.style.far;
+      if (far) {
+        // 2 m of play, so a cell on the line does not change its blades every frame.
+        const d = Math.hypot(dx, dz), was = m.geometry === far.blade;
+        m.geometry = d > far.beyond + (was ? -2 : 2) ? far.blade : this.blade;
+      }
       m.count = dx * dx + dz * dz > r2 ? Math.max(1, (m.userData.full * thin!.keep) | 0) : m.userData.full;
       visible += m.count;
       full += m.userData.full;

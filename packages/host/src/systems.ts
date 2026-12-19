@@ -4,11 +4,15 @@
  * packages/renderer.
  */
 import { HorizonLadder } from "../../terrain/src/horizon.ts";
-import { GrassField } from "../../vegetation/src/field.ts";
-import { canopyShell, PlantField, type ForestSpec } from "../../vegetation/src/plants.ts";
+import { GrassField, tuftInstances } from "../../vegetation/src/field.ts";
+import { FloraField, type FloraSpecies } from "../../vegetation/src/flora.ts";
+import { canopyShell, PLANT_KINDS, PlantField, type ForestSpec } from "../../vegetation/src/plants.ts";
 import { WaterMap, type WaterSpec } from "../../water/src/index.ts";
-import { WEATHER_LEVELS, CHARACTER_LEVELS, PLANT_LEVELS, POST_LEVELS, SHADOW_LEVELS, WATER_LEVELS, type EffectLevel, type PlantLevel } from "../../renderer/src/visual.ts";
+import { WEATHER_LEVELS, CHARACTER_LEVELS, FLORA_LEVELS, PLANT_LEVELS, POST_LEVELS, SHADOW_LEVELS, WATER_LEVELS, type EffectLevel, type PlantLevel } from "../../renderer/src/visual.ts";
 import { CanopyView, PlantView } from "../../renderer/src/plants.ts";
+import type { TreeModel } from "../../renderer/src/trees.ts";
+import { shedding } from "../../workers/src/jobs.ts";
+import { FloraView, grassTufts, MeadowLook, type FloraModel } from "../../renderer/src/meadow.ts";
 import { WaterView, type WaterSource, type WaterViewOptions } from "../../renderer/src/water.ts";
 import { WeatherView } from "../../renderer/src/weather.ts";
 import { CharacterView } from "../../renderer/src/characters.ts";
@@ -50,9 +54,20 @@ export interface SystemConfigs {
   /** Ground to the horizon. The defaults reach 2 km. */
   terrain?: { levels?: number; gridCells?: number; baseSpacing?: number; /** A lit material with vertex colours; default Lambert. */ material?: any };
   /** Resident grass. */
-  meadow?: { radius?: number; cellSize?: number; bladesPerCell?: number; seed?: number };
+  meadow?: {
+    radius?: number; cellSize?: number; bladesPerCell?: number; seed?: number;
+    /**
+     * The plants between the blades, by name: what they look like and, unless the surface has a
+     * flora() of its own, where they grow. MEADOW_FLORA holds the built-in ones.
+     */
+    species?: Record<string, FloraModel & Partial<Omit<FloraSpecies, "name">>>;
+    /** How far from the traveler they are kept, m. */
+    floraRadius?: number;
+    /** False where a game draws its own blades or wants none. */
+    blades?: boolean;
+  };
   /** Trees, bushes and ferns. A surface with trees() places its own trees; cellSize is then its cell. */
-  plants?: { forest?: ForestSpec; radius?: number; cellSize?: number; perCell?: { trees: number; bushes: number; ferns: number }; exclude?: (x: number, z: number) => boolean; /** The ground with digs applied, where a game has them. */ ground?: (x: number, z: number) => number };
+  plants?: { forest?: ForestSpec; radius?: number; cellSize?: number; perCell?: { trees: number; bushes: number; ferns: number }; exclude?: (x: number, z: number) => boolean; /** The ground with digs applied, where a game has them. */ ground?: (x: number, z: number) => number; /** Tree models by name: the engine's "conifer" and "broadleaf" replaced, or kinds of the game's own for its trees() to name. */ models?: Record<string, TreeModel> };
   /** The forest beyond the plant models: from the same forest field, or from the game's density of "tree". */
   canopy?: { forest?: ForestSpec; exclude?: (x: number, z: number) => boolean; levels?: number; baseSpacing?: number; /** Where it starts while the plants are off, m. */ from?: number };
   water?: { source: WaterSource | WaterSpec } & Omit<WaterViewOptions, "nearDetail">;
@@ -70,7 +85,13 @@ const at = <L extends EffectLevel>(levels: readonly L[], n: number): L => levels
 export const MEADOW_LEVELS = [undefined, { radius: 64, keep: 0.7 }, { radius: 48, keep: 0.5 }, { radius: 32, keep: 0.35 }, { radius: 24, keep: 0.2 }] as const;
 
 export interface TerrainSystem extends HostSystem { ladder: HorizonLadder }
-export interface MeadowSystem extends HostSystem { field: GrassField }
+export interface MeadowSystem extends HostSystem {
+  field: GrassField;
+  flora: FloraField | null;
+  floraView: FloraView | null;
+  /** Wind, wet, night, season tint and the places kept clear: a game sets these as it likes. */
+  look: MeadowLook;
+}
 export interface PlantsSystem extends HostSystem { field: PlantField; view: PlantView }
 export interface CanopySystem extends HostSystem { ladder: HorizonLadder; view: CanopyView }
 export interface WaterSystem extends HostSystem { map: WaterSource; view: WaterView }
@@ -114,12 +135,12 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
 
   canopy(host, world): CanopySystem {
     const c = host.config.canopy!, r = host.backend.renderer, clipping = r.localClippingEnabled;
-    const shell = canopyShell(c.forest ?? ((x, z) => host.surface.species("tree", x, z)), host.surface.height, c.exclude), p = host.last;
+    const shell = canopyShell(c.forest ?? ((x, z) => host.surface.species("tree", x, z)), host.surface.height, c.exclude, undefined, shedding(host.surface, c.forest), c.forest ? null : host.surface.canopy), p = host.last;
     const ladder = new HorizonLadder(p.x, p.z, { height: shell.height, color: shell.color, levels: c.levels ?? 4, gridCells: 64, baseSpacing: c.baseSpacing ?? 16,
       // A worker does not know the game's excluded places, so with those the shell is built here.
       builder: c.exclude ? undefined : host.pool?.canopyBuilder(host.surfaceRef, c.forest),
     });
-    const view = new CanopyView(host.backend, world, ladder);
+    const view = new CanopyView(host.backend, world, ladder, host.forest);
     return {
       ladder, view,
       frame(f, ms) {
@@ -144,25 +165,48 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
     const c = host.config.meadow!, s = host.surface, cellSize = c.cellSize ?? 16, seed = c.seed ?? 1;
     const field = new GrassField({
       radius: c.radius ?? 96, cellSize, bladesPerCell: c.bladesPerCell ?? 160, seed, height: s.height, density: s.density,
-      builder: host.pool?.grassBuilder(host.surfaceRef, cellSize, seed, host.backend.tintPalette),
+      builder: host.pool?.grassBuilder(host.surfaceRef, cellSize, seed, host.backend.tintPalette, true),
     });
-    const view = host.backend.grassView(world, field);
+    const look = new MeadowLook(host.THREE), blades = c.blades !== false, tufts = grassTufts(host.THREE, look, host.backend.backend === "webgpu");
+    const view = host.backend.grassView(world, field, {
+      blade: tufts.blade, material: tufts.material, far: { blade: tufts.far, beyond: 34 },
+      instances: (cell) => tuftInstances(cell.blades, cell.count, s.color, host.backend.tintPalette),
+    });
+    look.uniforms.mBlades!.value = field.radius;
+    const given = Object.entries(c.species ?? {}), names = given.map(([n]) => n);
+    // With a flora() of its own the game says where; the species then only say how they look.
+    const species: FloraSpecies[] = s.flora ? [] : given.filter(([, d]) => d.perCell && d.height).map(([name, { geometry: _g, material: _m, casts: _c, faceSun: _f, ...d }]) => ({ name, ...d }) as FloraSpecies);
+    const recipe = { cellSize, seed, species, names };
+    const flora = names.length && (s.flora || species.length)
+      ? new FloraField({ ...recipe, height: s.height, density: s.density, sites: s.flora }, c.floraRadius ?? 96, host.pool?.floraBuilder(host.surfaceRef, recipe))
+      : null;
+    const floraView = flora ? new FloraView(host.backend, world, flora, c.species!, look) : null;
     let drawn = 0, level = 0;
     return {
-      field,
+      field, flora, floraView, look,
+      get reason() { return floraView?.mode === "plain" ? floraView.reason : undefined; },
       frame(f, ms) {
-        host.backend.setWindTime(f.time);
-        field.update(f.x, f.z, { maxCells: 6, maxMs: Math.min(ms, 1.5) }, f.vx, f.vz);
-        drawn = view.sync(f.x, f.z, cellSize, at(MEADOW_LEVELS as any, level) as any);
+        const left = Math.min(ms, 1.5), start = performance.now();
+        if (blades) {
+          field.update(f.x, f.z, { maxCells: 6, maxMs: flora ? left * 0.6 : left }, f.vx, f.vz);
+          drawn = view.sync(f.x, f.z, cellSize, at(MEADOW_LEVELS as any, level) as any);
+        }
+        const sun = host.lights.sun.position, to = host.lights.sun.target.position;
+        look.frame(f, { yaw: Math.atan2(sun.x - to.x, sun.z - to.z), elevation: host.on("sky") ? host.sky.elevation : undefined });
+        if (!flora) return;
+        flora.update(f.x, f.z, { maxCells: 6, maxMs: Math.max(0.2, left - (performance.now() - start)) });
+        floraView!.sync(f.x, f.z);
       },
-      stage: (x, z, r) => field.stage(x, z, Math.min(r, field.radius)),
-      staged: (x, z, r) => field.coverage(x, z, Math.min(r, field.radius)),
-      unstage: () => field.unstage(),
-      level: (n) => void (level = n),
-      stats: () => ({ ...field.stats(), drawn, offThread: field.generatedOffThread }),
+      stage(x, z, r) { if (blades) field.stage(x, z, Math.min(r, field.radius)); flora?.stage(x, z, Math.min(r, flora.radius)); },
+      staged: (x, z, r) => Math.min(blades ? field.coverage(x, z, Math.min(r, field.radius)) : 1, flora ? flora.coverage(x, z, Math.min(r, flora.radius)) : 1),
+      unstage() { field.unstage(); flora?.unstage(); },
+      level(n) { level = n; floraView?.setLevel(at(FLORA_LEVELS, n)); },
+      stats: () => ({ ...field.stats(), drawn, offThread: field.generatedOffThread, flora: flora && { ...flora.stats(), offThread: flora.madeOffThread, instances: floraView!.instances() } }),
       dispose() {
         for (const m of view.meshes.values()) m.dispose();
         view.meshes.clear();
+        for (const x of [tufts.blade, tufts.far, tufts.material]) x.dispose();
+        floraView?.dispose();
       },
     };
   },
@@ -171,13 +215,13 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
     const c = host.config.plants!, s = host.surface, forest = c.forest ?? NO_FOREST, cellSize = c.cellSize ?? 32;
     // Without a forest of the engine's, only what the game's surface places grows.
     const perCell = c.perCell ?? { trees: c.forest ? 18 : 0, bushes: 8, ferns: 20 };
-    const game = "game" in host.surfaceRef;
+    const game = "game" in host.surfaceRef, kinds = [...PLANT_KINDS, ...Object.keys(c.models ?? {}).filter((k) => !(PLANT_KINDS as readonly string[]).includes(k))];
     const field = new PlantField({
       forest, radius: c.radius ?? 320, cellSize, perCell, height: s.height, exclude: c.exclude, ground: c.ground,
-      sites: s.trees ?? undefined, species: game ? s.species : undefined,
-      builder: host.pool?.plantBuilder(host.surfaceRef, { forest, cellSize, perCell }),
+      sites: s.trees ?? undefined, species: game ? s.species : undefined, kinds,
+      builder: host.pool?.plantBuilder(host.surfaceRef, { forest, cellSize, perCell, kinds }),
     });
-    const view = new PlantView(host.backend, world, field, { casts: true });
+    const view = new PlantView(host.backend, world, field, { casts: true, models: c.models, look: host.forest });
     view.setLevel(PLANT_LEVELS[0]!);
     return {
       field, view,
@@ -325,7 +369,7 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
     const before = { enabled: sm?.enabled, type: sm?.type, casts: sun.castShadow };
     const rig = new SunShadows(host.backend, { ...world, sky: null, sunLight: sun } as ThreeWorld, host.camera, { ...host.config.shadows, keepFlags: true });
     if (rig.mode === "cascades") sun.castShadow = false;
-    const groups = () => (["terrain", "canopy", "plants", "characters"] as const).map((n) => host.group(n));
+    const groups = () => [...(["terrain", "canopy", "plants", "characters"] as const).map((n) => host.group(n)), host.system<MeadowSystem>("meadow")?.floraView?.group];
     let on = false;
     return {
       reason: rig.mode === "cascades" ? undefined : rig.reason,

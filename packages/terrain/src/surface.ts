@@ -92,6 +92,34 @@ export interface PlantSite {
   phase?: number;
 }
 
+/** One low plant, stone or fallen leaf a game places itself (slice 58). `species` is one of its flora names. */
+export interface FloraSite {
+  species: string;
+  x: number;
+  z: number;
+  y?: number;
+  /** Size, m: the model is about one unit wide, high and deep. */
+  width: number;
+  height: number;
+  depth?: number;
+  yaw?: number;
+  /** 0 to 1: sets it apart from its neighbours; the highest go first at a lower detail level. */
+  phase?: number;
+  /** Linear RGB, multiplied with the model's own. */
+  color?: readonly [number, number, number];
+  /** Drawn to this distance, m. */
+  range?: number;
+  /** Only there when the ground is wet. */
+  wetOnly?: boolean;
+  /** Shines at night. */
+  glow?: boolean;
+  /** 0 stands still in the wind. */
+  flex?: number;
+  /** Rise of the ground per metre, so a wide plant lies on a slope. */
+  slopeX?: number;
+  slopeZ?: number;
+}
+
 /**
  * A game's own ground, as a plain ES module (slice 54): the game's terrain code, not a spec of
  * ours. The same module is imported by the page and by the game's worker, and every function
@@ -101,10 +129,16 @@ export interface GameSurface {
   height(x: number, z: number): number;
   /** Linear RGB of the ground at a point. */
   color(x: number, y: number, z: number): [number, number, number];
-  /** How densely a species grows, 0 (bare) to 1. Asked for "grass", "bush", "fern" and, for the far forest, "tree". Default: 1 for grass, 0 for the rest. */
+  /** How densely a species grows, 0 (bare) to 1. Asked for "grass", "bush", "fern" and, for the far forest, "tree" and, with sheds, "deciduous": the share of its trees that lose their leaves. Default: 1 for grass, 0 for the rest. */
   density?(species: string, x: number, z: number): number;
+  /** Linear RGB of the far forest, for a game whose trees are not green. Red above half of green is read as trees that shed. Default: by the share of deciduous trees. */
+  canopy?(x: number, z: number): readonly [number, number, number];
+  /** True when density() answers for "deciduous". */
+  sheds?: boolean;
   /** The trees of one cell, placed by the game. Cells are the plant field's cells. */
   trees?(cx: number, cz: number): readonly PlantSite[];
+  /** Everything of one meadow cell but the blades, placed by the game. Cells are the meadow's cells. */
+  flora?(cx: number, cz: number): readonly FloraSite[];
 }
 
 /** Names a game surface in a job: a module cannot be sent to a worker, its name can. */
@@ -122,6 +156,9 @@ export interface ResolvedSurface {
   density(x: number, z: number): number;
   species(name: string, x: number, z: number): number;
   trees: ((cx: number, cz: number) => readonly PlantSite[]) | null;
+  flora: ((cx: number, cz: number) => readonly FloraSite[]) | null;
+  sheds: boolean;
+  canopy: ((x: number, z: number) => readonly [number, number, number]) | null;
 }
 
 /** A game module with its defaults filled in. Throws with the missing name if it is not a surface. */
@@ -134,5 +171,8 @@ export function gameSurface(module: GameSurface): ResolvedSurface {
     density: (x, z) => species("grass", x, z),
     species,
     trees: module.trees ? (cx, cz) => module.trees!(cx, cz) : null,
+    sheds: !!module.sheds && !!module.density,
+    canopy: module.canopy ? (x, z) => module.canopy!(x, z) : null,
+    flora: module.flora ? (cx, cz) => module.flora!(cx, cz) : null,
   };
 }

@@ -23,7 +23,7 @@ export const ENTRIES: Record<string, string[]> = {
   experience: ["device", "perceptual", "moments", "zones", "governor", "quality-names", "idle", "ambience", "spatial", "input", "ui"].map((f) => `experience/src/${f}`),
   save: ["experience/src/save"],
   terrain: ["terrain/src/height", "terrain/src/horizon", "terrain/src/surface"],
-  vegetation: ["vegetation/src/field", "vegetation/src/plants", "renderer/src/plants"],
+  vegetation: ["vegetation/src/field", "vegetation/src/plants", "vegetation/src/flora", "renderer/src/plants", "renderer/src/meadow", "renderer/src/trees"],
   water: ["water/src/index", "water/src/flood", "renderer/src/water"],
   sky: ["lighting/src/index", "lighting/src/lights", "renderer/src/look", "renderer/src/lights"],
   weather: ["lighting/src/weather", "renderer/src/weather"],

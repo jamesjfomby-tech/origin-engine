@@ -17,7 +17,7 @@
  * (`shared: true`), which both threads see, instead of buffers handed over. It falls back to
  * transfers by itself: the results are the same either way.
  */
-import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderJob, LadderKind, LadderResult, MaskJob, PlantsJob, PlantsResult, SurfaceJob, VoxelJob, VoxelResult } from "./jobs.ts";
+import type { GenerationJob, GenerationResult, GrassJob, GrassResult, LadderJob, LadderKind, LadderResult, MaskJob, PlantsJob, FloraJob, PlantsResult, SurfaceJob, VoxelJob, VoxelResult } from "./jobs.ts";
 import { editedHeight, expectedGroundMask, type RayCamera, type VoxelEdit, type VoxelSpec } from "../../voxel/src/field.ts";
 import { fieldFor } from "../../voxel/src/mesh.ts";
 import type { VoxelChunkJob } from "../../voxel/src/world.ts";
@@ -199,7 +199,7 @@ export class GenerationPool {
   }
 
   /** Queue a job. Lower priority runs first. Returns the job id. */
-  submit(job: Omit<LadderJobInput, "id"> | Omit<GrassJob, "id"> | Omit<PlantsJob, "id"> | Omit<VoxelJob, "id"> | Omit<MaskJob, "id"> | Omit<SurfaceJob, "id">, priority = 0): number {
+  submit(job: Omit<LadderJobInput, "id"> | Omit<GrassJob, "id"> | Omit<PlantsJob, "id"> | Omit<FloraJob, "id"> | Omit<VoxelJob, "id"> | Omit<MaskJob, "id"> | Omit<SurfaceJob, "id">, priority = 0): number {
     const full = { ...job, id: this.nextId++, ...(this.shared ? { shared: true } : {}) } as GenerationJob;
     this.stats.submitted++;
     if (!this.healthy) {
@@ -277,13 +277,18 @@ export class GenerationPool {
   }
 
   /** Builder for GrassField({ builder }). Pass a tint palette to get instance data too. */
-  grassBuilder(surface: WorldSpec, cellSize: number, seed: number, tints?: number[][]): GrassBuilderAdapter {
-    return new GrassBuilderAdapter(this, surface, cellSize, seed, tints);
+  grassBuilder(surface: WorldSpec, cellSize: number, seed: number, tints?: number[][], tufts = false): GrassBuilderAdapter {
+    return new GrassBuilderAdapter(this, surface, cellSize, seed, tints, tufts);
   }
 
   /** Builder for PlantField({ builder }). Give the field the same forest, cell size and counts. */
-  plantBuilder(surface: WorldSpec, recipe: Pick<PlantsJob, "cellSize" | "perCell"> & { forest: ForestSpec }): PlantBuilderAdapter {
+  plantBuilder(surface: WorldSpec, recipe: Pick<PlantsJob, "cellSize" | "perCell" | "kinds"> & { forest: ForestSpec }): PlantBuilderAdapter {
     return new PlantBuilderAdapter(this, surface, recipe);
+  }
+
+  /** Builder for FloraField({ builder }). */
+  floraBuilder(surface: WorldSpec, recipe: Pick<FloraJob, "cellSize" | "seed" | "species" | "names">): FloraBuilderAdapter {
+    return new FloraBuilderAdapter(this, surface, recipe);
   }
 
   /**
@@ -348,7 +353,9 @@ export class GrassBuilderAdapter {
   private cellSize: number;
   private seed: number;
   private tints?: number[][];
-  constructor(pool: GenerationPool, surface: WorldSpec, cellSize: number, seed: number, tints?: number[][]) {
+  private tufts: boolean;
+  constructor(pool: GenerationPool, surface: WorldSpec, cellSize: number, seed: number, tints?: number[][], tufts = false) {
+    this.tufts = tufts;
     this.pool = pool;
     this.surface = surface;
     this.cellSize = cellSize;
@@ -359,7 +366,7 @@ export class GrassBuilderAdapter {
     return this.pool.healthy;
   }
   request(cx: number, cz: number, bladesPerCell: number, priority = 0): void {
-    this.pool.submit({ kind: "grass", surface: this.surface, cx, cz, cellSize: this.cellSize, bladesPerCell, seed: this.seed, tints: this.tints }, priority);
+    this.pool.submit({ kind: "grass", surface: this.surface, cx, cz, cellSize: this.cellSize, bladesPerCell, seed: this.seed, tints: this.tints, ...(this.tufts ? { tufts: true } : {}) }, priority);
   }
   collect(): GrassResult[] {
     return this.pool.take("grass");
@@ -372,8 +379,8 @@ export class GrassBuilderAdapter {
 export class PlantBuilderAdapter {
   private pool: GenerationPool;
   private surface: WorldSpec;
-  private recipe: Pick<PlantsJob, "cellSize" | "perCell" | "forest">;
-  constructor(pool: GenerationPool, surface: WorldSpec, recipe: Pick<PlantsJob, "cellSize" | "perCell" | "forest">) {
+  private recipe: Pick<PlantsJob, "cellSize" | "perCell" | "forest" | "kinds">;
+  constructor(pool: GenerationPool, surface: WorldSpec, recipe: Pick<PlantsJob, "cellSize" | "perCell" | "forest" | "kinds">) {
     this.pool = pool;
     this.surface = surface;
     this.recipe = recipe;
@@ -389,6 +396,29 @@ export class PlantBuilderAdapter {
   }
   failed(): { cx: number; cz: number }[] {
     return this.pool.takeLost("plants");
+  }
+}
+
+export class FloraBuilderAdapter {
+  private pool: GenerationPool;
+  private surface: WorldSpec;
+  private recipe: Pick<FloraJob, "cellSize" | "seed" | "species" | "names">;
+  constructor(pool: GenerationPool, surface: WorldSpec, recipe: Pick<FloraJob, "cellSize" | "seed" | "species" | "names">) {
+    this.pool = pool;
+    this.surface = surface;
+    this.recipe = recipe;
+  }
+  get healthy(): boolean {
+    return this.pool.healthy;
+  }
+  request(cx: number, cz: number, priority: number): void {
+    this.pool.submit({ kind: "flora", surface: this.surface, cx, cz, ...this.recipe }, priority);
+  }
+  collect(): PlantsResult<"flora">[] {
+    return this.pool.take("flora");
+  }
+  failed(): { cx: number; cz: number }[] {
+    return this.pool.takeLost("flora");
   }
 }
 
