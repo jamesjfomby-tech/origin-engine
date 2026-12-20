@@ -89,7 +89,8 @@ export class SunShadows {
   level: ShadowLevel | null = null;
   private b: ThreeBackend;
   private world: ThreeWorld;
-  private camera: any;
+  /** Set before setLevel(): the cascades are cut for this camera. */
+  camera: any;
   private csm: any = null;
   private options: Required<ShadowOptions>;
   private adopted = new Map<any, Hooked>();

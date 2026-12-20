@@ -10,6 +10,9 @@
  *  - Every system draws in a named group of its own ("origin terrain", "origin meadow", …) and has
  *    its own switch. A system that is off costs nothing: it is built when it is first switched on
  *    and taken down when it is switched off.
+ *  - A system can also be paused (pause()): hidden and idle, its meshes, textures and shaders kept,
+ *    and the game's lights, fog and shadows put back. It is on again within a frame, for a door
+ *    the player goes in and out of. Switching it off is what frees its memory.
  *  - The game's property stays the game's. The renderer's settings, the scene's fog and background
  *    and the game's lights are put back when the system that needed them goes off, and renderer
  *    state a draw touches is put back after the draw.
@@ -99,6 +102,8 @@ export interface HostOptions {
 
 export interface SystemReport {
   on: boolean;
+  /** Off for now, with everything it built kept: see pause(). */
+  paused: boolean;
   /** Why it is off, or what it fell back to. */
   reason: string;
   failed: boolean;
@@ -113,6 +118,8 @@ interface Slot {
   system: HostSystem | null;
   group: any;
   report: SystemReport;
+  /** The detail level it was last given. */
+  level: number;
 }
 
 const clock = () => performance.now();
@@ -206,7 +213,7 @@ export class OriginHost {
     this.last = { dtMs: 0, time: 0, n: 0, x: p.x, y: p.y, z: p.z, vx: 0, vz: 0, speed: 0, mounted: false, hour: 12 };
     for (const name of HOST_SYSTEMS) {
       const configured = !!this.config[name];
-      this.slots.set(name, { system: null, group: null, report: { on: false, reason: configured ? "Not switched on." : "Not set up by the game.", failed: false, buildMs: 0, ms: 0, maxMs: 0, stats: {} } });
+      this.slots.set(name, { system: null, group: null, level: -1, report: { on: false, paused: false, reason: configured ? "Not switched on." : "Not set up by the game.", failed: false, buildMs: 0, ms: 0, maxMs: 0, stats: {} } });
     }
     for (const name of HOST_SYSTEMS) if (this.config[name] && (o.on ? o.on[name] : true)) this.set(name, true);
   }
@@ -215,12 +222,49 @@ export class OriginHost {
     return this.slots.get(name)!.report.on;
   }
 
-  /** The group a system draws in, while it is on. */
+  /** Whether it is paused: not drawing, and ready to go on in a frame. */
+  paused(name: HostSystemName): boolean {
+    return this.slots.get(name)!.report.paused;
+  }
+
+  /**
+   * Stop systems for a while and keep what they built: below ground, in a menu, through a doorway.
+   * A paused system draws nothing, does no work and gives the game its lights, fog and shadows back;
+   * on() says false and the game is told, as when it goes off. set(name, true) goes on where it was,
+   * without building or compiling again; set(name, false) frees it.
+   */
+  pause(names: HostSystemName | Iterable<HostSystemName>, reason = "Paused by the game."): void {
+    const all = new Set(typeof names === "string" ? [names] : names);
+    // Last first: shadows and weather work on what the sky and the look have set.
+    for (const name of [...HOST_SYSTEMS].reverse()) {
+      const slot = this.slots.get(name)!;
+      if (!all.has(name) || !slot.report.on) continue;
+      slot.report = { ...slot.report, on: false, paused: true, reason };
+      slot.group.visible = false;
+      this.guard(name, slot, (s) => s.pause?.());
+      if (slot.system) this.note(name, false, reason);
+    }
+  }
+
+  private resume(name: HostSystemName, slot: Slot, reason: string): boolean {
+    slot.report = { ...slot.report, on: true, paused: false, reason: slot.system!.reason ?? reason };
+    slot.group.visible = true;
+    this.guard(name, slot, (s) => {
+      s.resume?.();
+      if (slot.level !== this.level) s.level?.(this.level);
+    });
+    slot.level = this.level;
+    if (!slot.system) return false;
+    this.note(name, true, reason);
+    return true;
+  }
+
+  /** The group a system draws in, while it is on or paused. */
   group(name: HostSystemName): any | null {
     return this.slots.get(name)?.group ?? null;
   }
 
-  /** The running system, for its own controls (views, fields, maps). */
+  /** The running or paused system, for its own controls (views, fields, maps). */
   system<T extends HostSystem = HostSystem>(name: HostSystemName): T | null {
     return (this.slots.get(name)?.system as T) ?? null;
   }
@@ -229,14 +273,15 @@ export class OriginHost {
   set(name: HostSystemName, on: boolean, reason = on ? "Switched on by the game." : "Switched off by the game."): boolean {
     const slot = this.slots.get(name);
     if (!slot) throw new Error(`There is no system called "${name}".`);
-    if (slot.report.on === on || this.disposed) return slot.report.on;
+    if (this.disposed || (slot.report.on === on && !slot.report.paused)) return slot.report.on;
     // Small lights go into a material before the sun's shadows do: the shadows step aside for them.
     if (name === "look" && this.config.look && this.on("shadows")) {
-      this.set("shadows", false, "Making room for the look.");
+      this.pause("shadows", "Making room for the look.");
       const now = this.set(name, on, reason);
       this.set("shadows", true);
       return now;
     }
+    if (on && slot.report.paused) return this.resume(name, slot, reason);
     if (!on) {
       this.takeDown(name, slot, reason, false);
       return false;
@@ -253,13 +298,14 @@ export class OriginHost {
     try {
       slot.system = BUILDERS[name](this, this.worldFor(name, group));
       slot.system.level?.(this.level);
+      slot.level = this.level;
       // Rain may begin later: what can get wet is made ready now, so the weather's first drop compiles nothing.
       if (this.config.weather && this.backend.backend === "webgl2" && (name === "terrain" || name === "plants" || name === "canopy")) wetAll(group, wetUniforms(T, this.scene), () => (name === "terrain" ? "ground" : "foliage"));
     } catch (error) {
       this.takeDown(name, slot, `Could not start: ${(error as Error).message}`, true);
       return false;
     }
-    slot.report = { on: true, reason: slot.system.reason ?? reason, failed: false, buildMs: +(clock() - t0).toFixed(2), ms: 0, maxMs: 0, stats: {} };
+    slot.report = { on: true, paused: false, reason: slot.system.reason ?? reason, failed: false, buildMs: +(clock() - t0).toFixed(2), ms: 0, maxMs: 0, stats: {} };
     this.note(name, true, slot.report.reason);
     return true;
   }
@@ -284,7 +330,7 @@ export class OriginHost {
     if (slot.group) this.scene.remove(slot.group);
     slot.group = null;
     const told = slot.report.on || failed;
-    slot.report = { ...slot.report, on: false, reason, failed };
+    slot.report = { ...slot.report, on: false, paused: false, reason, failed };
     if (told) this.note(name, false, reason);
   }
 
@@ -305,7 +351,11 @@ export class OriginHost {
   /** Detail level, 0 (richest) to 4: give it the governor's level whenever that changes. */
   setLevel(level: number): void {
     this.level = Math.max(0, Math.min(this.names.levels - 1, Math.round(level)));
-    for (const [name, slot] of this.slots) if (slot.system?.level) this.guard(name, slot, (s) => s.level!(this.level));
+    for (const [name, slot] of this.slots) {
+      if (!slot.system || slot.report.paused) continue;
+      slot.level = this.level;
+      if (slot.system.level) this.guard(name, slot, (s) => s.level!(this.level));
+    }
   }
 
   /** The same in the game's own words. */
@@ -334,6 +384,10 @@ export class OriginHost {
     this.pool?.tick();
     this.light(f);
     for (const [name, slot] of this.slots) {
+      if (slot.report.paused) {
+        if (slot.system?.rest) this.guard(name, slot, (s) => s.rest!(f));
+        continue;
+      }
       if (!slot.system?.frame) continue;
       const a = clock();
       this.guard(name, slot, (s) => s.frame!(f, Math.max(0.2, this.budgetMs - (a - t0))));
@@ -403,7 +457,7 @@ export class OriginHost {
     zones?.frame(dt, f.x, f.z);
     if (this.seasonTo) this.turn(1 - Math.exp(-dt / 2.5));
     // Haze begins to close where the built ground ends, and never nearer to cover a gap in it.
-    const built = this.system<TerrainSystem>("terrain")?.ladder.horizon() ?? Infinity;
+    const built = this.on("terrain") ? this.system<TerrainSystem>("terrain")!.ladder.horizon() : Infinity;
     const haze = this.air.haze(s?.fog?.near ?? 260, Math.min(s?.fog?.far ?? 2400, Math.max(600, built)), s?.cave ?? { near: 6, far: 110 });
     if (zones) { haze.near *= zones.now.sight; haze.far *= zones.now.sight; }
     const clear = { fogNear: haze.near, fogFar: haze.far };
@@ -456,10 +510,10 @@ export class OriginHost {
       r.info.reset();
     }
     try {
-      for (const [name, slot] of this.slots) if (slot.system?.before) this.guard(name, slot, (s) => s.before!(rect, this.last.time));
+      for (const [name, slot] of this.slots) if (slot.system?.before && !slot.report.paused) this.guard(name, slot, (s) => s.before!(rect, this.last.time));
       let drawn = false;
       const post = this.slots.get("post")!;
-      if (post.system?.draw) {
+      if (post.system?.draw && !post.report.paused) {
         this.guard("post", post, (s) => s.draw!(rect));
         drawn = !!post.system;
       }
@@ -482,7 +536,7 @@ export class OriginHost {
   /** What runs, why, and what it costs: for a panel, a log or a bug report. */
   report(): { renderer: string; three: string; level: number; quality: string; budgetMs: number; frames: number; framesOverBudget: number; maxMs: number; workers: number; systems: Record<HostSystemName, SystemReport> } {
     const systems = {} as Record<HostSystemName, SystemReport>;
-    for (const [name, slot] of this.slots) systems[name] = { ...slot.report, reason: slot.system?.reason ?? slot.report.reason, ms: +slot.report.ms.toFixed(3), maxMs: +slot.report.maxMs.toFixed(2), stats: slot.system?.stats?.() ?? {} };
+    for (const [name, slot] of this.slots) systems[name] = { ...slot.report, reason: (slot.report.on ? slot.system?.reason : undefined) ?? slot.report.reason, ms: +slot.report.ms.toFixed(3), maxMs: +slot.report.maxMs.toFixed(2), stats: slot.system?.stats?.() ?? {} };
     return {
       renderer: this.backend.reason, three: String(this.THREE.REVISION), level: this.level, quality: this.quality, budgetMs: this.budgetMs,
       frames: this.stats.frames, framesOverBudget: this.stats.over, maxMs: +this.stats.maxMs.toFixed(2), workers: this.pool?.workersAlive ?? 0, systems,

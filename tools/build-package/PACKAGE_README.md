@@ -38,6 +38,7 @@ const origin = await OriginHost.adopt({
 origin.frame(dtMs, { position, heading, speed, mounted });
 origin.render(); // in place of renderer.render(scene, camera)
 origin.set("meadow", false); // each system has its own switch
+origin.pause(["terrain", "sky"]); // idle and hidden, ready to go on at once: origin.set("terrain", true)
 ```
 
 A ray cast into the scene passes through the engine's groups. If the game gathers meshes into a list
