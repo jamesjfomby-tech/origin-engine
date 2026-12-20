@@ -30,7 +30,7 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--o);outline-offs
 <div class="tag" style="left:calc(50% + 12px)"><b>The same game with Origin attached</b><span>its renderer, scene and camera</span></div>
 <div id="dock">
   <div class="row" id="systems" role="group" aria-label="Systems, with main-thread milliseconds a frame"></div>
-  <div class="row"><label>Quality</label><span class="row" id="quality" role="group" aria-label="Quality"></span><label for="hour">Hour</label><input id="hour" type="range" min="0" max="24" step="0.25" value="9.5"></div>
+  <div class="row"><label>Quality</label><span class="row" id="quality" role="group" aria-label="Quality"></span><label for="hour">Hour</label><input id="hour" type="range" min="0" max="24" step="0.25" value="9.5"><label for="year">Year</label><input id="year" type="range" min="0" max="1" step="0.01" value="0.3" title="0 is the first day of spring"><label for="moon">Moon</label><input id="moon" type="range" min="0" max="1" step="0.0333" value="0.5" title="0 new, 0.5 full"></div>
   <div id="note" role="status"></div>
 </div>
 <script type="module" src="./main.js"></script>

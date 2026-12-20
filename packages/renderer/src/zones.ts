@@ -120,6 +120,10 @@ export class LookView {
   /** New materials and lights of the game's scene join. Call before shadows take them up. */
   adopt(): void {
     this.lights.adopt();
+    this.find();
+  }
+
+  private find(): void {
     this.own.length = 0;
     if (this.gameLights && this.lights.mode === "clustered") this.world.scene.traverse((o: any) => {
       if (o.isPointLight && o.parent !== this.lights.group) this.own.push(o);
@@ -148,16 +152,7 @@ export class LookView {
       const on = l.when === "night" ? night : 1;
       if (on > 0.01) field.set(this.ids.get(l)!, l.kind, l.x, l.y, l.z, (l.amount ?? 1) * on, false, this.tints.get(l));
     }
-    this.stats.gameLights = 0;
-    for (const l of this.own) {
-      if (!(l.intensity > 0.01)) continue;
-      let shown = true;
-      for (let p = l; p && shown; p = p.parent) shown = p.visible;
-      if (!shown) continue;
-      const e = l.matrixWorld.elements, reach = l.distance > 0 ? l.distance : 20;
-      field.set(`game ${l.id}`, "game", e[12], e[13], e[14], l.intensity * 3 ** (2 - (l.decay ?? 2)), false, { color: [l.color.r, l.color.g, l.color.b], radius: reach });
-      this.stats.gameLights++;
-    }
+    this.feedGameLights();
     field.night = Math.max(night, cave);
     this.lights.update(f.time, dt, camera);
     air.advance(f.time, c.x, c.y, c.z);
@@ -176,6 +171,26 @@ export class LookView {
     }
     this.stats.lights = field.stats.shown;
     this.stats.emitters = this.near.emitters.length;
+  }
+
+  private feedGameLights(): void {
+    this.stats.gameLights = 0;
+    for (const l of this.own) {
+      if (!(l.intensity > 0.01)) continue;
+      let shown = true;
+      for (let p = l; p && shown; p = p.parent) shown = p.visible;
+      if (!shown) continue;
+      const e = l.matrixWorld.elements, reach = l.distance > 0 ? l.distance : 20;
+      this.lights.field.set(`game ${l.id}`, "game", e[12], e[13], e[14], l.intensity * 3 ** (2 - (l.decay ?? 2)), false, { color: [l.color.r, l.color.g, l.color.b], radius: reach });
+      this.stats.gameLights++;
+    }
+  }
+
+  /** While the look is paused: no places, no effects, only the game's own lights for the materials that read them here. */
+  rest(f: { time: number; dtMs: number; n: number }, camera: any): void {
+    if (f.n % 30 === 1) this.find();
+    this.feedGameLights();
+    this.lights.update(f.time, Math.min(0.1, Math.max(0, f.dtMs) / 1000), camera);
   }
 
   dispose(): void {

@@ -41,6 +41,12 @@ export interface HostSystem {
   /** Draws the whole scene in place of renderer.render(). Only post-processing has this. */
   draw?(rect: [number, number, number, number]): void;
   level?(level: number): void;
+  /** Off for now: give the game back what is the game's, and keep everything built. The group is hidden already. */
+  pause?(): void;
+  /** On again after pause(). level() follows if the detail changed meanwhile. */
+  resume?(): void;
+  /** Each frame while paused, for the little that cannot stop. */
+  rest?(f: HostFrame): void;
   /** Build for a place the player is about to jump to, beside the one they are in. */
   stage?(x: number, z: number, radius: number): void;
   /** How much of a place is built, 0 to 1. */
@@ -99,6 +105,8 @@ export interface SystemConfigs {
     cave?: { near: number; far: number };
     /** Fireflies at most; 0 for none. */
     flies?: number;
+    /** Nights follow the moon: `host.moon` is its phase, and it rises, sets and gives light by it. */
+    moonlight?: boolean;
   };
   /** A kind of weather, a cycle, or the game's own state for a time in seconds. */
   weather?: { state: WeatherKind | WeatherCycle | ((time: number) => WeatherState); surface?: (x: number, z: number) => number };
@@ -115,7 +123,7 @@ export interface SystemConfigs {
    * Places with a look of their own (slice 66), the textures of what the game builds, and its own
    * point lights drawn in one clustered list. The light and haze of a zone need the sky system.
    */
-  look?: { zones: readonly LookZone[] } & Omit<LookViewOptions, "builder">;
+  look?: { zones: readonly LookZone[]; /** How thickly trees that shed stand here, 0 to 1: leaves fall there in autumn. */ leaves?: (x: number, z: number) => number } & Omit<LookViewOptions, "builder">;
   shadows?: { margin?: number; bias?: number; normalBias?: number; /** At most this many cascades, for a game whose own scene is dear to draw again. */ cascades?: number; /** Shadows reach no further than this, m. */ far?: number };
   post?: PostOptions;
 }
@@ -344,22 +352,38 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
 
   sky(host, world): SkySystem {
     const c = host.config.sky!, scene = host.scene, { sun, sky: hemi } = host.lights, own = host.own;
-    const bg = scene.background, fog = scene.fog, T = host.THREE;
-    const before = {
+    const T = host.THREE;
+    let bg: any, fog: any;
+    /** The game's own light and air, as they are now. */
+    const take = () => { bg = scene.background; fog = scene.fog; return {
       bg: bg?.isColor ? bg.clone() : null, fog: fog?.isFog ? { color: fog.color.clone(), near: fog.near, far: fog.far } : null,
       sun: { color: sun.color.clone(), intensity: sun.intensity, position: sun.position.clone() },
       hemi: { color: hemi.color.clone(), ground: hemi.groundColor.clone(), intensity: hemi.intensity },
-    };
+    }; };
+    let before = take();
     // A shadow map reaches as far as the game set its light back: keep that distance.
     const back = sun.position.distanceTo(sun.target.position) || 600;
     const lent = [sun, hemi].filter((l) => !l.parent);
     for (const l of lent) world.root.add(l);
     const view = new SkyView(host.backend, world, { radius: c.radius ?? Math.min(3500, host.camera.far * 0.9), disc: c.disc, flies: c.flies });
-    host.dome = view.dome;
-    const look = new T.Vector3(), low = new T.Color();
-    if (!before.fog) scene.fog = own.fog;
-    if (!before.bg) scene.background = new T.Color();
+    const look = new T.Vector3(), low = new T.Color(), plain = new T.Color();
+    const put = () => { host.dome = view.dome; if (!before.fog) scene.fog = own.fog; if (!before.bg) scene.background = plain; };
+    const giveBack = () => {
+      host.dome = null;
+      sun.color.copy(before.sun.color);
+      sun.intensity = before.sun.intensity;
+      sun.position.copy(before.sun.position);
+      hemi.color.copy(before.hemi.color);
+      hemi.groundColor.copy(before.hemi.ground);
+      hemi.intensity = before.hemi.intensity;
+      if (before.fog) { fog.color.copy(before.fog.color); fog.near = before.fog.near; fog.far = before.fog.far; }
+      scene.fog = fog;
+      if (before.bg) bg.copy(before.bg);
+      scene.background = bg;
+    };
+    put();
     const dir = new T.Vector3(), target = new T.Vector3();
+    let resting = false;
     return {
       view,
       get reason() { return view.mode === "plain" ? view.reason : undefined; },
@@ -393,22 +417,14 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
         }
         if (scene.background?.isColor) scene.background.copy(own.fog.color);
       },
+      pause() { giveBack(); resting = true; },
+      resume() { before = take(); put(); resting = false; },
       level: (n) => view.setLevel(at(SKY_LEVELS, n)),
       stats: () => ({ elevation: +host.sky.elevation.toFixed(1), cloud: +(host.sky.cloud ?? 0).toFixed(2), cave: +host.air.cave.toFixed(2), haze: Math.round(own.fog.far), ...view.stats }),
       dispose() {
         view.dispose();
-        host.dome = null;
         for (const l of lent) l.parent?.remove(l);
-        sun.color.copy(before.sun.color);
-        sun.intensity = before.sun.intensity;
-        sun.position.copy(before.sun.position);
-        hemi.color.copy(before.hemi.color);
-        hemi.groundColor.copy(before.hemi.ground);
-        hemi.intensity = before.hemi.intensity;
-        if (before.fog) { fog.color.copy(before.fog.color); fog.near = before.fog.near; fog.far = before.fog.far; }
-        scene.fog = fog;
-        if (before.bg) bg.copy(before.bg);
-        scene.background = bg;
+        if (!resting) giveBack();
       },
     };
   },
@@ -443,6 +459,8 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
           if (host.scene.fog?.isFog) { host.scene.fog.near = host.own.fog.near; host.scene.fog.far = host.own.fog.far; }
         }
       },
+      // What the game draws below ground is dry.
+      pause() { view.wet.uWet.value = view.wet.uCover.value = 0; },
       level: (n) => view.setLevel(at(WEATHER_LEVELS, n)),
       stats: () => ({ ...view.stats }),
       dispose: () => view.dispose(),
@@ -457,8 +475,23 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
       wear: (material, surface, amount) => view.wear(material, surface, amount),
       get reason() { return view.lights.reason || view.particles.reason || view.surfaces.reason || undefined; },
       frame(f) {
-        view.update(f, host.camera, host.sky, host.weather?.state.wind, Math.max(host.air.cave, view.zones.air.cave), host.viewport()[3] * (host.backend.renderer.getPixelRatio?.() ?? 1));
+        const m = host.season?.look, wind = host.weather?.state.wind;
+        // Leaves come down where trees stand: a few at a time, from overhead, more of them in wind.
+        if (m && m.falling > 0.02) {
+          const p = host.camera.position, breeze = wind ? Math.min(1.5, Math.hypot(wind[0], wind[1]) / 5) : 0.3, calm = host.comfort.reducedMotion ? 0.35 : 1;
+          for (let i = 0; i < 4; i++) {
+            const a = (f.n * 0.618 + i * 0.25) * Math.PI * 2, r = 4 + 18 * ((f.n * 0.381 + i * 0.27) % 1), x = p.x + Math.cos(a) * r, z = p.z + Math.sin(a) * r;
+            const here = c.leaves ? c.leaves(x, z) : 1;
+            if (here > 0.05) view.particles.field.stream(`falling ${i}`, "leaf", x, host.surface.height(x, z) + 3 + 4 * ((f.n * 0.23 + i * 0.4) % 1), z, 5 * m.falling * here * (0.5 + breeze) * calm, Math.min(0.1, f.dtMs / 1000), { wind });
+          }
+        }
+        view.update(f, host.camera, host.sky, wind, Math.max(host.air.cave, view.zones.air.cave), host.viewport()[3] * (host.backend.renderer.getPixelRatio?.() ?? 1));
       },
+      pause() { host.zones = null; },
+      // What is new in the scene joins before the shadows take it up.
+      resume() { host.zones = view.zones; view.adopt(); },
+      // Materials that learned the moving lights still wait for them: the game's own torches go on.
+      rest: (f) => view.rest(f, host.camera),
       level: (n) => view.setLevel(n),
       stats: () => ({ zone: view.zones.zone?.name ?? null, ...view.stats, particles: view.particles.field.alive, textures: view.surfaces.current?.size ?? 0 }),
       dispose() { host.zones = null; view.dispose(); },
@@ -467,11 +500,23 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
 
   shadows(host, world): HostSystem {
     const r = host.backend.renderer, sm = r.shadowMap, sun = host.lights.sun;
-    const before = { enabled: sm?.enabled, type: sm?.type, casts: sun.castShadow };
+    const take = () => ({ enabled: sm?.enabled, type: sm?.type, casts: sun.castShadow });
+    let before = take(), resting = false;
+    const giveBack = () => {
+      sun.castShadow = before.casts;
+      if (sm) { sm.enabled = before.enabled; sm.type = before.type; sm.needsUpdate = true; }
+    };
     const rig = new SunShadows(host.backend, { ...world, sky: null, sunLight: sun } as ThreeWorld, host.camera, { ...host.config.shadows, keepFlags: true });
     if (rig.mode === "cascades") sun.castShadow = false;
     const groups = () => [...(["terrain", "canopy", "plants", "characters"] as const).map((n) => host.group(n)), host.system<MeadowSystem>("meadow")?.floraView?.group];
     let on = false;
+    const level = (n: number) => {
+      const c = host.config.shadows!, best = at(SHADOW_LEVELS, n);
+      const l = { ...best, cascades: Math.min(best.cascades, c.cascades ?? 9), far: Math.min(best.far, c.far ?? Infinity) };
+      on = l.cascades > 0;
+      for (const g of groups()) shade(g, on);
+      rig.setLevel(l);
+    };
     return {
       reason: rig.mode === "cascades" ? undefined : rig.reason,
       frame(f) {
@@ -479,19 +524,27 @@ export const BUILDERS: Record<HostSystemName, (host: OriginHost, world: ThreeWor
         if (f.n % 30 === 1 && on) { for (const g of groups()) shade(g, true); rig.adopt(); }
         rig.update();
       },
-      level(n) {
-        const c = host.config.shadows!, best = at(SHADOW_LEVELS, n);
-        const l = { ...best, cascades: Math.min(best.cascades, c.cascades ?? 9), far: Math.min(best.far, c.far ?? Infinity) };
-        on = l.cascades > 0;
-        for (const g of groups()) shade(g, on);
-        rig.setLevel(l);
+      level,
+      pause() {
+        // No cascades: every material has its own shader back, and three keeps the compiled ones.
+        if (rig.level) rig.setLevel({ ...rig.level, cascades: 0 });
+        giveBack();
+        resting = true;
+      },
+      resume() {
+        before = take();
+        resting = false;
+        if (sm && rig.mode !== "none") sm.enabled = true;
+        if (rig.mode === "cascades") sun.castShadow = false;
+        // The game may have changed its camera meanwhile.
+        rig.camera = host.camera;
+        level(host.level);
       },
       stats: () => rig.stats(),
       dispose() {
         rig.dispose();
         for (const g of groups()) shade(g, false);
-        sun.castShadow = before.casts;
-        if (sm) { sm.enabled = before.enabled; sm.type = before.type; sm.needsUpdate = true; }
+        if (!resting) giveBack();
       },
     };
   },

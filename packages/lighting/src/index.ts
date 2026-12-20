@@ -1,3 +1,4 @@
+import { moonAt, type MoonState } from "./moon.ts";
 import type { EngineService, FrameContext, ServiceHealth, ServiceMetrics } from "../../core/src/types.ts";
 
 export type Weather = "clear" | "rain" | "storm";
@@ -85,6 +86,8 @@ export interface SkyState {
   sky: { top: string; mid: string; horizon: string };
   /** Light on a lit surface relative to golden hour (key + hemisphere). */
   light: number;
+  /** The moon of this night, when the game keeps its cycle (see moon.ts). */
+  moon?: MoonState;
   /** Cloud cover, 0 to 1, when weather is on it (overcast() in weather.ts). Hides the sun's disc. */
   cloud?: number;
 }
@@ -115,8 +118,12 @@ function mixHex(a: string, b: string, t: number): string {
   return "#" + x.map((v, i) => Math.round(v + (y[i]! - v) * t).toString(16).padStart(2, "0")).join("");
 }
 
-/** Sun elevation peaks at `peak` degrees at noon; the sun rises at 6 and sets at 18. */
-export function skyAt(hour: number, options: { peak?: number; azimuth?: number } = {}): SkyState {
+/**
+ * Sun elevation peaks at `peak` degrees at noon; the sun rises at 6 and sets at 18. With `moon`, the
+ * phase of the cycle, nights are lit by the moon as it stands: bright and silver under a full one,
+ * dark and even without one, and never under the floor.
+ */
+export function skyAt(hour: number, options: { peak?: number; azimuth?: number; moon?: number } = {}): SkyState {
   const h = ((hour % 24) + 24) % 24;
   const peak = options.peak ?? 62;
   // The sun travels from east (+x) through south to west (−x); `azimuth` turns that path.
@@ -147,7 +154,11 @@ export function skyAt(hour: number, options: { peak?: number; azimuth?: number }
     return [((sign * sun[0]) / f) * Math.cos(r), Math.sin(r), ((sign * sun[2]) / f) * Math.cos(r)];
   };
   const sunKey = at(Math.max(4, elevation), 1);
-  const moonKey = at(Math.max(25, -elevation), -1);
+  const usual = at(Math.max(25, -elevation), -1), m = options.moon === undefined ? undefined : moonAt(h, options.moon, options);
+  // Below the horizon the moon lights nothing: what little there is comes from where it always did.
+  let risen = m ? Math.max(0, Math.min(1, (m.elevation - 3) / 15)) : 0;
+  risen = risen * risen * (3 - 2 * risen);
+  const high = Math.sin(Math.max(12, m?.elevation ?? 0) * Math.PI / 180), across2 = m ? Math.hypot(m.direction[0], m.direction[2]) || 1 : 1;
   let w = Math.max(0, Math.min(1, (-1 - elevation) / 13));
   w = w * w * (3 - 2 * w);
   const up: [number, number, number] = [0, 1, 0];
@@ -156,19 +167,29 @@ export function skyAt(hour: number, options: { peak?: number; azimuth?: number }
     const l = Math.hypot(...v) || 1;
     return [v[0] / l, v[1] / l, v[2] / l];
   };
+  const moonKey = m && risen > 0 ? mixv(usual, [(m.direction[0] / across2) * Math.sqrt(1 - high * high), high, (m.direction[2] / across2) * Math.sqrt(1 - high * high)], risen) : usual;
   const keyDirection = w <= 0 ? sunKey : w >= 1 ? moonKey : w < 0.5 ? mixv(sunKey, up, w * 2) : mixv(up, moonKey, w * 2 - 1);
   const moon = w >= 0.5;
-  const keyIntensity = lerp(k0.key[1], k1.key[1]);
-  const hemiIntensity = lerp(k0.hemi[2], k1.hemi[2]);
+  let keyIntensity = lerp(k0.key[1], k1.key[1]);
+  let hemiIntensity = lerp(k0.hemi[2], k1.hemi[2]);
+  if (m) {
+    // By the dark of the moon the sky itself gives the light: flat, and just above the floor.
+    keyIntensity += (0.5 + 2.3 * m.light - keyIntensity) * w;
+    hemiIntensity += (2.25 - 0.25 * m.light - hemiIntensity) * w;
+  }
+  // Starlight: without a bright moon the night sky itself is a paler blue, so the ground keeps the light a
+  // plain night had. `light` counts intensities; what an eye sees is their colour too.
+  const star = m ? w * (1 - 0.75 * m.light * Math.min(1, Math.max(0, m.elevation / 40))) : 0;
   return {
     hour: h,
     elevation,
     keyDirection,
     sunDirection: sun,
     key: { color: mixHex(k0.key[0], k1.key[0], t), intensity: keyIntensity, moon },
-    hemi: { sky: mixHex(k0.hemi[0], k1.hemi[0], t), ground: mixHex(k0.hemi[1], k1.hemi[1], t), intensity: hemiIntensity },
+    hemi: { sky: mixHex(mixHex(k0.hemi[0], k1.hemi[0], t), "#7f97d6", star), ground: mixHex(mixHex(k0.hemi[1], k1.hemi[1], t), "#46527a", star), intensity: hemiIntensity },
     fog: mixHex(k0.fog, k1.fog, t),
     sky: { top: mixHex(k0.sky[0], k1.sky[0], t), mid: mixHex(k0.sky[1], k1.sky[1], t), horizon: mixHex(k0.sky[2], k1.sky[2], t) },
     light: (keyIntensity + hemiIntensity) / GOLDEN,
+    ...(m ? { moon: m } : {}),
   };
 }

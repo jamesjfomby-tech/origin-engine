@@ -137,6 +137,6 @@ export function blendSky(a: SkyState, b: SkyState, k: number): SkyState {
     key: { color: c(a.key.color, b.key.color), intensity: n(a.key.intensity, b.key.intensity), moon: b.key.moon },
     hemi: { sky: c(a.hemi.sky, b.hemi.sky), ground: c(a.hemi.ground, b.hemi.ground), intensity: n(a.hemi.intensity, b.hemi.intensity) },
     fog: c(a.fog, b.fog), sky: { top: c(a.sky.top, b.sky.top), mid: c(a.sky.mid, b.sky.mid), horizon: c(a.sky.horizon, b.sky.horizon) },
-    light: n(a.light, b.light), cloud: n(a.cloud ?? 0, b.cloud ?? 0),
+    light: n(a.light, b.light), cloud: n(a.cloud ?? 0, b.cloud ?? 0), ...(b.moon ? { moon: b.moon } : {}),
   };
 }

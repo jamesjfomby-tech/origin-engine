@@ -83,6 +83,80 @@ test("closing the host gives the game everything back, and never disposes its re
   h.frame(16, { position: { x: 0, z: 0 } }); // a late frame after closing does nothing
 });
 
+test("a paused system keeps what it built, gives the game its light back, and goes on without building", async () => {
+  const g = game(), told: string[] = [], before = JSON.parse(g.state());
+  const h = await adopt(g, { onSwitch: (name, on) => void told.push(`${name} ${on}`) });
+  step(h, 8);
+  const rest = HOST_SYSTEMS.filter((n) => n !== "post"), systems = new Map(rest.map((n) => [n, h.system(n)])), groups = new Map(rest.map((n) => [n, h.group(n)]));
+  told.length = 0;
+  h.pause(rest, "Through a door.");
+  assert.deepEqual([...told].sort(), rest.map((n) => `${n} false`).sort(), "the game hears of each");
+  const now = JSON.parse(g.state());
+  assert.deepEqual(now.s, before.s, "the scene's light, fog and background are the game's again");
+  assert.deepEqual(now.hut, before.hut, "and its own materials have no cascades");
+  assert.equal(g.sun.visible, true);
+  for (const n of rest) {
+    assert.equal(h.on(n), false);
+    assert.equal(h.paused(n), true);
+    assert.equal(h.group(n).visible, false, n);
+    assert.equal(h.report().systems[n].reason, "Through a door.");
+  }
+  // Below, the game has a light of its own hour: the engine leaves it alone, and takes that as the game's when it goes on.
+  g.sun.intensity = 0.3;
+  (g.scene.fog as any).color.set("#111111");
+  h.setLevel(2);
+  const frames = systems.get("terrain") as any, worked = frames.frame; let calls = 0;
+  frames.frame = (...a: any[]) => { calls++; return worked.apply(frames, a); };
+  step(h, 8);
+  assert.equal(calls, 0, "a paused system does no work");
+  assert.equal(g.sun.intensity, 0.3);
+  assert.equal(h.weather, null);
+  for (const n of HOST_SYSTEMS) if (n !== "post") assert.equal(h.set(n, true), true, n);
+  step(h, 8);
+  assert.ok(calls >= 8);
+  for (const n of rest) {
+    assert.equal(h.system(n), systems.get(n), `${n} is the one it was`);
+    assert.equal(h.group(n), groups.get(n));
+    assert.equal(h.group(n).visible, true);
+    assert.equal(h.report().systems[n].failed, false, h.report().systems[n].reason);
+  }
+  assert.ok(h.weather && h.zones && h.dome, "the hour, the weather and the place are back");
+  h.dispose();
+  assert.equal(g.sun.intensity, 0.3, "what the game set below is what it gets back");
+  assert.equal(g.scene.fog.color.getHexString(), "111111");
+});
+
+test("a paused system can be switched off for good, and one that fails to pause is taken down", async () => {
+  const g = game(), before = g.state(), h = await adopt(g);
+  step(h, 4);
+  h.pause(HOST_SYSTEMS);
+  assert.equal(h.set("terrain", false), false);
+  assert.equal(h.system("terrain"), null);
+  assert.equal(h.paused("terrain"), false);
+  assert.equal(h.set("terrain", true), true, "and is built anew when it is wanted again");
+  h.pause("terrain");
+  h.set("sky", true);
+  (h.system("sky") as any).pause = () => { throw new Error("no"); };
+  h.pause("sky");
+  assert.equal(h.report().systems.sky.failed, true);
+  assert.equal(h.paused("sky"), false);
+  h.dispose();
+  assert.equal(g.state(), before, "nothing of the engine's is left");
+});
+
+test("while the look is paused, the game's own torches still light what learned the moving lights", async () => {
+  const g = game(), h = await adopt(g), torch = new THREE.PointLight("#ffaa44", 3, 12);
+  step(h, 4);
+  h.pause(HOST_SYSTEMS.filter((n) => n !== "post"));
+  g.scene.add(torch);
+  g.scene.updateMatrixWorld(true);
+  step(h, 40);
+  const view = (h.system("look") as any).view;
+  assert.equal(view.stats.gameLights, 1);
+  assert.equal(view.lights.field.stats.shown, 1, "the torch alone");
+  h.dispose();
+});
+
 test("a draw leaves the renderer's viewport, scissor, target and counters as the game set them", async () => {
   const g = game(), h = await adopt(g, { on: { water: true, post: true, terrain: true } as never });
   const r = JSON.parse(g.state()).r;

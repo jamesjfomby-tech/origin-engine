@@ -66,15 +66,19 @@ void main() {
 #endif
   if (moon.y > -.1 && sky.w > .01) {
     float m = dot(d, moon);
-    c += vec3(.35, .42, .6) * pow(max(m, 0.), 180.) * .35 * (.2 + .8 * (.5 - .5 * cos(6.2832 * phase))) * glowing2();
-    if (m > .9992) {
+    c += vec3(.35, .42, .6) * pow(max(m, 0.), 180.) * .35 * (.2 + .8 * (.5 - .5 * cos(6.2832 * phase))) * glowing2() * smoothstep(-.04, .06, moon.y);
+    float low = 1. - smoothstep(.05, .5, moon.y);
+    if (m > .9985) {
       vec3 side = normalize(cross(moon, vec3(0., 1., 0.))), up = cross(side, moon);
-      vec2 p = vec2(dot(d, side), dot(d, up)) / .036; float r2 = dot(p, p);
+      vec2 p = vec2(dot(d, side), dot(d, up)) / (.036 * (1. + .4 * low)); float r2 = dot(p, p);
       if (r2 < 1.) {
         vec3 n = vec3(p, sqrt(1. - r2));
-        float day = smoothstep(-.06, .12, dot(n, vec3(sin(6.2832 * phase), 0., -cos(6.2832 * phase))));
+        // The lit side faces the sun, wherever it stands, so the tips of a crescent point away from it.
+        vec2 to = vec2(dot(sun, side), dot(sun, up)); to /= max(length(to), 1e-3);
+        float day = smoothstep(-.06, .12, dot(n, vec3(to * abs(sin(6.2832 * phase)), -cos(6.2832 * phase))));
+        float pits = smoothstep(.62, .8, vn(p * 6. + 9.)) * .16;
         float sea = smoothstep(.45, .7, vn(p * 2.3 + 4.));
-        c = mix(c, vec3(.95, .95, .88) * (1. - .22 * sea), (.04 + .96 * day) * smoothstep(1., .9, r2) * moonlight());
+        c = mix(c, mix(vec3(.95, .95, .88), vec3(1., .78, .5), low * .7) * (1. - .22 * sea + pits), (.045 + .955 * day) * smoothstep(-.03, .02, moon.y) * smoothstep(1., .9, r2) * moonlight());
       }
     }
   }
@@ -243,14 +247,16 @@ export class SkyView {
     u.shade!.value.set(s.sky.mid).lerp(u.horizon!.value, 0.4).multiplyScalar(0.82 - 0.22 * cloud);
     const d = s.sunDirection;
     u.sun!.value.set(d[0], d[1], d[2]);
-    u.moon!.value.set(-d[0], Math.max(0.36, -d[1]), -d[2]).normalize();
-    const stars = smooth(-2, -11, e) * (1 - cloud) * open;
+    if (s.moon) u.moon!.value.set(s.moon.direction[0], s.moon.direction[1], s.moon.direction[2]);
+    else u.moon!.value.set(-d[0], Math.max(0.36, -d[1]), -d[2]).normalize();
+    // A bright moon outshines the faint stars.
+    const stars = (1 - 0.55 * (s.moon?.light ?? 0)) * smooth(-2, -11, e) * (1 - cloud) * open;
     // The sun behind you on air that is still wet: the bow stands opposite it, and only while the sun is low enough.
     const bow = Math.min(1, (f.rain ?? 0) * 2 + 0.7 * (f.wet ?? 0)) * smooth(0.75, 0.3, cloud) * smooth(2, 8, e) * smooth(44, 34, e) * open * 0.34 * smooth(0.05, 0.25, f.wet ?? 0);
     u.sky!.value.set(0.22 + 0.78 * cloud, stars, bow, open);
     u.time!.value = f.time % 3600;
     u.flash!.value = f.flash ?? 0;
-    u.phase!.value = f.moon ?? 0.5;
+    u.phase!.value = s.moon?.phase ?? f.moon ?? 0.5;
     this.stats.stars = +stars.toFixed(2);
     this.stats.rainbow = +bow.toFixed(2);
     if (this.flies) {
